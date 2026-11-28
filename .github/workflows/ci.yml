@@ -108,6 +108,8 @@ jobs:
       - name: Verify Windows sandbox toolchains before packaging
         run: |
           . ./scripts/common.ps1
+          $SuiteTemp = New-Item -ItemType Directory -Force -Path (Join-Path $PWD 'test/cache/suite')
+          $env:TEMP = $env:TMP = $SuiteTemp.FullName
           Invoke-NoosphereCommand (Resolve-NoosphereCommand go) @('test', '-count=1', '-v', './internal/agent/sandbox', '-run', '^TestWindowsToolchains$') (Join-Path $PWD 'backend')
       - name: Verify isolated Windows HTML and PDF rendering
         run: |

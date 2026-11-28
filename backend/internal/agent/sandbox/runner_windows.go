@@ -63,7 +63,7 @@ func windowsTool(name, system string) (string, error) {
 		for _, cand := range lookup {
 			p, e := exec.LookPath(cand + ".exe")
 			if e == nil && filepath.IsAbs(p) {
-				resolved, err := filepath.EvalSymlinks(p)
+				resolved, err := canonicalWindowsToolPath(p)
 				if err != nil {
 					return "", fmt.Errorf("解析 %s 工具链位置: %w", name, err)
 				}

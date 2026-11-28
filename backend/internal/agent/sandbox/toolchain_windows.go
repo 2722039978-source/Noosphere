@@ -104,16 +104,20 @@ func toolchainRootAndRel(ctx context.Context, group, exe string) (string, string
 	relative := filepath.Base(exe)
 	switch group {
 	case "git":
-		// Git for Windows can put either its launcher or its actual
-		// mingw64/bin executable on PATH.
-		if !strings.EqualFold(filepath.Base(root), "bin") || !strings.EqualFold(filepath.Base(filepath.Dir(root)), "mingw64") {
-			candidate := filepath.Join(filepath.Dir(root), "mingw64", "bin", "git.exe")
-			if info, err := os.Stat(candidate); err != nil || !info.Mode().IsRegular() {
-				return "", "", fmt.Errorf("需要 Git for Windows 的 mingw64 运行时")
-			}
-			root = filepath.Dir(candidate)
-			relative = "git.exe"
+		// Git for Windows 2.56+ ships its native executable in ucrt64/bin;
+		// older installations use mingw64/bin. PATH can point at either the
+		// native executable or a launcher in the installation's cmd or bin.
+		distribution := strings.ToLower(filepath.Base(filepath.Dir(root)))
+		if strings.EqualFold(filepath.Base(root), "bin") && (distribution == "ucrt64" || distribution == "mingw64") {
+			return root, relative, nil
 		}
+		for _, distribution := range []string{"ucrt64", "mingw64"} {
+			candidate := filepath.Join(filepath.Dir(root), distribution, "bin", "git.exe")
+			if info, err := os.Lstat(candidate); err == nil && info.Mode().IsRegular() {
+				return filepath.Dir(candidate), "git.exe", nil
+			}
+		}
+		return "", "", fmt.Errorf("需要 Git for Windows 的 ucrt64 或 mingw64 运行时")
 	case "go":
 		root = filepath.Dir(root)
 		relative = "bin/go.exe"

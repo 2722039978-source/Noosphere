@@ -3,13 +3,37 @@ package sandbox
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// Resolve the open file or directory through the Windows kernel so tool-cache
+// links that cross volumes work even when filepath.EvalSymlinks fails.
+func canonicalWindowsToolPath(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	buf := make([]uint16, windows.MAX_PATH)
+	for {
+		length, err := windows.GetFinalPathNameByHandle(windows.Handle(file.Fd()), &buf[0], uint32(len(buf)), 0)
+		if err != nil {
+			return "", err
+		}
+		if length < uint32(len(buf)) {
+			resolved := windows.UTF16ToString(buf[:length])
+			if share, ok := strings.CutPrefix(resolved, "\\\\?\\UNC\\"); ok {
+				return "\\\\" + share, nil
+			}
+			return strings.TrimPrefix(resolved, "\\\\?\\"), nil
+		}
+		buf = make([]uint16, length)
+	}
+}
 
 func checkToolLocation(exe, project string) error {
 	info, err := os.Stat(exe)
@@ -22,12 +46,11 @@ func checkToolLocation(exe, project string) error {
 		}
 	}
 	if project != "" {
-		resolved, err := filepath.EvalSymlinks(exe)
+		resolved, err := canonicalWindowsToolPath(project)
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(project, resolved)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if isPathWithin(resolved, exe) {
 			return errors.New("请使用工作区之外安装的工具链")
 		}
 	}
