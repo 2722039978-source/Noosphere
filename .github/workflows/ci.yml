@@ -146,8 +146,10 @@ jobs:
           $SuiteTemp = New-Item -ItemType Directory -Force -Path (Join-Path $PWD '../test/cache/suite')
           $env:TEMP = $env:TMP = $SuiteTemp.FullName
           $Go = Resolve-NoosphereCommand go
-          & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $Go test -count=1 -v ./internal/agent/sandbox -run '^TestWindowsToolchains$'
+          $TestArgs = @('test', '-count=1', '-v', './internal/agent/sandbox', '-run', '^TestWindowsToolchains$')
+          & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $Go @TestArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Invoke-NoosphereCommand $Go $TestArgs $PWD
       - name: Build and package Windows x64
         run: |
           if ($env:RUNNER_ARCH -ne 'X64') { throw 'Windows packaging requires native x64.' }
@@ -174,9 +176,7 @@ jobs:
           Expand-Archive -LiteralPath "artifacts/$Version/Noosphere-$Version-windows-x64.zip" -DestinationPath $Root
           $Executable = @(Get-ChildItem -LiteralPath $Root -Recurse -Filter 'Noosphere.exe' -File)
           if ($Executable.Count -ne 1) { throw 'Expected exactly one portable desktop executable.' }
-          $PowerShell = (Get-Process -Id $PID).Path
-          & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $PowerShell -NoProfile -File ./scripts/test.ps1 -Rust -Browser -LiveRuntimeInstall
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/test.ps1 -Rust -Browser -LiveRuntimeInstall
           $Backend = Join-Path $Executable[0].Directory.FullName 'bin/noosphere-backend.exe'
           python scripts/test-agent-release.py --backend $Backend
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
