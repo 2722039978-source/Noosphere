@@ -132,6 +132,13 @@ jobs:
             throw 'Could not launch a process at Medium integrity.'
           }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOOSPHERE_CI_GSUDO=$Launcher"
+      - name: Prepare the hosted Windows discard device for sandbox Git
+        working-directory: backend
+        env:
+          NOOSPHERE_TEST_HOSTED_NULL_DEVICE: '1'
+        run: |
+          . ../scripts/common.ps1
+          Invoke-NoosphereCommand (Resolve-NoosphereCommand go) @('test', '-count=1', '-v', './internal/agent/sandbox', '-run', '^TestPrepareHostedWindowsNullDevice$') $PWD
       - name: Verify Windows sandbox toolchains before packaging
         working-directory: backend
         run: |
