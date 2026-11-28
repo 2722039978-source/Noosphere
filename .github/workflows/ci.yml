@@ -105,12 +105,6 @@ jobs:
           node --test scripts/desktop-release-manifest.test.mjs scripts/agent-observer-regression.mjs
       - name: Initialize and verify the developer environment
         run: ./scripts/setup.ps1 -InstallBrowser
-      - name: Verify Windows sandbox toolchains before packaging
-        run: |
-          . ./scripts/common.ps1
-          $SuiteTemp = New-Item -ItemType Directory -Force -Path (Join-Path $PWD 'test/cache/suite')
-          $env:TEMP = $env:TMP = $SuiteTemp.FullName
-          Invoke-NoosphereCommand (Resolve-NoosphereCommand go) @('test', '-count=1', '-v', './internal/agent/sandbox', '-run', '^TestWindowsToolchains$') (Join-Path $PWD 'backend')
       - name: Verify isolated Windows HTML and PDF rendering
         run: |
           . ./scripts/common.ps1
@@ -138,6 +132,15 @@ jobs:
             throw 'Could not launch a process at Medium integrity.'
           }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOOSPHERE_CI_GSUDO=$Launcher"
+      - name: Verify Windows sandbox toolchains before packaging
+        working-directory: backend
+        run: |
+          . ../scripts/common.ps1
+          $SuiteTemp = New-Item -ItemType Directory -Force -Path (Join-Path $PWD '../test/cache/suite')
+          $env:TEMP = $env:TMP = $SuiteTemp.FullName
+          $Go = Resolve-NoosphereCommand go
+          & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $Go test -count=1 -v ./internal/agent/sandbox -run '^TestWindowsToolchains$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and package Windows x64
         run: |
           if ($env:RUNNER_ARCH -ne 'X64') { throw 'Windows packaging requires native x64.' }
@@ -164,7 +167,9 @@ jobs:
           Expand-Archive -LiteralPath "artifacts/$Version/Noosphere-$Version-windows-x64.zip" -DestinationPath $Root
           $Executable = @(Get-ChildItem -LiteralPath $Root -Recurse -Filter 'Noosphere.exe' -File)
           if ($Executable.Count -ne 1) { throw 'Expected exactly one portable desktop executable.' }
-          ./scripts/test.ps1 -Rust -Browser -LiveRuntimeInstall
+          $PowerShell = (Get-Process -Id $PID).Path
+          & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $PowerShell -NoProfile -File ./scripts/test.ps1 -Rust -Browser -LiveRuntimeInstall
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $Backend = Join-Path $Executable[0].Directory.FullName 'bin/noosphere-backend.exe'
           python scripts/test-agent-release.py --backend $Backend
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
