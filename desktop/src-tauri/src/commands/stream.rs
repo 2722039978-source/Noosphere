@@ -97,6 +97,8 @@ where
     let _ = send(StreamChunk {
         request_id,
         token: None,
+        reasoning_content: None,
+        attachment_citations: None,
         content,
         count: Some(count),
         error,
@@ -116,11 +118,15 @@ async fn consume<F>(
 where
     F: FnMut(StreamChunk) -> bool,
 {
+    let requested_ocr = matches!(
+        body.pointer("/attachment_turn/ocr_purpose").and_then(Value::as_str),
+        Some("rich_layout_recognition" | "text_recognition")
+    );
     let client = match reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(120))
+        .read_timeout(Duration::from_secs(if requested_ocr { 305 } else { 120 }))
         .pool_max_idle_per_host(0)
         .build()
     {
@@ -187,23 +193,28 @@ where
             Ok(frame) => frame,
             Err(error) => return Some(Outcome::Failed(error)),
         };
-        match frame {
-            Frame::Token(token) => {
-                *count += 1;
-                if !send(StreamChunk {
-                    request_id: request_id.to_owned(),
-                    token: Some(token),
-                    content: None,
-                    count: Some(*count),
-                    error: None,
-                    done: false,
-                    status: None,
-                }) {
-                    return Some(Outcome::ReceiverClosed);
-                }
-            }
+        let (token, reasoning_content, attachment_citations) = match frame {
+            Frame::Delta { token, reasoning_content } => (token, reasoning_content, None),
+            Frame::Attachments(citations) => (None, None, Some(citations)),
             Frame::Terminal(outcome) => return Some(outcome),
-            Frame::Ignore => {}
+            Frame::Ignore => continue,
+        };
+        let token_count = token.as_ref().map(|_| {
+            *count += 1;
+            *count
+        });
+        if !send(StreamChunk {
+            request_id: request_id.to_owned(),
+            token,
+            reasoning_content,
+            attachment_citations,
+            content: None,
+            count: token_count,
+            error: None,
+            done: false,
+            status: None,
+        }) {
+            return Some(Outcome::ReceiverClosed);
         }
     }
     None
@@ -211,7 +222,11 @@ where
 
 #[derive(Debug)]
 enum Frame {
-    Token(String),
+    Delta {
+        token: Option<String>,
+        reasoning_content: Option<String>,
+    },
+    Attachments(Vec<Value>),
     Terminal(Outcome),
     Ignore,
 }
@@ -247,8 +262,21 @@ fn parse_frame(data: &str) -> Result<Frame, String> {
                 .map(str::to_owned),
         )));
     }
-    if let Some(token) = value.get("token").and_then(Value::as_str) {
-        return Ok(Frame::Token(token.to_owned()));
+    if kind == Some("attachments") {
+        return value
+            .get("attachment_citations")
+            .and_then(Value::as_array)
+            .cloned()
+            .map(Frame::Attachments)
+            .ok_or_else(|| "invalid attachment citations stream event".into());
+    }
+    let token = value.get("token").and_then(Value::as_str).map(str::to_owned);
+    let reasoning_content = value
+        .get("reasoning_content")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if token.is_some() || reasoning_content.is_some() {
+        return Ok(Frame::Delta { token, reasoning_content });
     }
     Ok(Frame::Ignore)
 }
@@ -424,7 +452,7 @@ mod tests {
         }
         assert_eq!(frames.len(), 1);
         assert!(
-            matches!(parse_frame(&frames[0]).unwrap(), Frame::Token(token) if token == "莱茵生命🧪")
+            matches!(parse_frame(&frames[0]).unwrap(), Frame::Delta { token: Some(token), reasoning_content: None } if token == "莱茵生命🧪")
         );
     }
 
@@ -473,6 +501,40 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].content.as_deref(), Some("Gemini answer"));
         assert_eq!(events[0].status, Some(StreamStatus::Completed));
+    }
+
+
+    #[tokio::test]
+    async fn reasoning_frames_are_forwarded_separately_from_visible_tokens() {
+        let events = collect(
+            "200 OK",
+            "data: {\"type\":\"reasoning\",\"reasoning_content\":\"分析 🧪\"}\n\n\
+             data: {\"type\":\"token\",\"token\":\"答\"}\n\n\
+             data: {\"type\":\"done\",\"content\":\"答复\"}\n\n",
+        )
+        .await;
+        assert_eq!(events.len(), 3);
+        let reasoning = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(reasoning["reasoning_content"], "分析 🧪");
+        assert!(reasoning.get("token").is_none());
+        assert_eq!(events[1].token.as_deref(), Some("答"));
+        assert_eq!(events[1].count, Some(1));
+        assert_eq!(events[2].content.as_deref(), Some("答复"));
+    }
+
+    #[tokio::test]
+    async fn ocr_evidence_passes_to_the_client_without_affecting_token_counts() {
+        let events = collect(
+            "200 OK",
+            "data: {\"type\":\"attachments\",\"attachment_citations\":[{\"id\":\"F1\",\"excerpt\":\"识别结果\"}]}\n\n\
+             data: {\"type\":\"done\",\"content\":\"答复\"}\n\n",
+        )
+        .await;
+        assert_eq!(events.len(), 2);
+        let attachments = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(attachments["attachment_citations"][0]["excerpt"], "识别结果");
+        assert!(attachments.get("token").is_none());
+        assert_eq!(events[1].count, Some(0));
     }
 
     #[tokio::test]

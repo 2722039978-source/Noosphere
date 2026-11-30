@@ -96,6 +96,20 @@ func (m ModelConfig) chatOptions(temp float64, maxTokens int, system string) pro
 		MaxTokensField: m.MaxTokensKey(), OmitTemperature: !m.TemperatureEnabled(), TemperatureSupportDeclared: m.SupportsTemperature != nil, ToolTransport: m.ToolTransport, TopP: m.ProtocolOptions.TopP, Reasoning: m.ProtocolOptions.Reasoning}
 }
 
+func (m ModelConfig) OutputTokens(requested int) int {
+	if m.MaxTokens > 0 {
+		requested = m.MaxTokens
+	}
+	if requested <= 0 {
+		if m.ContextLength > 0 {
+			// Leave room for the prompt on small, explicitly sized models.
+			return min(providers.DefaultOutputTokens, max(1, m.ContextLength/2))
+		}
+		return providers.DefaultOutputTokens
+	}
+	return min(requested, providers.MaxOutputTokens)
+}
+
 func (m ModelConfig) MaxTokensKey() string { return strings.TrimSpace(m.MaxTokensField) }
 
 type GatewayConfig struct {
@@ -300,15 +314,18 @@ func (g *Gateway) HandleListModels(w http.ResponseWriter, r *http.Request) {
 	defaultModel := g.config.DefaultModel
 	g.mu.RUnlock()
 	views := make([]modelWithCapabilities, 0, len(models))
+	ocrAvailable := false
 	for _, model := range models {
+		ocrAvailable = ocrAvailable || officialDeepSeekOCRKey(model) != ""
 		capabilities := connectionCapabilities(model)
 		model.APIKey = ""
 		views = append(views, modelWithCapabilities{ModelConfig: model, Capabilities: capabilities})
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"models":        views,
-		"default_model": defaultModel,
-		"count":         len(views),
+		"models":                 views,
+		"default_model":          defaultModel,
+		"count":                  len(views),
+		"deepseek_ocr_available": ocrAvailable,
 	})
 }
 
@@ -369,7 +386,7 @@ func (g *Gateway) HandleAddModel(w http.ResponseWriter, r *http.Request) {
 		errors.WriteHTTP(w, r, errors.InvalidInput(errors.CatGateway, "invalid request body"))
 		return
 	}
-	if body.MaxTokens != nil && (*body.MaxTokens < 0 || *body.MaxTokens > 131072) || !validProtocolSettings(body.Temperature, body.ProtocolOptions, body.MaxTokensField, body.ToolTransport) {
+	if body.MaxTokens != nil && (*body.MaxTokens < 0 || *body.MaxTokens > providers.MaxOutputTokens) || !validProtocolSettings(body.Temperature, body.ProtocolOptions, body.MaxTokensField, body.ToolTransport) {
 		errors.WriteHTTP(w, r, errors.InvalidInput(errors.CatGateway, "模型协议参数无效，请检查 top_p、令牌预算字段或工具协议"))
 		return
 	}
@@ -557,15 +574,9 @@ func (g *Gateway) callLLMOnce(ctx context.Context, model *ModelConfig, msgs []pr
 	if err != nil {
 		return "", 0, 0, errors.Wrap(err, errors.ErrInternal, errors.CatGateway, "provider init failed")
 	}
-	if maxTokens == 0 {
-		maxTokens = 4096
-	}
-	if model.MaxTokens > 0 {
-		maxTokens = model.MaxTokens
-	}
 	finishInference := g.countInference(false)
 	defer finishInference()
-	resp, err := provider.Chat(ctx, model.ModelName, msgs, model.chatOptions(temp, maxTokens, sysPrompt))
+	resp, err := provider.Chat(ctx, model.ModelName, msgs, model.chatOptions(temp, model.OutputTokens(maxTokens), sysPrompt))
 	if err != nil {
 		return "", 0, 0, errors.Wrap(err, errors.ErrUnavailable, errors.CatGateway, "provider chat failed")
 	}

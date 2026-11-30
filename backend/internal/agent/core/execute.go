@@ -39,6 +39,9 @@ type CommandResult struct {
 	LogTruncated bool   `json:"log_truncated,omitempty"`
 }
 type Options struct {
+	OutputTokens                                                            int
+	InitialImageURLs                                                        []string
+	ResetToolHistoryOnSteer                                                 bool
 	PreviewImage                                                            func(context.Context, json.RawMessage) (string, error)
 	MaxCommandSeconds                                                       int
 	Protected                                                               []ProtectedTool
@@ -208,6 +211,13 @@ func (e *engine) controls() error {
 				continue
 			}
 			e.skipBatch()
+			if e.o.ResetToolHistoryOnSteer {
+				// The new user turn starts fresh. Keep earlier observations and
+				// user instructions without replaying stale provider reasoning.
+				e.summarizeHistory(e.History, 3000)
+				e.History = nil
+				e.PendingPreview = ""
+			}
 			e.add(providers.ToolMessage{Role: "user", Content: c.Value})
 			e.Answer, e.WaitingDigest, e.ApprovedDigest = "", "", ""
 			e.Declined = false
@@ -388,6 +398,7 @@ func (e *engine) run() (any, error) {
 			raw, _ := json.Marshal([]any{messages, defs})
 			inputTokens = estimatedTokens(raw)
 			for _, msg := range messages {
+				inputTokens += estimatedTokens([]byte(msg.ReasoningContent)) + 1024*len(msg.ImageURLs)
 				if msg.ImageURL != "" {
 					inputTokens += 1024
 				}
@@ -395,7 +406,7 @@ func (e *engine) run() (any, error) {
 		}
 		if outputTokens <= 0 {
 			raw, _ := json.Marshal(resp.Message)
-			outputTokens = estimatedTokens(raw)
+			outputTokens = estimatedTokens(raw) + estimatedTokens([]byte(resp.Message.ReasoningContent))
 		}
 		e.TokensIn += inputTokens
 		e.TokensOut += outputTokens
@@ -412,7 +423,7 @@ func (e *engine) run() (any, error) {
 		e.add(m)
 		e.Batch = m.ToolCalls
 		if len(m.ToolCalls) == 0 {
-			e.Answer = safeText(m.Content, 32000)
+			e.Answer = safeText(m.Content, providers.MaxToolAnswerBytes)
 		}
 		if err = e.save("agent_model_completed", "模型已返回", e.usage()); err != nil {
 			return nil, err

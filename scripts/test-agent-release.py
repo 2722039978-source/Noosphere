@@ -37,7 +37,7 @@ class Model(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             calls.append(body)
             assert body['thinking']['type'] == 'disabled'
-            assert body['tools'] and body['max_tokens'] == 2048
+            assert body['tools'] and body['max_tokens'] == 8192
             goal = next(m['content'] for m in body['messages'] if m['role'] == 'user')
             if goal.startswith('hold'):
                 received.set()
@@ -81,7 +81,7 @@ threading.Thread(target=mock.serve_forever, daemon=True).start()
 with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))
     port = sock.getsockname()[1]
-models = {'default_model': 'fixture', 'providers': [{'id': 'fixture', 'name': 'fixture', 'type': 'deepseek', 'model': 'fixture', 'base_url': f'http://127.0.0.1:{mock.server_port}', 'enabled': True}]}
+models = {'default_model': 'fixture', 'providers': [{'id': 'fixture', 'name': 'fixture', 'type': 'deepseek', 'model': 'fixture', 'base_url': f'http://127.0.0.1:{mock.server_port}', 'enabled': True, 'protocol_options': {'reasoning': False}}]}
 (fixture / 'models.yaml').write_text(json.dumps(models), encoding='utf-8')
 config = {'app': {'data_dir': str(fixture / 'data')}, 'server': {'host': '127.0.0.1', 'port': port}, 'modules': {'nebula': {'enabled': False}, 'codelens': {'enabled': False}, 'devops': {'enabled': False}}, 'gateway': {'config_path': str(fixture / 'models.yaml')}, 'logging': {'dir': str(fixture / 'logs')}}
 config_path = fixture / 'config.yaml'

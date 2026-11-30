@@ -1,4 +1,5 @@
 import type { ChatSession } from './chat-store';
+import { maxReasoningContentUnits } from './stream-runner';
 
 export const attachmentMaxMiB = 200;
 export const attachmentMaxBytes = attachmentMaxMiB * 1024 * 1024;
@@ -39,16 +40,20 @@ export function validateChatSnapshot(value: unknown): ChatSnapshot {
   const ids = new Set<string>();
   for (const session of state.sessions) {
     if (!session || typeof session.id !== 'string' || !session.id || ids.has(session.id) || typeof session.title !== 'string' || typeof session.modelId !== 'string' || !Number.isFinite(session.createdAt) || !Number.isFinite(session.updatedAt) || !Array.isArray(session.messages)) throw new Error('会话数据不完整或 ID 重复。');
+    if (session.titleEdited !== undefined && typeof session.titleEdited !== 'boolean') throw new Error('会话标题状态无效。');
     if (session.workspaceId !== undefined && (typeof session.workspaceId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(session.workspaceId))) throw new Error('会话工作区标识无效。');
     ids.add(session.id);
     const messages = new Set<string>();
     for (const message of session.messages) {
       if (!message || typeof message.id !== 'string' || !message.id || messages.has(message.id) || !['user','assistant'].includes(message.role) || typeof message.content !== 'string' || !Number.isFinite(message.createdAt)) throw new Error('消息数据无效。');
+      if (message.reasoningContent !== undefined && (message.role !== 'assistant' || typeof message.reasoningContent !== 'string' ||
+          message.reasoningContent.length > maxReasoningContentUnits)) throw new Error('思考内容格式无效。');
       if (message.sourceProjectPath !== undefined && (typeof message.sourceProjectPath !== 'string' || message.sourceProjectPath.length > 32767)) throw new Error('消息来源项目无效。');
       if (message.evidenceSnapshotOnly !== undefined && typeof message.evidenceSnapshotOnly !== 'boolean') throw new Error('导入的证据状态无效。');
       if (message.attachments !== undefined && (!Array.isArray(message.attachments) || message.attachments.length > 3 || message.attachments.some(file =>
         !file || typeof file.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(file.id) || typeof file.name !== 'string' || file.name.length > 1040 ||
-        typeof file.source_hash !== 'string' || !/^[a-f0-9]{64}$/.test(file.source_hash) || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > attachmentMaxBytes))) throw new Error('附件引用格式无效。');
+        typeof file.source_hash !== 'string' || !/^[a-f0-9]{64}$/.test(file.source_hash) || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > attachmentMaxBytes ||
+        file.ocr_required !== undefined && typeof file.ocr_required !== 'boolean'))) throw new Error('附件引用格式无效。');
       if (message.memoryCandidateDismissed !== undefined && typeof message.memoryCandidateDismissed !== 'boolean') throw new Error('记忆候选状态无效。');
       if (message.retrievalMode !== undefined && !['lexical', 'semantic'].includes(message.retrievalMode)) throw new Error('检索模式无效。');
       if (message.contextWarnings !== undefined && (!Array.isArray(message.contextWarnings) || message.contextWarnings.length > 8 || message.contextWarnings.some(w => typeof w !== 'string' || w.length > 8192))) throw new Error('引用提示格式无效。');
@@ -71,7 +76,7 @@ export function validateChatSnapshot(value: unknown): ChatSnapshot {
   }
   const sessions = state.sessions.map(session => {
     const firstQuestion = session.messages.find(message => message.role === 'user')?.content;
-    if (!firstQuestion || session.title !== firstQuestion.slice(0, 24)) return session;
+    if (session.titleEdited || !firstQuestion || session.title !== firstQuestion.slice(0, 24)) return session;
     const title = automaticSessionTitle(firstQuestion);
     return title === session.title ? session : { ...session, title };
   });

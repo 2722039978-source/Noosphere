@@ -13,6 +13,18 @@ type Message struct {
 	ImageURLs []string `json:"-"`
 }
 
+const (
+	DefaultOutputTokens = 8192
+	MaxOutputTokens     = 131072
+)
+
+func outputTokenBudget(requested int) int {
+	if requested <= 0 {
+		return DefaultOutputTokens
+	}
+	return min(requested, MaxOutputTokens)
+}
+
 // ChatOptions configures a chat completion request.
 type ChatOptions struct {
 	Temperature         float64
@@ -47,6 +59,7 @@ type ChatResponse struct {
 // StreamChunk carries a delta, or one terminal result. Content on Done is the
 // complete authoritative answer. A closed channel without Done is an interruption.
 type StreamChunk struct {
+	ReasoningContent   string
 	Token              string
 	Done               bool
 	Content            string

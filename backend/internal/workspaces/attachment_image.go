@@ -2,14 +2,12 @@ package workspaces
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -36,29 +34,9 @@ func validateImage(r io.Reader, ref AttachmentRef) error {
 	return nil
 }
 func (m *Manager) imageURL(ctx context.Context, record savedAttachment, ref AttachmentRef) (string, error) {
-	var data []byte
-	var err error
-	if ref.Size <= 0 || ref.Size > maxImageBytes {
-		return "", ErrInvalid
-	}
-	if record.diskBacked {
-		file, err := os.Open(m.attachmentPath(ref.ID))
-		if err != nil {
-			return "", fmt.Errorf("%w: 图片文件缺失，请重新选择", ErrNotFound)
-		}
-		defer file.Close()
-		data, err = io.ReadAll(io.LimitReader(file, int64(ref.Size)+1))
-		if err != nil {
-			return "", err
-		}
-	} else {
-		err = m.db.QueryRowContext(ctx, "SELECT original FROM chat_attachments WHERE id=?", ref.ID).Scan(&data)
-		if err != nil {
-			return "", err
-		}
-	}
-	if len(data) != ref.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != ref.SourceHash {
-		return "", fmt.Errorf("%w: 图片已变化，请重新选择", ErrConflict)
+	data, err := m.attachmentOriginal(ctx, record, ref, maxImageBytes)
+	if err != nil {
+		return "", err
 	}
 	return "data:" + ref.ImageType + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 }

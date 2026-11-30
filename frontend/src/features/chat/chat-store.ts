@@ -12,6 +12,7 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  reasoningContent?: string;
   sourceProjectPath?: string;
   evidenceSnapshotOnly?: boolean;
   attachments?: ChatAttachment[];
@@ -38,6 +39,7 @@ export interface ChatSession {
   /** Unscoped historic archives belong to the local workspace. */
   workspaceId?: string;
   title: string;
+  titleEdited?: boolean;
   messages: ChatMessage[];
   modelId: string;
   createdAt: number;
@@ -50,6 +52,7 @@ interface ChatState {
 
   newSession: (draftId?: string) => string;
   removeSession: (id: string) => void;
+  renameSession: (id: string, title: string) => boolean;
   setActive: (id: string) => void;
   restoreWorkspaceSession: (workspaceId: string) => void;
   modelSelection: { sessionId: string; workspaceId: string } | null;
@@ -58,7 +61,7 @@ interface ChatState {
   syncModel: (sessionId: string) => Promise<boolean>;
 
   appendMessage: (sessionId: string, msg: ChatMessage) => void;
-  appendToken: (sessionId: string, msgId: string, token: string) => void;
+  appendToken: (sessionId: string, msgId: string, token: string, reasoning?: string) => void;
   finishMessage: (sessionId: string, msgId: string, error?: string) => void;
   updateMessage: (sessionId: string, msgId: string, patch: Partial<ChatMessage>) => void;
   removeMessageFrom: (sessionId: string, msgId: string) => void;
@@ -142,6 +145,19 @@ export const useChatStore = create<ChatState>()(
         workspace.rememberChat(workspace.activeId, id);
         flushChatPersistence();
         return id;
+      },
+
+      renameSession: (id, title) => {
+        const normalized = title.trim();
+        if (!useChatPersistence.getState().ready || !normalized || [...normalized].length > 120) return false;
+        const current = get().sessions.find(session => session.id === id);
+        if (!current) return false;
+        if (current.titleEdited && current.title === normalized) return true;
+        set(state => ({
+          sessions: state.sessions.map(session => session.id === id ? { ...session, title: normalized, titleEdited: true } : session),
+        }));
+        void flushChatPersistence();
+        return true;
       },
 
       removeSession: (id) => {
@@ -230,7 +246,7 @@ export const useChatStore = create<ChatState>()(
               ? {
                   ...s,
                   title:
-                    s.title === "新会话" && msg.role === "user"
+                    !s.titleEdited && s.title === "新会话" && msg.role === "user"
                       ? automaticSessionTitle(msg.content)
                       : s.title,
                   messages: [...s.messages, msg],
@@ -249,14 +265,18 @@ export const useChatStore = create<ChatState>()(
         } : s),
       })),
 
-      appendToken: (sessionId, msgId, token) =>
+      appendToken: (sessionId, msgId, token, reasoning) =>
         set((st) => ({
           sessions: st.sessions.map((s) =>
             s.id === sessionId
               ? {
                   ...s,
                   messages: s.messages.map((m) =>
-                    m.id === msgId ? { ...m, content: m.content + token } : m
+                    m.id === msgId ? {
+                      ...m,
+                      content: m.content + token,
+                      ...(reasoning ? { reasoningContent: (m.reasoningContent ?? '') + reasoning } : {}),
+                    } : m
                   ),
                   updatedAt: Date.now(),
                 }

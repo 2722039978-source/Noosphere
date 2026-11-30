@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/noosphere/backend/internal/agent/contract"
 	"github.com/noosphere/backend/internal/attachmentfile"
 	_ "modernc.org/sqlite"
 )
@@ -628,7 +629,11 @@ func (m *Manager) Events(id string, after int64) ([]Event, error) {
 func referencedKind(kind string) bool { return kind == "evaluation" || kind == "release_simulation" }
 
 func validateRun(r Run) error {
-	if !safeID.MatchString(r.ID) || !safeID.MatchString(r.WorkspaceID) || len(r.SessionID) > 256 || len(r.Title) > 512 || len(r.ModelID) > 256 || len(r.Goal) > 32000 {
+	goalLimit := 32000
+	if r.Kind == "agent" {
+		goalLimit = contract.MaxInitialGoalBytes
+	}
+	if !safeID.MatchString(r.ID) || !safeID.MatchString(r.WorkspaceID) || len(r.SessionID) > 256 || len(r.Title) > 512 || len(r.ModelID) > 256 || len(r.Goal) > goalLimit {
 		return ErrInvalid
 	}
 	if r.Kind != "chat" && r.Kind != "index" && r.Kind != "diagnosis" && r.Kind != "agent" && !referencedKind(r.Kind) {

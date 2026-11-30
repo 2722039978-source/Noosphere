@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/noosphere/backend/internal/agent/contract"
 	"github.com/noosphere/backend/internal/attachmentfile"
 )
 
@@ -31,10 +32,11 @@ const chatAttachmentSchema = `CREATE TABLE IF NOT EXISTS chat_attachments (
 )`
 
 const (
-	maxTurnFiles    = 3
-	maxSessionBytes = 640 << 20
-	maxStoreBytes   = 2 << 30
-	draftLifetime   = 24 * time.Hour
+	maxTurnFiles      = 3
+	maxSessionBytes   = 640 << 20
+	maxStoreBytes     = 2 << 30
+	draftLifetime     = 24 * time.Hour
+	localExcerptRunes = 280
 )
 
 type attachmentScope struct {
@@ -50,17 +52,19 @@ type attachmentUpload struct {
 }
 
 type AttachmentRef struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Size       int    `json:"size"`
-	SourceHash string `json:"source_hash"`
-	ImageType  string `json:"image_type,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Size        int    `json:"size"`
+	SourceHash  string `json:"source_hash"`
+	ImageType   string `json:"image_type,omitempty"`
+	OCRRequired bool   `json:"ocr_required,omitempty"`
 }
 
 type AttachmentTurn struct {
-	MessageID string   `json:"message_id"`
-	IDs       []string `json:"ids"`
-	Question  string   `json:"question"`
+	MessageID  string   `json:"message_id"`
+	IDs        []string `json:"ids"`
+	Question   string   `json:"question"`
+	OCRPurpose string   `json:"ocr_purpose,omitempty"`
 }
 
 type AttachmentCitation struct {
@@ -71,6 +75,7 @@ type AttachmentCitation struct {
 	Title        string `json:"title"`
 	Excerpt      string `json:"excerpt"`
 	MediaType    string `json:"media_type,omitempty"`
+	OCR          bool   `json:"ocr,omitempty"`
 	StartLine    int    `json:"start_line,omitempty"`
 	EndLine      int    `json:"end_line,omitempty"`
 	Page         int    `json:"page,omitempty"`
@@ -92,11 +97,16 @@ func (c AttachmentContext) Prompt() string {
 		if source.MediaType != "" {
 			continue
 		}
-		if source.Page > 0 {
-			fmt.Fprintf(&prompt, "\n[%s] %q · page %d\n", source.ID, source.Title, source.Page)
-		} else {
-			fmt.Fprintf(&prompt, "\n[%s] %q · lines %d–%d\n", source.ID, source.Title, source.StartLine, source.EndLine)
+		fmt.Fprintf(&prompt, "\n[%s] %q", source.ID, source.Title)
+		if source.OCR {
+			prompt.WriteString(" · DeepSeek OCR")
 		}
+		if source.Page > 0 {
+			fmt.Fprintf(&prompt, " · page %d", source.Page)
+		} else if source.StartLine > 0 {
+			fmt.Fprintf(&prompt, " · lines %d–%d", source.StartLine, source.EndLine)
+		}
+		prompt.WriteByte('\n')
 		prompt.WriteString("> ")
 		prompt.WriteString(strings.ReplaceAll(source.Excerpt, "\n", "\n> "))
 		prompt.WriteByte('\n')
@@ -230,7 +240,18 @@ func (m *Manager) stageAttachment(ctx context.Context, input attachmentUpload, o
 		}
 		return ref, m.saveAttachment(ctx, input, ws, ref, original, nil, "")
 	}
+	if ocrOfficePart(input.Name) != "" {
+		if err := validateOCROfficeFile(bytes.NewReader(original), ref); err != nil {
+			return ref, err
+		}
+		ref.OCRRequired = true
+		return ref, m.saveAttachment(ctx, input, ws, ref, original, nil, "")
+	}
 	sections, err := attachmentfile.Extract(ctx, input.Name, original)
+	if errors.Is(err, attachmentfile.ErrPDFNoText) {
+		ref.OCRRequired = true
+		return ref, m.saveAttachment(ctx, input, ws, ref, original, nil, "")
+	}
 	if err != nil {
 		return ref, attachmentExtractionError(ctx, err)
 	}
@@ -369,26 +390,54 @@ func (m *Manager) deleteAttachments(ctx context.Context, filter string, args ...
 }
 
 func (m *Manager) PrepareAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn) (AttachmentContext, error) {
-	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, false, false)
+	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, false, false, nil)
 }
 
 // PrepareModelAttachments resolves original images only for an explicitly vision-capable chat.
 func (m *Manager) PrepareModelAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, vision bool) (AttachmentContext, error) {
-	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, true, vision)
+	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, true, vision, nil)
 }
 
-func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, modelInput, vision bool) (AttachmentContext, error) {
+func (m *Manager) PrepareModelAttachmentsWithOCR(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, ocr AttachmentOCROptions) (AttachmentContext, error) {
+	if turn.OCRPurpose == "" || ocr.MaxBytes <= 0 || ocr.Recognize == nil {
+		return AttachmentContext{}, ErrInvalid
+	}
+	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, true, false, &ocr)
+}
+
+func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, modelInput, vision bool, ocr *AttachmentOCROptions) (AttachmentContext, error) {
 	out := AttachmentContext{Citations: []AttachmentCitation{}}
 	if len(turn.IDs) == 0 {
 		return out, nil
 	}
-	if len(turn.IDs) > maxTurnFiles || !safeID.MatchString(turn.MessageID) || len(turn.Question) > 32_000 {
-		return out, fmt.Errorf("%w: 单次最多发送 3 份附件，附带问题最多 32000 字节", ErrInvalid)
+	if len(turn.IDs) > maxTurnFiles || !safeID.MatchString(turn.MessageID) || len(turn.Question) > contract.MaxInitialGoalBytes {
+		return out, fmt.Errorf("%w: 单次最多发送 3 份附件，附带问题最多 %d 字节", ErrInvalid, contract.MaxInitialGoalBytes)
 	}
 	scope := attachmentScope{WorkspaceID: workspaceID, SessionID: sessionID}
-	ws, records, err := m.attachmentSnapshots(ctx, scope, turn.IDs)
+	ws, records, err := m.attachmentSnapshots(ctx, scope, turn.IDs, true)
 	if err != nil {
 		return out, err
+	}
+	refs := make([]AttachmentRef, len(records))
+	ocrCandidates := make([]bool, len(records))
+	for i, record := range records {
+		ref := &refs[i]
+		if err := json.Unmarshal(record.metadata, ref); err != nil {
+			return out, err
+		}
+		if ocr == nil || !supportsAttachmentOCR(*ref) {
+			continue
+		}
+		if err := checkOCRAttachment(*ref, ocr.MaxBytes); err != nil {
+			if ref.OCRRequired || ref.ImageType != "" {
+				return out, err
+			}
+			continue // Retain local excerpts for a PDF too large for OCR.
+		}
+		ocrCandidates[i] = true
+	}
+	if ocr != nil && !slices.Contains(ocrCandidates, true) {
+		return out, fmt.Errorf("%w: 请添加 PNG、JPEG、PDF、DOCX 或 PPTX 附件以使用 DeepSeek OCR", ErrInvalid)
 	}
 	terms := attachmentTerms(turn.Question)
 	perFile := 1
@@ -396,10 +445,21 @@ func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID
 		perFile = 2
 	}
 	for i, id := range turn.IDs {
-		record := records[i]
-		var ref AttachmentRef
-		if err := json.Unmarshal(record.metadata, &ref); err != nil {
-			return out, err
+		ref, record := refs[i], records[i]
+		if ocrCandidates[i] {
+			verifiedRef, original, err := m.ReadOCRAttachment(ctx, workspaceID, sessionID, id, ocr.MaxBytes)
+			if err != nil {
+				return out, err
+			}
+			if verifiedRef != ref {
+				return out, fmt.Errorf("%w: OCR 附件已变化，请重新选择文件", ErrConflict)
+			}
+			pages, err := ocr.Recognize(ctx, ref, original)
+			if err != nil {
+				return out, err
+			}
+			out.appendOCR(workspaceID, ref, terms, pages)
+			continue
 		}
 		if ref.ImageType != "" {
 			if modelInput {
@@ -419,12 +479,21 @@ func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID
 		if record.diskBacked && !m.attachmentFileExists(id) {
 			return out, fmt.Errorf("%w: 附件原件不可用，请重新选择文件", ErrNotFound)
 		}
+		if ref.OCRRequired {
+			excerpt := "此附件需要 OCR 才能提取文字。"
+			if strings.HasSuffix(strings.ToLower(ref.Name), ".pdf") {
+				excerpt = "PDF 没有可提取的文字，请使用 OCR 识别扫描件。"
+			}
+			out.Citations = append(out.Citations, AttachmentCitation{ID: fmt.Sprintf("F%d", len(out.Citations)+1), Kind: "attachment",
+				WorkspaceID: workspaceID, AttachmentID: id, Title: ref.Name, Excerpt: excerpt, SourceHash: ref.SourceHash})
+			continue
+		}
 		if len(record.sections) > 0 && record.sections[0] == '{' {
 			var index attachmentTextIndex
 			if err := json.Unmarshal(record.sections, &index); err != nil {
 				return out, err
 			}
-			splitter := attachmentSplitter{line: 1, start: 1, yield: matches.add}
+			splitter := attachmentSplitter{line: 1, start: 1, chunkRunes: localExcerptRunes, yield: matches.add}
 			if err := attachmentfile.ScanVerifiedTextFile(ctx, m.attachmentPath(id), index.Encoding, ref.SourceHash, splitter.write); err != nil {
 				if errors.Is(err, attachmentfile.ErrSourceChanged) {
 					return out, fmt.Errorf("%w: %v", ErrConflict, err)
@@ -484,7 +553,7 @@ func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID
 	return out, nil
 }
 
-func (m *Manager) attachmentSnapshots(ctx context.Context, scope attachmentScope, ids []string) (Workspace, []savedAttachment, error) {
+func (m *Manager) attachmentSnapshots(ctx context.Context, scope attachmentScope, ids []string, full bool) (Workspace, []savedAttachment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ws, err := m.attachmentWorkspace(scope)
@@ -501,7 +570,7 @@ func (m *Manager) attachmentSnapshots(ctx context.Context, scope attachmentScope
 			return ws, nil, fmt.Errorf("%w: 附件标识无效或重复", ErrInvalid)
 		}
 		seen[id] = true
-		record, err := m.attachment(ctx, id, true)
+		record, err := m.attachment(ctx, id, full)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ws, nil, fmt.Errorf("%w: 附件原件不可用或草稿已过期，请重新选择文件", ErrNotFound)
 		}
@@ -535,7 +604,7 @@ func (m *Manager) associateAttachments(ctx context.Context, turn AttachmentTurn)
 func splitAttachment(section attachmentfile.Section) []attachmentfile.Section {
 	chunks := []attachmentfile.Section{}
 	splitter := attachmentSplitter{
-		line: section.StartLine, start: section.StartLine, page: section.Page,
+		line: section.StartLine, start: section.StartLine, page: section.Page, chunkRunes: localExcerptRunes,
 		yield: func(chunk attachmentfile.Section) { chunks = append(chunks, chunk) },
 	}
 	for _, r := range section.Text {
@@ -548,12 +617,12 @@ func splitAttachment(section attachmentfile.Section) []attachmentfile.Section {
 type attachmentSplitter struct {
 	text                      strings.Builder
 	length, line, start, page int
+	chunkRunes                int
 	yield                     func(attachmentfile.Section)
 }
 
 func (s *attachmentSplitter) write(r rune) {
-	const chunkRunes = 280
-	if s.length == chunkRunes {
+	if s.length == s.chunkRunes {
 		s.flush()
 	}
 	s.text.WriteRune(r)

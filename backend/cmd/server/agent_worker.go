@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"strings"
+
 	"github.com/noosphere/backend/internal/agent"
+	"github.com/noosphere/backend/internal/agent/contract"
 	"github.com/noosphere/backend/internal/agent/host"
 	"github.com/noosphere/backend/internal/devops/tools"
 	"github.com/noosphere/backend/internal/gateway"
 	"github.com/noosphere/backend/internal/gateway/providers"
 	"github.com/noosphere/backend/internal/knowledge"
 	"github.com/noosphere/backend/internal/workspaces"
-	"io"
 )
 
 func registerAgentWorker(manager *workspaces.Manager, gw *gateway.Gateway, knowledgeService *knowledge.Service, systemEnabled bool, actionStores ...*agent.Actions) {
@@ -38,6 +41,9 @@ func registerAgentWorker(manager *workspaces.Manager, gw *gateway.Gateway, knowl
 		}
 		if decoder.Decode(new(any)) != io.EOF {
 			return nil, fmt.Errorf("invalid trailing Agent input")
+		}
+		if strings.TrimSpace(args.Goal) == "" || len(args.Goal) > contract.MaxInitialGoalBytes {
+			return nil, fmt.Errorf("Agent 任务目标需为 1–%d 字节", contract.MaxInitialGoalBytes)
 		}
 		if gw == nil {
 			return nil, fmt.Errorf("model gateway unavailable")
@@ -102,24 +108,23 @@ func registerAgentWorker(manager *workspaces.Manager, gw *gateway.Gateway, knowl
 		if err := validate(); err != nil {
 			return nil, err
 		}
-		attachments, err := manager.PrepareModelAttachments(ctx, ws.ID, args.SessionID, args.AttachmentTurn, false)
+		if args.EngineVersion == 2 {
+			return runDeliveryAgent(ctx, manager, ws, args.Goal, model, gw, registry, args.Mode, args.Budget, systemEnabled, args.SessionID, args.AttachmentTurn)
+		}
+		if args.AttachmentTurn.OCRPurpose != "" {
+			return nil, fmt.Errorf("请在普通对话或已授权的 Agent v2 中使用 DeepSeek OCR")
+		}
+		attachments, err := gw.PrepareModelAttachments(ctx, model, ws.ID, args.SessionID, args.AttachmentTurn)
 		if err != nil {
 			return nil, err
-		}
-		goal := args.Goal + attachments.Prompt()
-		if args.EngineVersion == 2 {
-			return runDeliveryAgent(ctx, manager, ws, goal, model, gw, registry, args.Mode, args.Budget, systemEnabled)
-		}
-		if len(goal) > 32_000 {
-			return nil, fmt.Errorf("任务目标与附件节选过长，请缩短目标后重试")
 		}
 		if len(attachments.Citations) > 0 {
 			emit("attachments", "已准备附件引用", attachments)
 		}
 		emit("agent_started", modeLabel, map[string]any{"model_id": model.ID, "workspace_id": ws.ID, "max_model_calls": 6, "max_tool_calls": 12, "timeout_seconds": int(agent.RunTimeout.Seconds()), "model_timeout_seconds": int(agent.ModelTurnTimeout.Seconds())})
-		result, err := agent.Run(ctx, goal, registry, func(ctx context.Context, messages []providers.ToolMessage, definitions []providers.ToolDefinition) (*providers.ToolResponse, error) {
+		result, err := agent.Run(ctx, args.Goal, registry, func(ctx context.Context, messages []providers.ToolMessage, definitions []providers.ToolDefinition) (*providers.ToolResponse, error) {
 			return gw.ChatTools(ctx, model, ws.ID, messages, definitions)
-		}, emit, validate)
+		}, emit, validate, agent.InitialAttachments{Prompt: attachments.Prompt(), ImageURLs: attachments.ImageURLs})
 		result.ModelID = model.ID
 		return result, err
 	})

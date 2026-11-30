@@ -10,8 +10,15 @@ import (
 	"strings"
 )
 
-// Final wire guard after model-aware history compaction and thumbnail scaling.
-const maxToolRequestBytes = 16 << 20
+const (
+	// Guards after model-aware compaction. The visual budget can fit three
+	// original 8 MiB images after base64 encoding, plus a preview and text.
+	maxToolRequestBytes       = 16 << 20
+	maxToolVisionRequestBytes = 40 << 20
+	maxToolResponseBytes      = 2 << 20
+	MaxToolArgumentBytes      = 128 << 10
+	MaxToolAnswerBytes        = 64 << 10
+)
 
 type FunctionDefinition struct {
 	Name        string          `json:"name"`
@@ -36,11 +43,19 @@ type ToolCall struct {
 	ExtraContent map[string]json.RawMessage `json:"extra_content,omitempty"`
 }
 type ToolMessage struct {
-	ImageURL   string     `json:"-"` // resolved for this request only; never stored in conversation checkpoints
 	Role       string     `json:"role"`
 	Content    string     `json:"content,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+
+	// Image data is resolved for each request and excluded from checkpoints.
+	ImageURL  string   `json:"-"`
+	ImageURLs []string `json:"-"`
+	// InTurn marks a synthetic user message inside the current user turn.
+	InTurn bool `json:"-"`
+	// Only the provider transport and private checkpoints serialize reasoning.
+	ReasoningContent string `json:"-"`
+	reasoningPresent bool
 	// Responses output belongs to the next request on the same transport.
 	responsesOutput []json.RawMessage
 }
@@ -64,26 +79,22 @@ func (p *OpenAIProvider) ChatTools(ctx context.Context, model string, messages [
 	}) {
 		return p.chatToolsResponses(ctx, model, messages, tools, opts)
 	}
-	maxTokens := opts.MaxTokens
-	if maxTokens <= 0 || maxTokens > 2048 {
-		maxTokens = 2048
-	}
+	maxTokens := outputTokenBudget(opts.MaxTokens)
+	messagesOnWire := toolCompletionMessages(messages, p.deepSeekProtocol)
 	temperature := opts.Temperature
 	if temperature == 0 && !opts.ExplicitTemperature {
 		temperature = 0.1
 	}
 	build := func(o ChatOptions) map[string]interface{} {
 		body := map[string]interface{}{
-			"model": model, "messages": toolCompletionMessages(messages), "tools": tools,
+			"model": model, "messages": messagesOnWire, "tools": tools,
 			"tool_choice": "auto", "stream": false,
 		}
 		p.applyChatOptions(body, model, temperature, maxTokens, o)
-		if p.directResponse && o.Reasoning == nil {
-			body["thinking"] = map[string]string{"type": "disabled"}
-		}
 		return body
 	}
-	resp, err := p.postChat(ctx, "/chat/completions", build, opts, maxToolRequestBytes, toolMessagesHaveImages(messages))
+	needsVision := toolMessagesHaveImages(messages)
+	resp, err := p.postChat(ctx, "/chat/completions", build, opts, toolRequestLimit(needsVision), needsVision)
 	if err != nil {
 		var upstream *UpstreamHTTPError
 		if errors.As(err, &upstream) {
@@ -91,22 +102,18 @@ func (p *OpenAIProvider) ChatTools(ctx context.Context, model string, messages [
 			if opts.ToolTransport == "" && upstream.Status == 400 && prefersResponses(upstream.Detail) {
 				return p.chatToolsResponses(ctx, model, messages, tools, opts)
 			}
-			return nil, fmt.Errorf("structured tool request failed (HTTP %d); check model tool support and configuration: %s", upstream.Status, upstream.Detail)
 		}
-		return nil, fmt.Errorf("tool request: %s", p.redact(err.Error()))
+		return nil, p.toolRequestError(err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024+1))
+	raw, err := readToolResponse(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > 512*1024 {
-		return nil, fmt.Errorf("tool response exceeds 512 KiB")
-	}
 	var result struct {
 		Choices []struct {
-			Message      ToolMessage `json:"message"`
-			FinishReason string      `json:"finish_reason"`
+			Message      completionToolMessage `json:"message"`
+			FinishReason string                `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
 			PromptTokens     int `json:"prompt_tokens"`
@@ -120,26 +127,105 @@ func (p *OpenAIProvider) ChatTools(ctx context.Context, model string, messages [
 		return nil, fmt.Errorf("expected one model choice")
 	}
 	choice := result.Choices[0]
-	if choice.FinishReason != "stop" && choice.FinishReason != "tool_calls" && choice.FinishReason != "" {
+	switch choice.FinishReason {
+	case "", "stop", "tool_calls":
+	case "length", "content_filter", "insufficient_system_resource", "aborted":
 		return nil, fmt.Errorf("model response incomplete (%s)", choice.FinishReason)
+	default:
+		return nil, fmt.Errorf("model response incomplete")
 	}
-	message := choice.Message
+	message := choice.Message.ToolMessage
 	message.Role = "assistant"
+	if p.deepSeekProtocol && choice.Message.Reasoning != nil {
+		message.ReasoningContent = *choice.Message.Reasoning
+		message.reasoningPresent = true
+	}
 	if err := validateToolMessage(message); err != nil {
 		return nil, err
 	}
 	return &ToolResponse{Message: message, TokensIn: result.Usage.PromptTokens, TokensOut: result.Usage.CompletionTokens}, nil
 }
 
-func toolMessagesHaveImages(messages []ToolMessage) bool {
-	return slices.ContainsFunc(messages, func(m ToolMessage) bool { return m.Role == "user" && m.ImageURL != "" })
+// completionToolMessage exposes provider reasoning only on the model request.
+type completionToolMessage struct {
+	ToolMessage
+	Reasoning *string `json:"reasoning_content,omitempty"`
 }
 
-func toolCompletionMessages(messages []ToolMessage) []any {
+func (m ToolMessage) reasoning() *string {
+	if m.reasoningPresent || m.ReasoningContent != "" {
+		return &m.ReasoningContent
+	}
+	return nil
+}
+
+func (m ToolMessage) imageURLs() []string {
+	if len(m.ImageURLs) > 0 {
+		return m.ImageURLs
+	}
+	if m.ImageURL != "" {
+		return []string{m.ImageURL}
+	}
+	return nil
+}
+
+func toolMessagesHaveImages(messages []ToolMessage) bool {
+	return slices.ContainsFunc(messages, func(m ToolMessage) bool {
+		return m.Role == "user" && (len(m.ImageURLs) > 0 || m.ImageURL != "")
+	})
+}
+
+func toolRequestLimit(needsVision bool) int {
+	if needsVision {
+		return maxToolVisionRequestBytes
+	}
+	return maxToolRequestBytes
+}
+
+func (p *OpenAIProvider) toolRequestError(err error) error {
+	var upstream *UpstreamHTTPError
+	if !errors.As(err, &upstream) {
+		return fmt.Errorf("tool request: %s", p.redact(err.Error()))
+	}
+	// An upstream error can echo the request, including attached pixels or
+	// private reasoning. Preserve only the HTTP status and context signal.
+	detail := strings.ToLower(upstream.Detail)
+	if strings.Contains(detail, "context_length_exceeded") || strings.Contains(detail, "context window") || strings.Contains(detail, "context length") {
+		return fmt.Errorf("structured tool request failed (HTTP %d) because the model context length was exceeded", upstream.Status)
+	}
+	return fmt.Errorf("structured tool request failed (HTTP %d). Check model tool support and configuration", upstream.Status)
+}
+
+func readToolResponse(r io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxToolResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxToolResponseBytes {
+		return nil, fmt.Errorf("tool response exceeds 2 MiB")
+	}
+	return raw, nil
+}
+
+// Synthetic preview and host messages marked InTurn do not discard reasoning.
+func activeUserTurn(messages []ToolMessage) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" && !messages[i].InTurn {
+			return i
+		}
+	}
+	return 0
+}
+
+func toolCompletionMessages(messages []ToolMessage, deepSeek bool) []any {
 	out := make([]any, 0, len(messages))
-	for _, m := range messages {
-		if m.Role == "user" && m.ImageURL != "" {
-			out = append(out, completionMessages([]Message{{Role: m.Role, Content: m.Content, ImageURLs: []string{m.ImageURL}}}, "")[0])
+	start := activeUserTurn(messages)
+	for i, m := range messages {
+		images := m.imageURLs()
+		if m.Role == "user" && len(images) > 0 {
+			out = append(out, completionMessages([]Message{{Role: m.Role, Content: m.Content, ImageURLs: images}}, "")[0])
+		} else if deepSeek && i >= start && m.Role == "assistant" {
+			out = append(out, completionToolMessage{ToolMessage: m, Reasoning: m.reasoning()})
 		} else {
 			out = append(out, m)
 		}
@@ -155,7 +241,7 @@ func validateToolMessage(message ToolMessage) error {
 	}
 	seen := map[string]bool{}
 	for _, call := range message.ToolCalls {
-		if call.ID == "" || len(call.ID) > 128 || seen[call.ID] || call.Type != "function" || call.Function.Name == "" || len(call.Function.Name) > 64 || len(call.Function.Arguments) > 16000 || !json.Valid([]byte(call.Function.Arguments)) {
+		if call.ID == "" || len(call.ID) > 128 || seen[call.ID] || call.Type != "function" || call.Function.Name == "" || len(call.Function.Name) > 64 || len(call.Function.Arguments) > MaxToolArgumentBytes || !json.Valid([]byte(call.Function.Arguments)) {
 			return fmt.Errorf("invalid structured tool call")
 		}
 		seen[call.ID] = true
@@ -163,7 +249,7 @@ func validateToolMessage(message ToolMessage) error {
 	if len(message.ToolCalls) == 0 && strings.TrimSpace(message.Content) == "" {
 		return fmt.Errorf("model returned neither answer nor tool calls")
 	}
-	if len(message.Content) > 32000 {
+	if len(message.Content) > MaxToolAnswerBytes {
 		return fmt.Errorf("model answer exceeds limit")
 	}
 	return nil

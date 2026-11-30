@@ -3,9 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 )
 
@@ -20,20 +18,17 @@ func prefersResponses(detail string) bool {
 // providers reject function tools on /chat/completions and only serve them
 // here, so this path mirrors ChatTools without the chat-completions envelope.
 func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, messages []ToolMessage, tools []ToolDefinition, opts ChatOptions) (*ToolResponse, error) {
+	input := responsesInput(messages, p.deepSeekProtocol)
 	build := func(o ChatOptions) map[string]interface{} {
-		maxTokens := o.MaxTokens
-		if maxTokens <= 0 || maxTokens > 2048 {
-			maxTokens = 2048
-		}
 		body := map[string]interface{}{
 			"model":             model,
-			"input":             responsesInput(messages),
+			"input":             input,
 			"tools":             responsesTools(tools),
 			"tool_choice":       "auto",
-			"max_output_tokens": maxTokens,
+			"max_output_tokens": outputTokenBudget(o.MaxTokens),
 			"stream":            false,
 		}
-		if p.openAIEndpoint {
+		if p.openAIEndpoint || (p.deepSeekProtocol && p.deepSeekEndpoint) {
 			body["store"] = false
 		}
 		if o.TopP != nil {
@@ -42,28 +37,21 @@ func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, m
 		if !o.OmitTemperature && (o.Temperature != 0 || o.ExplicitTemperature) {
 			body["temperature"] = o.Temperature
 		}
-		if p.directResponse && o.Reasoning == nil {
-			body["thinking"] = map[string]string{"type": "disabled"}
-		}
+		p.applyDeepSeekThinking(body, o.Reasoning, true)
 		return body
 	}
-	resp, err := p.postChat(ctx, "/responses", build, opts, maxToolRequestBytes, toolMessagesHaveImages(messages))
+	needsVision := toolMessagesHaveImages(messages)
+	resp, err := p.postChat(ctx, "/responses", build, opts, toolRequestLimit(needsVision), needsVision)
 	if err != nil {
-		var upstream *UpstreamHTTPError
-		if errors.As(err, &upstream) {
-			return nil, fmt.Errorf("structured tool request failed (HTTP %d); check model tool support and configuration: %s", upstream.Status, upstream.Detail)
-		}
-		return nil, fmt.Errorf("tool request: %s", p.redact(err.Error()))
+		return nil, p.toolRequestError(err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024+1))
+	raw, err := readToolResponse(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > 512*1024 {
-		return nil, fmt.Errorf("tool response exceeds 512 KiB")
-	}
 	var result struct {
+		Status string            `json:"status"`
 		Output []json.RawMessage `json:"output"`
 		Usage  struct {
 			InputTokens  int `json:"input_tokens"`
@@ -72,6 +60,13 @@ func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, m
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("invalid structured model response")
+	}
+	switch result.Status {
+	case "", "completed":
+	case "incomplete":
+		return nil, fmt.Errorf("model response incomplete")
+	default:
+		return nil, fmt.Errorf("model response did not complete")
 	}
 	message := ToolMessage{Role: "assistant", responsesOutput: result.Output}
 	var answer strings.Builder
@@ -111,20 +106,38 @@ func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, m
 }
 
 // responsesInput maps the chat-shaped turn history onto Responses API items.
-func responsesInput(messages []ToolMessage) []any {
+func responsesInput(messages []ToolMessage, deepSeek bool) []any {
+	reasoningStart := 0
+	if deepSeek {
+		reasoningStart = activeUserTurn(messages)
+	}
 	items := make([]any, 0, len(messages))
-	for _, message := range messages {
+	for i, message := range messages {
+		if reasoning := message.reasoning(); deepSeek && reasoning != nil && i >= reasoningStart &&
+			message.Role == "assistant" && len(message.responsesOutput) == 0 {
+			// Chat Completions can fall back to Responses during the same turn.
+			items = append(items, map[string]any{"type": "reasoning", "content": []map[string]string{
+				{"type": "reasoning_text", "text": *reasoning},
+			}})
+		}
+		images := message.imageURLs()
 		switch {
 		case len(message.responsesOutput) > 0:
-			// Preserve all provider items in their original order, including
-			// opaque reasoning state and the original function call IDs.
 			for _, item := range message.responsesOutput {
+				if i < reasoningStart && isResponseReasoning(item) {
+					continue
+				}
 				items = append(items, item)
 			}
-		case message.Role == "user" && message.ImageURL != "":
-			items = append(items, map[string]any{"role": "user", "content": []map[string]string{
-				{"type": "input_text", "text": message.Content}, {"type": "input_image", "image_url": message.ImageURL},
-			}})
+		case message.Role == "user" && len(images) > 0:
+			parts := make([]map[string]string, 0, len(images)+1)
+			if message.Content != "" {
+				parts = append(parts, map[string]string{"type": "input_text", "text": message.Content})
+			}
+			for _, imageURL := range images {
+				parts = append(parts, map[string]string{"type": "input_image", "image_url": imageURL, "detail": "high"})
+			}
+			items = append(items, map[string]any{"role": "user", "content": parts})
 		case message.Role == "tool":
 			items = append(items, map[string]interface{}{
 				"type": "function_call_output", "call_id": message.ToolCallID, "output": message.Content,
@@ -147,6 +160,13 @@ func responsesInput(messages []ToolMessage) []any {
 		}
 	}
 	return items
+}
+
+func isResponseReasoning(raw json.RawMessage) bool {
+	var item struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &item) == nil && item.Type == "reasoning"
 }
 
 // responsesTools flattens function definitions into the Responses API shape.

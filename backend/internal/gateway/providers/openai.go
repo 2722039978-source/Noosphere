@@ -21,7 +21,7 @@ func init() {
 		provider, err := NewOpenAI(baseURL, apiKey)
 		if err == nil {
 			// Provider type selects the DeepSeek wire protocol even behind a proxy.
-			provider.(*OpenAIProvider).directResponse = true
+			provider.(*OpenAIProvider).deepSeekProtocol = true
 		}
 		return provider, err
 	})
@@ -32,7 +32,8 @@ type OpenAIProvider struct {
 	apiKey           string
 	client           *http.Client
 	libraryDirectory string
-	directResponse   bool
+	deepSeekProtocol bool
+	deepSeekEndpoint bool
 	openAIEndpoint   bool
 }
 
@@ -42,6 +43,8 @@ func NewOpenAI(baseURL, apiKey string) (LLMProvider, error) {
 		baseURL:        baseURL,
 		apiKey:         apiKey,
 		openAIEndpoint: endpoint != nil && strings.EqualFold(endpoint.Hostname(), "api.openai.com"),
+		deepSeekEndpoint: endpoint != nil && endpoint.Scheme == "https" &&
+			strings.EqualFold(endpoint.Hostname(), "api.deepseek.com") && (endpoint.Port() == "" || endpoint.Port() == "443"),
 		client: &http.Client{
 			Timeout: 120 * time.Second,
 			Transport: &http.Transport{
@@ -82,6 +85,7 @@ func (p *OpenAIProvider) applyChatOptions(body map[string]interface{}, model str
 		}
 	}
 	body[field] = maxTokens
+	p.applyDeepSeekThinking(body, opts.Reasoning, false)
 	if opts.TopP != nil {
 		body["top_p"] = *opts.TopP
 	}
@@ -89,6 +93,26 @@ func (p *OpenAIProvider) applyChatOptions(body map[string]interface{}, model str
 		return
 	}
 	body["temperature"] = temperature
+}
+
+func (p *OpenAIProvider) applyDeepSeekThinking(body map[string]any, reasoning *bool, responses bool) {
+	if !p.deepSeekProtocol || reasoning == nil {
+		return
+	}
+	if responses && p.deepSeekEndpoint {
+		// The native Responses endpoint toggles thinking via reasoning.effort.
+		effort := "none"
+		if *reasoning {
+			effort = "high"
+		}
+		body["reasoning"] = map[string]string{"effort": effort}
+		return
+	}
+	mode := "disabled"
+	if *reasoning {
+		mode = "enabled"
+	}
+	body["thinking"] = map[string]string{"type": mode}
 }
 
 // maxAdjustmentAttempts bounds how many times one request may be rebuilt after
@@ -221,9 +245,12 @@ func completionMessages(messages []Message, system string) []map[string]any {
 		if len(m.ImageURLs) > 0 {
 			parts := make([]map[string]any, 0, len(m.ImageURLs)+1)
 			for _, url := range m.ImageURLs {
-				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}})
+				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url, "detail": "high"}})
 			}
-			content = append(parts, map[string]any{"type": "text", "text": m.Content})
+			if m.Content != "" {
+				parts = append(parts, map[string]any{"type": "text", "text": m.Content})
+			}
+			content = parts
 		}
 		out = append(out, map[string]any{"role": m.Role, "content": content})
 	}
@@ -237,10 +264,7 @@ func (p *OpenAIProvider) Chat(ctx context.Context, model string, messages []Mess
 	if temp == 0 && !opts.ExplicitTemperature {
 		temp = 0.1
 	}
-	maxT := opts.MaxTokens
-	if maxT == 0 {
-		maxT = 4096
-	}
+	maxT := outputTokenBudget(opts.MaxTokens)
 
 	build := func(o ChatOptions) map[string]interface{} {
 		body := map[string]interface{}{
@@ -248,9 +272,6 @@ func (p *OpenAIProvider) Chat(ctx context.Context, model string, messages []Mess
 			"stream": false,
 		}
 		p.applyChatOptions(body, model, temp, maxT, o)
-		if p.directResponse && o.Reasoning == nil {
-			body["thinking"] = map[string]string{"type": "disabled"}
-		}
 		return body
 	}
 	resp, err := p.postChat(ctx, "/chat/completions", build, opts, 0, containsImage(messages))
@@ -300,10 +321,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 	if temp == 0 && !opts.ExplicitTemperature {
 		temp = 0.1
 	}
-	maxT := opts.MaxTokens
-	if maxT == 0 {
-		maxT = 4096
-	}
+	maxT := outputTokenBudget(opts.MaxTokens)
 
 	build := func(o ChatOptions) map[string]interface{} {
 		body := map[string]interface{}{
@@ -311,9 +329,6 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 			"stream": true,
 		}
 		p.applyChatOptions(body, model, temp, maxT, o)
-		if p.directResponse && o.Reasoning == nil {
-			body["thinking"] = map[string]string{"type": "disabled"}
-		}
 		return body
 	}
 	resp, err := p.postChat(ctx, "/chat/completions", build, opts, 0, containsImage(messages))
@@ -328,6 +343,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 4096), 65536)
 		var full strings.Builder
+		var finishReason string
 		for scanner.Scan() {
 			if ctx.Err() != nil {
 				return
@@ -338,6 +354,10 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 			}
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "[DONE]" {
+				if finishReason == "length" || finishReason == "content_filter" || strings.TrimSpace(full.String()) == "" {
+					sendChunk(ctx, ch, StreamChunk{Error: fmt.Errorf("模型未返回完整答复，请检查输出预算或模型设置"), Content: full.String()})
+					return
+				}
 				sendChunk(ctx, ch, StreamChunk{Done: true, Content: full.String(), TemperatureOmitted: resp.temperatureOmitted})
 				return
 			}
@@ -346,8 +366,10 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 					Message string `json:"message"`
 				} `json:"error"`
 				Choices []struct {
-					Delta struct {
-						Content string `json:"content"`
+					FinishReason string `json:"finish_reason"`
+					Delta        struct {
+						Content          string `json:"content"`
+						ReasoningContent string `json:"reasoning_content"`
 					} `json:"delta"`
 				} `json:"choices"`
 			}
@@ -362,12 +384,16 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 			if len(chunk.Choices) == 0 {
 				continue
 			}
-			token := chunk.Choices[0].Delta.Content
-			if token == "" {
+			choice := chunk.Choices[0]
+			if choice.FinishReason != "" {
+				finishReason = choice.FinishReason
+			}
+			delta := choice.Delta
+			if delta.Content == "" && delta.ReasoningContent == "" {
 				continue
 			}
-			full.WriteString(token)
-			if !sendChunk(ctx, ch, StreamChunk{Token: token}) {
+			full.WriteString(delta.Content)
+			if !sendChunk(ctx, ch, StreamChunk{Token: delta.Content, ReasoningContent: delta.ReasoningContent}) {
 				return
 			}
 		}

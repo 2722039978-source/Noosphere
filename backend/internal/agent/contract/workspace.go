@@ -11,6 +11,9 @@ import (
 	"sort"
 )
 
+// MaxInitialGoalBytes is the Agent input budget before resolving local attachments.
+const MaxInitialGoalBytes = 48 << 10
+
 var ErrWorkspaceChanged = errors.New("workspace changed since verification")
 
 type Change struct {

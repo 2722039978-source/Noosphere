@@ -606,3 +606,22 @@ func TestManagedGGUFDiagnosticsDoNotForwardSavedCredentials(t *testing.T) {
 		server.Close()
 	}
 }
+
+func TestOutputTokensReservesInputSpaceWithinKnownContext(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		config        ModelConfig
+		request, want int
+	}{
+		{name: "default", want: 8192},
+		{name: "small context", config: ModelConfig{ContextLength: 8192}, want: 4096},
+		{name: "configured budget wins", config: ModelConfig{ContextLength: 8192, MaxTokens: 5500}, request: 3072, want: 5500},
+		{name: "upper bound", request: 200000, want: 131072},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.config.OutputTokens(tc.request); got != tc.want {
+				t.Errorf("output tokens: got %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

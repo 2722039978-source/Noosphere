@@ -1,6 +1,6 @@
 # 模型使用指南
 
-本文适用于 v1.0.1。各平台验收范围见 [桌面发行验收](CROSS_PLATFORM_ACCEPTANCE.md)。
+本文适用于 v1.1.1。各平台验收范围见 [桌面发行验收](CROSS_PLATFORM_ACCEPTANCE.md)。
 
 ## 第一次使用 GGUF
 
@@ -31,7 +31,21 @@
 
 在主模型的「模型高级设置」中单独选择配套视觉投影器并保存。登记时检查投影器的 GGUF 类型，双方有维度元数据时核对投影输出与主模型嵌入维度。加载阶段由运行时验证实际兼容性。更换投影器或运行时需要重新加载。若服务拒绝模型架构或投影器，查看引擎日志，核对模型发布者提供的配对和运行时版本。
 
-普通对话支持 JPEG、PNG 图像，每份最多 8 MiB。图像输入需要 OpenAI、OpenAI 兼容或 Ollama 适配器，以及当前模型有效的视觉能力声明。发送给远程模型时请求包含选定图像。Agent 使用文本及检索上下文，带图消息可切回普通对话。
+普通对话可附上 JPEG、PNG 原图，每份最多 8 MiB，每条消息最多三份附件。添加附件后可直接发送，应用会在输入框为空时补上「请查看并分析这些附件」。OpenAI、OpenAI 兼容、Ollama、DeepSeek、Claude（Anthropic）和 Gemini（Google）适配器会按连接的视觉能力发送图片。Chat Completions 和 Responses 请求显式使用高清参数，Claude 和 Gemini 请求按原生协议嵌入图片。远程服务还会按自己的单图和请求总量限制校验图片。
+
+官方 `deepseek-flash` 及其旧版 Flash 名称默认启用视觉。连接中的视觉设置可以覆盖默认值。其他模型以连接配置或服务声明为准。兼具视觉和结构化工具能力的连接可在 Agent 任务中接收图片。使用 DeepSeek Flash 的 Agent v2 可以在 `present` 之后自动获得渲染预览，用于检查交付物（`preview_image`）。[DeepSeek 视觉文档](https://api-docs.deepseek.com/zh-cn/guides/vision/)
+
+### DeepSeek 高清 OCR
+
+先在「模型」中保存一个启用的官方 DeepSeek 连接及 API Key，服务地址使用 `https://api.deepseek.com` 或 `https://api.deepseek.com/v1`。使用 OCR 时，在附件区选择「DeepSeek 高清 OCR」。普通对话在发送后将所选的兼容文件原件上传到 DeepSeek，再把识别到的文字作为当前对话的附件引用。Agent v2 会通过 `deepseek_ocr` 请求批准具体文件，随后上传该文件。OCR 由 DeepSeek 单独计费。[DeepSeek OCR 文档](https://api-docs.deepseek.com/zh-cn/guides/ocr/)
+
+桌面支持 JPEG、PNG 以及 PDF、DOCX、PPTX。图片上限为 8 MiB，文档上限为 100 MiB。高清 OCR 使用富版面识别，结果按页返回。可以核对对话中的附件引用、文件名和页码。扫描 PDF、DOCX 和 PPTX 可以先作为本地附件添加，再按需选择 OCR。
+
+### DeepSeek 推理与输出预算
+
+在模型高级设置中可启用或关闭 DeepSeek 推理，留空则使用服务的默认行为。对话回复的思考内容可在气泡中单独展开。Agent 在暂停或重启后继续传递当前用户轮次的推理状态，追加用户指令后上一个轮次的推理从模型请求中移除。旧版检查点缺少推理状态时，Agent 会先完成已记录的工具批次，再以观察摘要继续。[DeepSeek 推理文档](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
+
+普通对话和 Agent 工具轮次默认允许输出 8,192 tokens。连接声明的上下文较小时，默认预算会为输入预留空间。连接可配置最多 131,072 tokens，实际可用范围以模型服务支持为准。Agent 任务会在 48 KiB 的初始预算内带入完整的近期对话，较长目标可通过 `read_instructions` 分页读取。
 
 ## 硬件与运行时
 

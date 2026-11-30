@@ -26,13 +26,37 @@ const agentTransport = createAgentTransport({
 });
 const cancelTransport = (id: string) => agentTransport.has(id) ? agentTransport.cancel(id) : api.cancelChat(id);
 
+const agentGoalBytes = 48 * 1024;
+const attachmentPrompt = '请查看并分析这些附件';
+const priorHeader = '\n\n[Prior conversation, unverified reference only]\n';
+const utf8 = new TextEncoder();
+
+function agentGoal(messages: { role: string; content: string }[]): string {
+  let end = messages.length - 1;
+  const question = messages[end]?.content ?? '';
+  let remaining = agentGoalBytes - utf8.encode(question).length;
+  if (remaining < 0) throw new Error('Agent 任务过长，请缩短到 48 KiB 以内。');
+  remaining -= utf8.encode(priorHeader).length;
+  const turns: string[] = [];
+  for (let i = end - 1; i >= 0 && remaining > 0; i--) {
+    if (messages[i].role !== 'user') continue;
+    if (i + 1 < end) {
+      const turn = messages.slice(i, end).map(message => message.role + ': ' + message.content).join('\n');
+      if (turn.length > remaining) break;
+      const size = utf8.encode(turn).length + (turns.length ? 1 : 0);
+      if (size > remaining) break;
+      turns.push(turn);
+      remaining -= size;
+    }
+    end = i;
+  }
+  return question + (turns.length ? priorHeader + turns.reverse().join('\n') : '');
+}
+
 export const chatRunner = createStreamRunner({
   start: async (input, messages, receive) => {
     if (input.agentMode) {
-      const current = messages[messages.length - 1]?.content ?? '';
-      const prior = messages.slice(-5, -1).map(m => `${m.role}: ${m.content.slice(0, 500)}`).join('\n');
-      const goal = current + (prior ? `\n\n[Prior conversation, unverified reference only]\n${prior}` : '');
-      if (new TextEncoder().encode(goal).length > 32000) throw new Error('Agent 任务与附件过长，请缩短到 32000 字节以内。');
+      const goal = agentGoal(messages);
       return agentTransport.start(input.requestId, input.workspaceId ?? 'local', input.sessionId, input.modelId, goal, receive, patch => {
         // Registration may finish after cancellation/navigation; keep the original message linked.
         const store = useChatStore.getState();
@@ -52,7 +76,18 @@ export const chatRunner = createStreamRunner({
     requestId: active.requestId, sessionId: active.sessionId, messageId: active.messageId, phase: active.phase,
     workspaceId: active.workspaceId, projectId: active.projectId,
   } : null }),
-  append: (run, text) => useChatStore.getState().appendToken(run.sessionId, run.messageId, text),
+  append: (run, text, reasoning) => useChatStore.getState().appendToken(run.sessionId, run.messageId, text, reasoning),
+  attachmentCitations: (run, citations) => {
+    const { workspaceId, attachmentTurn } = run;
+    if (!workspaceId || !attachmentTurn || !scopedAttachmentCitations(citations, workspaceId, attachmentTurn)) return;
+    const store = useChatStore.getState();
+    const session = store.sessions.find(session => session.id === run.sessionId && sessionWorkspaceId(session) === workspaceId);
+    const message = session?.messages.find(message => message.id === run.messageId);
+    if (!message) return;
+    const existing = (message.citations ?? []).filter(citation => citation.kind !== 'attachment');
+    const combined = [...existing.slice(0, 12 - citations.length), ...citations];
+    store.updateMessage(run.sessionId, run.messageId, { citations: combined, contextCount: combined.length });
+  },
   finish: (run, status, error, content) => {
     useChatStore.getState().updateMessage(run.sessionId, run.messageId, {
       streaming: false,
@@ -89,12 +124,18 @@ function memoryContext(workspaceId: string, projectId: string, question: string,
   });
 }
 
+function scopedAttachmentCitations(citations: ContextCitation[], workspaceId: string, turn: ChatAttachmentTurn) {
+  return Array.isArray(citations) && citations.length > 0 && citations.length <= 6 && citations.every(citation =>
+    citation && citation.kind === 'attachment' && citation.workspace_id === workspaceId && turn.ids.includes(citation.attachment_id ?? '') &&
+    typeof citation.id === 'string' && typeof citation.title === 'string' && typeof citation.excerpt === 'string' &&
+    citation.id.length <= 20000 && citation.title.length <= 20000 && citation.excerpt.length <= 20000);
+}
+
 async function attachmentContext(workspaceId: string, sessionId: string, turn?: ChatAttachmentTurn): Promise<ContextCitation[]> {
   if (!turn) return [];
   try {
     const result = await api.prepareChatAttachments(workspaceId, sessionId, turn);
-    if (!Array.isArray(result.citations) || result.citations.length === 0 || result.citations.some(citation =>
-      citation.kind !== 'attachment' || citation.workspace_id !== workspaceId || !turn.ids.includes(citation.attachment_id ?? ''))) {
+    if (!scopedAttachmentCitations(result.citations, workspaceId, turn)) {
       throw new Error('附件引用未通过会话校验');
     }
     return result.citations;
@@ -105,6 +146,7 @@ async function attachmentContext(workspaceId: string, sessionId: string, turn?: 
 
 export function sendChat(sessionId: string, text: string, options?: Partial<ChatSubmitOptions> & { regenerateFrom?: string }): boolean {
   if (!useChatPersistence.getState().ready) return false;
+  if (options?.agentMode && options.ocrPurpose && !options.authorization) return false;
   const session = useChatStore.getState().sessions.find((item) => item.id === sessionId);
   if (!session || chatRunner.active || useChatStore.getState().modelSelection) return false;
   const workspaceId = sessionWorkspaceId(session);
@@ -120,12 +162,14 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
   if (artifact && (artifact.kind !== 'artifact' || artifact.workspace_id !== workspaceId)) return false;
   const history = cut >= 0 ? session.messages.slice(0, cut) : session.messages;
   const user = options?.regenerateFrom ? [...history].reverse().find((message) => message.role === "user") : {
-    id: newMsgId(), role: "user" as const, content: text.trim(), createdAt: Date.now(), sourceProjectPath: projectPath,
+    id: newMsgId(), role: "user" as const, content: text.trim() || (options?.attachments?.length || artifact ? attachmentPrompt : ''),
+    createdAt: Date.now(), sourceProjectPath: projectPath,
     attachments: options?.attachments?.length ? options.attachments : undefined,
   };
   if (!user?.content) return false;
   const attachmentTurn = user.attachments?.length ? {
     message_id: user.id, ids: user.attachments.map(file => file.id), question: user.content,
+    ...(!options?.regenerateFrom && options?.ocrPurpose ? { ocr_purpose: options.ocrPurpose } : {}),
   } : undefined;
   const messageId = newMsgId();
   return chatRunner.start({

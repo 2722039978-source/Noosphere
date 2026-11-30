@@ -164,6 +164,12 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
           )}
         </div>
 
+        {message.reasoningContent && (
+          <details className="mb-3 rounded-lg border border-border-subtle px-3 py-2 text-xs text-text-2">
+            <summary className="cursor-pointer font-medium">思考过程</summary>
+            <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words leading-relaxed">{message.reasoningContent}</div>
+          </details>
+        )}
         <div className="ns-message-body text-text-1">
           {message.content ? (
             <Markdown
@@ -176,7 +182,7 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
           ) : message.agentEngine === 2 && message.agentRunId ? null : (
             <div className="ns-assistant-pending">
               {message.streaming && <span className="ns-mini-orbit" aria-hidden="true"><i /><b /></span>}
-              <span>{message.streaming ? (message.agentProgress || (message.agentMode ? '正在准备 Agent 任务…' : '')) || (message.status === "preparing" ? "正在检索项目上下文…" : "等待首字输出…") : message.status === "cancelled" ? "已停止生成" : message.error ? "本次生成未完成，可重新尝试。" : "模型未返回内容。"}</span>
+              <span>{message.streaming ? (message.agentProgress || (message.agentMode ? '正在准备 Agent 任务…' : '')) || (message.reasoningContent ? "正在思考…" : message.status === "preparing" ? "正在检索项目上下文…" : "等待首字输出…") : message.status === "cancelled" ? "已停止生成" : message.error ? "本次生成未完成，可重新尝试。" : "模型未返回内容。"}</span>
             </div>
           )}
           {message.streaming && message.content && (

@@ -43,12 +43,16 @@ export function modelFeature(model: ModelConfig | undefined, key: 'vision' | 'to
   const override = model?.protocol_options?.[key];
   if (override != null) return { supported: override, source: '连接配置' };
   const reported = key === 'vision' || key === 'tools' || key === 'reasoning' ? model?.metadata?.features?.[key] : undefined;
-  return { supported: reported == null ? undefined : reported === 'supported', source: reported ? '服务端声明' : '尚无声明' };
+  if (reported != null) return { supported: reported === 'supported', source: '服务端声明' };
+  if (key === 'vision' && model?.provider === 'deepseek' &&
+      ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'].includes(model.model_name.trim().toLowerCase())) {
+    return { supported: true, source: 'DeepSeek 模型能力' };
+  }
+  return { supported: undefined, source: '尚无声明' };
 }
 
-export function imageInputBlocker(model: ModelConfig | undefined, agentMode: boolean) {
-  if (agentMode) return '图像输入仅支持普通对话。';
-  if (!model || !['openai', 'openai_compatible', 'ollama'].includes(model.provider)) return '当前网关协议尚未接入图像输入，请更换模型或移除图像。';
+export function imageInputBlocker(model: ModelConfig | undefined, _agentMode?: boolean) {
+  if (!model || !['openai', 'openai_compatible', 'ollama', 'deepseek', 'claude', 'anthropic', 'gemini', 'google'].includes(model.provider)) return '当前网关协议尚未接入图像输入，请更换模型或移除图像。';
   if (modelFeature(model, 'vision').supported !== true) return '当前模型尚未确认支持图像，请更换模型、检查视觉配置或移除图像。';
   return '';
 }

@@ -6,7 +6,7 @@ import { agentCapability, chatCapabilityBlocker, imageInputBlocker } from "@/lib
 import { LocalModelPicker } from '@/features/gateway/LocalModelPicker';
 import { isLocalModel, type LocalModelChoice } from '@/features/gateway/local-model-match';
 import { AgentGrantPrompt, useAgentWorkspaceGrant } from './agent-workspace-grant';
-import type { AgentAuthorization, ChatAttachment, ContextCitation } from '@/lib/api';
+import type { AgentAuthorization, AttachmentOCRPurpose, ChatAttachment, ContextCitation } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { useUiStore } from '@/stores/ui-store';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -18,6 +18,7 @@ import { useChatStore } from './chat-store';
 interface Props {
   modelChoices: LocalModelChoice[];
   selectedModel?: ModelConfig;
+  deepSeekOCRAvailable: boolean;
   attachmentSessionId?: string;
   onModelChange: (choice: LocalModelChoice) => void;
   onConfigureModel: () => void;
@@ -38,11 +39,12 @@ export interface ChatSubmitOptions {
   reviewedActions?: boolean;
   authorization?: AgentAuthorization;
   attachments: ChatAttachment[];
+  ocrPurpose?: AttachmentOCRPurpose;
   artifact?: ContextCitation;
 }
 
 /** 概念稿输入框: 紧凑移动布局、宽阔桌面布局，底部附件/模式 + 右侧发送 */
-export function ChatInput({ modelChoices, selectedModel, attachmentSessionId = '', onModelChange, onConfigureModel, modelBusy, initialAgentMode = false, initialText = '', lifecycleState = 'idle', lifecycleLabel = '', streaming, busy, blocked, onSend, onStop }: Props) {
+export function ChatInput({ modelChoices, selectedModel, deepSeekOCRAvailable, attachmentSessionId = '', onModelChange, onConfigureModel, modelBusy, initialAgentMode = false, initialText = '', lifecycleState = 'idle', lifecycleLabel = '', streaming, busy, blocked, onSend, onStop }: Props) {
   const [text, setText] = useState(initialText);
   const [agentMode, setAgentMode] = useState(initialAgentMode);
   const [reviewedActions, setReviewedActions] = useState(false);
@@ -56,6 +58,7 @@ export function ChatInput({ modelChoices, selectedModel, attachmentSessionId = '
   const artifact = useEvidenceDraft(state => state.artifact?.citation.workspace_id === workspaceId && state.artifact.projectPath === projectPath ? state.artifact : null);
   const attachmentDraft = useChatAttachments(workspaceId, attachmentSessionId, projectPath ?? '');
   const [reuseMessageId, setReuseMessageId] = useState<string>();
+  const [ocrApprovedSelection, setOCRApprovedSelection] = useState('');
   const previousFiles = useChatStore(state => {
     const messages = state.sessions.find(session => session.id === attachmentSessionId && (session.workspaceId ?? 'local') === workspaceId)?.messages;
     if (!messages) return undefined;
@@ -69,13 +72,29 @@ export function ChatInput({ modelChoices, selectedModel, attachmentSessionId = '
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const agentSupport = agentCapability(selectedModel);
-  const selectedFiles = reuse ? previousFiles.attachments ?? [] : attachmentDraft.files.map(entry => entry.file);
+  const attachments = reuse ? previousFiles.attachments ?? [] : attachmentDraft.attachments;
+  const selectedFiles = reuse ? attachments : attachmentDraft.files.map(entry => entry.file);
   const hasImages = selectedFiles.some(file => /\.(png|jpe?g)$/i.test(file.name));
   const liveChoice = hasImages && selectedModel ? modelChoices.find(item => item.config?.id === selectedModel.id) : undefined;
-  const visionWarning = hasImages && (imageInputBlocker(selectedModel, agentMode) ||
-    (liveChoice?.engine?.id === 'custom_llama' && liveChoice.model?.vision !== true ? '当前运行时尚未加载可用的视觉投影器。' : ''));
-  const capabilityBlocked = chatCapabilityBlocker(selectedModel, agentMode) || visionWarning;
+  const ocrMaxBytes = 100 * 1024 * 1024;
+  const ocrEligible = attachments.some(file => /\.(png|jpe?g|pdf|docx|pptx)$/i.test(file.name) && file.size <= ocrMaxBytes);
+  const ocrModeAvailable = !agentMode || !!grant.binding;
+  const ocrSelection = JSON.stringify([agentMode, grant.binding, attachments.map(file => file.id)]);
+  const ocrEnabled = ocrEligible && ocrModeAvailable && deepSeekOCRAvailable && ocrApprovedSelection === ocrSelection;
+  const requiresOCR = attachments.some(file => file.ocr_required);
+  const ocrWarning = attachments.some(file => file.ocr_required && file.size > ocrMaxBytes)
+    ? '需要 OCR 的附件每份最多 100 MiB。'
+    : requiresOCR && !ocrEnabled
+      ? !ocrModeAvailable ? '识别这些文件需切回普通对话，或绑定并授权项目后再使用 Agent。'
+        : deepSeekOCRAvailable ? '所选文件需要 OCR，请勾选 DeepSeek 高清 OCR。' : '所选文件需要 OCR，请先配置官方 DeepSeek API 密钥。'
+      : '';
+  const visionWarning = hasImages && !ocrEnabled ? imageInputBlocker(selectedModel, agentMode) ||
+    (liveChoice?.engine?.id === 'custom_llama' && liveChoice.model?.vision !== true ? '当前运行时尚未加载可用的视觉投影器。' : '') : '';
+  const capabilityBlocked = chatCapabilityBlocker(selectedModel, agentMode) || ocrWarning || visionWarning;
   const capabilityReason = capabilityBlocked || (agentMode ? agentSupport.reason : '');
+
+  // Each approval belongs to this attachment selection and this send mode.
+  useEffect(() => { setOCRApprovedSelection(''); }, [ocrSelection, deepSeekOCRAvailable]);
 
   useEffect(() => {
     setAgentMode(initialAgentMode);
@@ -97,25 +116,30 @@ export function ChatInput({ modelChoices, selectedModel, attachmentSessionId = '
     el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
   };
 
+  const canSend = !needsGrant && (!!text.trim() || !!attachments.length || !!artifact) &&
+    !capabilityBlocked && !streaming && !busy && !blocked && !attachmentDraft.blocked;
   const submit = () => {
-    const t = text.trim();
-    if (!t || needsGrant || streaming || busy || blocked || capabilityBlocked || attachmentDraft.blocked) return;
+    if (!canSend) return;
     const workspace = useWorkspaceStore.getState();
     if (workspace.activeId !== workspaceId || workspace.workspaces.find(item => item.id === workspaceId)?.project_path !== projectPath ||
         (artifact && useEvidenceDraft.getState().artifact !== artifact)) {
       attachmentDraft.show('项目或附件已变化，请确认后重新发送。');
       return;
     }
-    if (onSend(t, { agentMode, authorization: agentMode ? grant.authorization : undefined, reviewedActions: agentMode && reviewedActions, attachments: reuse ? previousFiles.attachments ?? [] : attachmentDraft.attachments, artifact: artifact?.citation })) {
+    if (onSend(text.trim(), {
+      agentMode, authorization: agentMode ? grant.authorization : undefined,
+      reviewedActions: agentMode && reviewedActions, attachments, artifact: artifact?.citation,
+      ocrPurpose: ocrEnabled ? 'rich_layout_recognition' : undefined,
+    })) {
       if (artifact) useEvidenceDraft.getState().remove(artifact);
       setText('');
       setReuseMessageId(undefined);
+      setOCRApprovedSelection('');
       attachmentDraft.markSent();
       requestAnimationFrame(() => { if (ref.current) ref.current.style.height = 'auto'; });
     }
   };
 
-  const canSend = !needsGrant && !!text.trim() && !capabilityBlocked && !streaming && !busy && !blocked && !attachmentDraft.blocked;
   const canAttach = !!attachmentSessionId && !streaming && !busy;
   const remoteModel = selectedModel && !isLocalModel(selectedModel);
 
@@ -184,9 +208,22 @@ export function ChatInput({ modelChoices, selectedModel, attachmentSessionId = '
                   </button>
                 </div>;
               })}
-              {attachmentDraft.attachments.length > 0 && !remoteModel && <p className="w-full px-0.5 text-[11.5px] text-text-3">{hasImages ? '图像会随消息发送给所选模型。' : '相关文字节选会随消息发送给所选模型。'}</p>}
+              {attachmentDraft.attachments.length > 0 && !remoteModel && !ocrEnabled && <p className="w-full px-0.5 text-[11.5px] text-text-3">{hasImages ? '图像会随消息发送给所选模型。' : '相关文字节选会随消息发送给所选模型。'}</p>}
             </div>
           ) : null}
+          {ocrEligible && !streaming && (
+            <label className="flex items-start gap-2 px-4 pt-2.5 text-xs text-text-2">
+              <input type="checkbox" className="mt-0.5 accent-brand" checked={ocrEnabled}
+                disabled={!ocrModeAvailable || !deepSeekOCRAvailable || busy || attachmentDraft.blocked}
+                onChange={event => setOCRApprovedSelection(event.target.checked ? ocrSelection : '')} />
+              <span>DeepSeek 高清 OCR <span className="block pt-0.5 text-text-3">
+                {!ocrModeAvailable ? '切回普通对话，或绑定并授权项目后使用 Agent OCR。' : deepSeekOCRAvailable
+                  ? '所选的 PNG、JPEG 和 100 MiB 内的 PDF、DOCX、PPTX 原件将发送至 DeepSeek 官方 API，可能产生费用。'
+                  : '请先在模型配置中保存官方 DeepSeek API 密钥。'}
+                {agentMode && grant.binding && deepSeekOCRAvailable ? ' Agent 会在上传前请求批准。' : ''}
+              </span></span>
+            </label>
+          )}
           {agentMode && <AgentGrantPrompt grant={grant} />}
           <textarea
             aria-label="输入问题"
@@ -207,13 +244,15 @@ export function ChatInput({ modelChoices, selectedModel, attachmentSessionId = '
             }}
           />
 
-          {remoteModel && (!!text.trim() || !!attachmentDraft.attachments.length || reuse || artifact) &&
-            <p className="px-4 pb-1 text-xs text-text-3">对话、检索到的项目依据和所选附件内容会随请求发送到当前 API。</p>}
+          {remoteModel && (!!text.trim() || !!attachments.length || artifact) &&
+            <p className="px-4 pb-1 text-xs text-text-3">{ocrEnabled
+              ? '对话、检索到的项目依据和附件文字节选会随请求发送到当前 API。'
+              : '对话、检索到的项目依据和所选附件内容会随请求发送到当前 API。'}</p>}
 
           <input
             ref={fileRef}
             type="file"
-            accept=".txt,.log,.md,.markdown,.rst,.adoc,.json,.jsonl,.yaml,.yml,.toml,.ini,.cfg,.conf,.properties,.xml,.html,.htm,.css,.scss,.csv,.tsv,.go,.mod,.sum,.py,.pyw,.rs,.js,.jsx,.mjs,.cjs,.ts,.tsx,.vue,.svelte,.astro,.java,.kt,.kts,.cs,.fs,.vb,.c,.h,.cpp,.hpp,.cc,.swift,.rb,.php,.sh,.bash,.zsh,.ps1,.psm1,.bat,.cmd,.sql,.lua,.r,.dart,.gd,.tf,.gitignore,.editorconfig,.gitattributes,.pdf,.png,.jpg,.jpeg"
+            accept=".txt,.log,.md,.markdown,.rst,.adoc,.json,.jsonl,.yaml,.yml,.toml,.ini,.cfg,.conf,.properties,.xml,.html,.htm,.css,.scss,.csv,.tsv,.go,.mod,.sum,.py,.pyw,.rs,.js,.jsx,.mjs,.cjs,.ts,.tsx,.vue,.svelte,.astro,.java,.kt,.kts,.cs,.fs,.vb,.c,.h,.cpp,.hpp,.cc,.swift,.rb,.php,.sh,.bash,.zsh,.ps1,.psm1,.bat,.cmd,.sql,.lua,.r,.dart,.gd,.tf,.gitignore,.editorconfig,.gitattributes,.pdf,.docx,.pptx,.png,.jpg,.jpeg"
             aria-label="对话附件"
             multiple
             className="sr-only"
@@ -238,7 +277,7 @@ export function ChatInput({ modelChoices, selectedModel, attachmentSessionId = '
                 variant="ghost"
                 size="icon"
                 aria-label="选择附件"
-                title={`文本、代码、含文字的 PDF（最多 ${attachmentMaxMiB} MB），或 JPEG、PNG（最多 8 MB）`}
+                title={`文本、代码、PDF（最多 ${attachmentMaxMiB} MB），DOCX、PPTX（仅 OCR，最多 100 MiB），或 JPEG、PNG（最多 8 MB）`}
                 disabled={!canAttach}
                 className="ns-composer-icon"
                 onClick={() => fileRef.current?.click()}

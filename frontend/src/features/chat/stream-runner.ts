@@ -1,4 +1,6 @@
-import type { AgentAuthorization, ChatAttachmentTurn } from '@/lib/api';
+import type { AgentAuthorization, ChatAttachmentTurn, ContextCitation } from '@/lib/api';
+
+export const maxReasoningContentUnits = 1024 * 1024;
 
 export type RunPhase = "preparing" | "waiting" | "streaming";
 export type RunStatus = "completed" | "cancelled" | "failed";
@@ -6,6 +8,8 @@ export interface RunIdentity { requestId: string; sessionId: string; messageId: 
 export interface RunEvent {
   request_id?: string;
   token?: string;
+  reasoning_content?: string;
+  attachment_citations?: ContextCitation[];
   content?: string;
   error?: string;
   done?: boolean;
@@ -25,7 +29,8 @@ interface RunnerOptions {
   start: (input: RunInput, messages: { role: string; content: string }[], receive: (event: RunEvent) => void) => Promise<void>;
   cancel: (requestId: string) => Promise<unknown>;
   active: (run: (RunIdentity & { phase: RunPhase }) | null) => void;
-  append: (run: RunIdentity, text: string) => void;
+  append: (run: RunIdentity, text: string, reasoning?: string) => void;
+  attachmentCitations?: (run: RunInput, citations: ContextCitation[]) => void;
   finish: (run: RunIdentity, status: RunStatus, error?: string, content?: string) => void;
   cancelError: (requestId: string, error: unknown) => void;
   batchMs?: number;
@@ -38,6 +43,8 @@ interface Running {
   phase: RunPhase;
   ended: boolean;
   buffer: string;
+  reasoningBuffer: string;
+  reasoningUnits: number;
   batch?: ReturnType<typeof setTimeout>;
   deadline?: ReturnType<typeof setTimeout>;
   acknowledged?: Promise<void>;
@@ -51,18 +58,18 @@ export function createStreamRunner(options: RunnerOptions) {
     if (!run) return;
     clearTimeout(run.batch);
     run.batch = undefined;
-    if (run.buffer) {
-      const text = run.buffer;
-      run.buffer = "";
-      options.append(run.input, text);
-    }
+    const text = run.buffer;
+    const reasoning = run.reasoningBuffer;
+    run.buffer = "";
+    run.reasoningBuffer = "";
+    if (text || reasoning) options.append(run.input, text, reasoning || undefined);
   }
   function finish(run: Running, status: RunStatus, error?: string, content?: string) {
     if (run.ended) return;
     run.ended = true;
     clearTimeout(run.deadline);
-    if (content === undefined) flush(run);
-    else { clearTimeout(run.batch); run.buffer = ""; }
+    if (content !== undefined) run.buffer = "";
+    flush(run);
     run.controller.abort();
     if (current === run) { current = null; options.active(null); }
     options.finish(run.input, status, error, content);
@@ -80,8 +87,18 @@ export function createStreamRunner(options: RunnerOptions) {
   }
   function receive(run: Running, event: RunEvent) {
     if (current !== run || run.ended || (event.request_id && event.request_id !== run.input.requestId)) return;
-    if (event.token) {
-      run.buffer += event.token;
+    if (event.attachment_citations && run.input.attachmentTurn?.ocr_purpose) {
+      options.attachmentCitations?.(run.input, event.attachment_citations);
+    }
+    if (event.reasoning_content && run.reasoningUnits < maxReasoningContentUnits) {
+      const delta = event.reasoning_content.slice(0, maxReasoningContentUnits - run.reasoningUnits);
+      const lastUnit = delta.charCodeAt(delta.length - 1);
+      const splitsCharacter = delta.length < event.reasoning_content.length && lastUnit >= 0xd800 && lastUnit <= 0xdbff;
+      run.reasoningUnits += delta.length;
+      run.reasoningBuffer += splitsCharacter ? delta.slice(0, -1) : delta;
+    }
+    if (event.token) run.buffer += event.token;
+    if (run.buffer || run.reasoningBuffer) {
       if (run.phase !== "streaming") {
         run.phase = "streaming";
         options.active({ ...run.input, phase: "streaming" });
@@ -99,7 +116,7 @@ export function createStreamRunner(options: RunnerOptions) {
     async waitForRegistration() { await current?.acknowledged; },
     start(input: RunInput): boolean {
       if (current) return false;
-      const run: Running = { input, starting: true, controller: new AbortController(), phase: "preparing", ended: false, buffer: "" };
+      const run: Running = { input, starting: true, controller: new AbortController(), phase: "preparing", ended: false, buffer: "", reasoningBuffer: "", reasoningUnits: 0 };
       current = run;
       options.active({ ...input, phase: "preparing" });
       try { input.begin(); } catch (error) {
@@ -119,7 +136,7 @@ export function createStreamRunner(options: RunnerOptions) {
               if (run.ended) return;
               finish(run, "failed", "模型响应超时，请重试。");
               void cancelTransport(run).catch(() => {});
-            }, options.timeoutMs ?? 130_000);
+            }, options.timeoutMs ?? (input.attachmentTurn?.ocr_purpose ? 315_000 : 130_000));
           }
           run.acknowledged = options.start(input, messages, (event) => receive(run, event));
           await run.acknowledged;

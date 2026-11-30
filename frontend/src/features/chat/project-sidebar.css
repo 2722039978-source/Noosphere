@@ -126,7 +126,7 @@
 }
 
 .ns-project-session > button:first-child {
-  padding-right: 32px;
+  padding-right: 60px;
   border-radius: inherit;
 }
 
@@ -185,29 +185,56 @@
   font-weight: 500;
 }
 
-.ns-session-remove {
+.ns-session-actions {
   position: absolute;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   top: 50%;
   right: 4px;
+  transform: translateY(-50%);
+}
+
+.ns-session-action {
+  display: grid;
+  place-items: center;
   width: 26px;
   height: 26px;
-  transform: translateY(-50%);
-  opacity: 0;
   border-radius: 6px;
   color: var(--text-3);
   transition: opacity 150ms, color 140ms, background-color 140ms;
 }
 
-.ns-project-session:hover .ns-session-remove,
-.ns-session-remove:focus-visible {
-  opacity: 1;
+@media (hover: hover) {
+  .ns-project-session:not(:hover):not(:focus-within) > .ns-session-actions .ns-session-action {
+    opacity: 0;
+  }
+}
+
+.ns-session-action:hover {
+  color: var(--text-1);
+  background: var(--bg-elevated);
 }
 
 .ns-session-remove:hover {
   color: var(--err);
-  background: var(--bg-elevated);
+}
+
+.ns-session-rename-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 12px;
+}
+
+.ns-session-rename-form input {
+  height: 30px;
+}
+
+.ns-session-rename-form .ns-session-actions {
+  position: static;
+  transform: none;
 }
 
 .ns-sidebar-fold {

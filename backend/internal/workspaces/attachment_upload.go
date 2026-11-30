@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -168,6 +169,19 @@ func (m *Manager) stageAttachmentFile(ctx context.Context, input attachmentUploa
 		}
 		return ref, m.saveAttachment(ctx, input, ws, ref, nil, nil, path)
 	}
+	if ocrOfficePart(input.Name) != "" {
+		file, err := os.Open(path)
+		if err != nil {
+			return ref, err
+		}
+		err = validateOCROfficeFile(file, ref)
+		file.Close()
+		if err != nil {
+			return ref, err
+		}
+		ref.OCRRequired = true
+		return ref, m.saveAttachment(ctx, input, ws, ref, nil, nil, path)
+	}
 	pdf, err := attachmentfile.PDFFormat(input.Name)
 	if err != nil {
 		return ref, fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -176,6 +190,10 @@ func (m *Manager) stageAttachmentFile(ctx context.Context, input attachmentUploa
 	if pdf {
 		var sections []attachmentfile.Section
 		sections, err = attachmentfile.ExtractPDFFile(ctx, path)
+		if errors.Is(err, attachmentfile.ErrPDFNoText) {
+			ref.OCRRequired = true
+			return ref, m.saveAttachment(ctx, input, ws, ref, nil, nil, path)
+		}
 		if err == nil {
 			evidence, err = encodeAttachmentSections(sections)
 		}

@@ -35,7 +35,7 @@ export function ChatPage() {
 
 function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const ready = useChatPersistence((state) => state.ready);
-  const { models, modelsReady, modelsError, loadModels } = useBackend();
+  const { models, modelsReady, modelsError, deepSeekOCRAvailable, loadModels } = useBackend();
   const location = useLocation();
   const navigate = useNavigate();
   const allSessions = useChatStore((state) => state.sessions);
@@ -292,7 +292,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
     setShowLatest(false);
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   };
-  const title = taskDraft && !session?.messages.length ? '新建任务' : session?.messages.length ? session.title : '新对话';
+  const title = taskDraft && !session?.messages.length ? '新建任务' : session && (session.messages.length || session.titleEdited) ? session.title : '新对话';
   const lastUser = session?.messages.slice().reverse().find(message => message.role === 'user');
   const freshChat = !taskDraft && !session?.messages.length;
   const lifecycleState: 'starting' | 'offline' | 'preparing' | 'waiting' | 'streaming' | 'settled' | 'idle' =
@@ -439,6 +439,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
           )}
         </div>
         <ChatInput key={`composer:${chatKey}`} attachmentSessionId={composerSessionId} modelChoices={modelChoices} selectedModel={effectiveModel}
+          deepSeekOCRAvailable={deepSeekOCRAvailable}
           onConfigureModel={() => openSetup(effectiveModel && isLocalModel(effectiveModel) ? effectiveModel : undefined)} initialAgentMode={taskDraft}
           initialText={taskDraft && location.state?.taskSessionId === session?.id && typeof location.state?.taskGoal === 'string' ? location.state.taskGoal : ''}
           lifecycleState={lifecycleState} lifecycleLabel={lifecycleLabel}

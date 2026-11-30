@@ -152,3 +152,137 @@ test('foreign retrieval evidence is excluded and produces a visible warning',asy
   assert.deepEqual(message.citations,[]);assert.match(message.contextWarnings[0],/绑定已变化/);
   request[2].onmessage({done:true,content:'safe answer'});
 });
+
+
+test('image-only sends use a brief default instruction and explicit OCR applies to this send only', async () => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const id = runtime.useChatStore.getState().newSession();
+  const attachment = { id: 'image-only', name: 'screen.png', size: 132, source_hash: 'a'.repeat(64) };
+  const initialRequests = requests.length;
+  globalThis.__workspaceChatApi.prepareChatAttachments = async (workspaceId, _sessionId, { ids }) => ({
+    citations: ids.map(id => ({ id: 'F1', kind: 'attachment', workspace_id: workspaceId, attachment_id: id, title: attachment.name, excerpt: '图片附件' })),
+  });
+  assert.equal(runtime.sendChat(id, '  '), false);
+  assert.equal(runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.length, 0);
+  assert.equal(runtime.sendChat(id, '  ', { attachments: [attachment] }), true);
+  const resolveEmptyContext = async () => {
+    resolveSearch({ workspace_id: 'alpha', project_id: 'project-alpha', context: '', mode: 'lexical', warnings: [], citations: [] });
+    await tick();
+  };
+  await resolveEmptyContext();
+  assert.equal(requests.length, initialRequests + 1);
+  const chat = requests.at(-1);
+  assert.deepEqual(chat[1].at(-1), { role: 'user', content: '请查看并分析这些附件' });
+  assert.deepEqual(chat[6].ids, [attachment.id]);
+  assert.equal(chat[6].ocr_purpose, undefined);
+  chat[2].onmessage({ done: true, content: '图片描述' });
+  assert.equal(runtime.sendChat(id, '', { attachments: [attachment], ocrPurpose: 'rich_layout_recognition' }), true);
+  await resolveEmptyContext();
+  const ocr = requests.at(-1);
+  assert.equal(ocr[6].ocr_purpose, 'rich_layout_recognition');
+  const getReply = () => runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.at(-1);
+  const evidence = { id: 'F1', kind: 'attachment', workspace_id: 'alpha', attachment_id: attachment.id, title: attachment.name, excerpt: '高精度 OCR 结果', page: 1 };
+  ocr[2].onmessage({ request_id: 'old-request', attachment_citations: [evidence] });
+  ocr[2].onmessage({ attachment_citations: [{ ...evidence, workspace_id: 'beta' }] });
+  assert.equal(getReply().citations[0].excerpt, '图片附件');
+  ocr[2].onmessage({ attachment_citations: [evidence] });
+  assert.deepEqual(getReply().citations, [evidence]);
+  ocr[2].onmessage({ done: true, content: 'OCR 结果' });
+  const reply = runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.at(-1);
+  assert.equal(runtime.sendChat(id, '', { regenerateFrom: reply.id }), true);
+  await resolveEmptyContext();
+  assert.equal(requests.at(-1)[6].ocr_purpose, undefined);
+  requests.at(-1)[2].onmessage({ done: true, content: '重新生成的描述' });
+});
+
+test('Agent retains complete recent UTF-8 turns within the 48 KiB goal budget', async () => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const store = runtime.useChatStore.getState();
+  const id = store.newSession();
+  const history = [
+    { id: 'old-user', role: 'user', content: 'old question' },
+    { id: 'old-body', role: 'assistant', content: '过'.repeat(15000) + ' old answer' },
+    { id: 'recent-user', role: 'user', content: 'previous question' },
+    { id: 'recent-body', role: 'assistant', content: '界'.repeat(12000) + ' end of recent answer' },
+    { id: 'next-user', role: 'user', content: 'newer question' },
+    { id: 'next-body', role: 'assistant', content: '恰'.repeat(2000) + ' end of newer answer' },
+  ];
+  for (const message of history) store.appendMessage(id, { ...message, createdAt: Date.now() });
+  const submitted = [];
+  globalThis.__workspaceChatApi.submitWorkspaceRun = async (workspaceId, kind, title, input) => {
+    submitted.push({ workspaceId, kind, title, input });
+    return { id: 'agent-budget-example', workspace_id: workspaceId, engine_version: 2 };
+  };
+  assert.equal(runtime.sendChat(id, '请续做', { agentMode: true }), true);
+  await tick();
+  const goal = submitted[0]?.input.goal;
+  assert.ok(goal);
+  assert.match(goal, /^\[Question\]\n请续做/);
+  assert.ok(goal.indexOf('user: previous question') < goal.indexOf('user: newer question'));
+  assert.ok(goal.includes(history[3].content));
+  assert.ok(goal.includes(history[5].content));
+  assert.ok(!goal.includes('old question') && !goal.includes('old answer'));
+  assert.ok(Buffer.byteLength(goal) > 32000 && Buffer.byteLength(goal) <= 48 * 1024);
+  await new Promise(resolve => setTimeout(resolve, 0));
+});
+
+test('manual session names are trimmed, validated, saved, and present in exported backups', async () => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const store = runtime.useChatStore.getState();
+  const id = store.newSession();
+  assert.equal(store.renameSession(id, '   '), false);
+  assert.equal(store.renameSession(id, '界'.repeat(121)), false);
+  const title = '📘'.repeat(120);
+  assert.equal(store.renameSession(id, '  ' + title + '  '), true);
+  // Read IndexedDB directly without flushing from the test. Renaming should
+  // commit before the generic 250 ms writer runs.
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('noosphere-conversations');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  let saved;
+  for (let attempt = 0; attempt < 8 && saved?.title !== title; attempt++) {
+    saved = await new Promise((resolve, reject) => {
+      const req = db.transaction('sessions').objectStore('sessions').get(id);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await tick();
+  }
+  db.close();
+  assert.equal(saved?.title, title);
+  await runtime.useChatStore.persist.rehydrate();
+  assert.equal(runtime.useChatStore.getState().sessions.find(s => s.id === id).title, title);
+  assert.equal(JSON.parse(runtime.exportChatBackup()).state.sessions.find(s => s.id === id).title, title);
+  // An explicitly chosen placeholder is still a title the user wants to keep.
+  assert.equal(store.renameSession(id, '  新会话  '), true);
+  store.appendMessage(id, { id: 'first-after-rename', role: 'user', content: '请保留我设置的标题', createdAt: 2 });
+  assert.equal(runtime.useChatStore.getState().sessions.find(s => s.id === id).title, '新会话');
+});
+
+test('normal chat stores thinking separately and never sends it back in later prompts', async () => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const id = runtime.useChatStore.getState().newSession();
+  assert.equal(runtime.sendChat(id, '先检查'), true);
+  const resolveEmptyContext = async () => {
+    resolveSearch({ workspace_id: 'alpha', project_id: 'project-alpha', context: '', mode: 'lexical', warnings: [], citations: [] });
+    await tick();
+  };
+  await resolveEmptyContext();
+  const first = requests.at(-1);
+  first[2].onmessage({ reasoning_content: '内部思考', token: '初步' });
+  first[2].onmessage({ reasoning_content: '，后续检查' });
+  first[2].onmessage({ done: true, content: '最终回复' });
+  await runtime.flushChatPersistence();
+  await runtime.useChatStore.persist.rehydrate();
+  const assistant = runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.at(-1);
+  assert.equal(assistant.content, '最终回复');
+  assert.equal(assistant.reasoningContent, '内部思考，后续检查');
+  assert.equal(runtime.sendChat(id, '再检查'), true);
+  await resolveEmptyContext();
+  const second = requests.at(-1);
+  assert.deepEqual(second[1].find(message => message.role === 'assistant'), { role: 'assistant', content: '最终回复' });
+  assert.ok(!JSON.stringify(second[1]).includes('内部思考'));
+  second[2].onmessage({ done: true, content: '第二次回复' });
+});

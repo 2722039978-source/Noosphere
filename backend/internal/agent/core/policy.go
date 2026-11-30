@@ -38,12 +38,8 @@ func (e *engine) toolPolicy(call providers.ToolCall) policyResult {
 }
 
 func (e *engine) checkToolArguments(call providers.ToolCall) error {
-	limit := 32000
-	if call.Function.Name == "generate_artifact" {
-		limit = 128000
-	}
-	if len(call.Function.Arguments) > limit {
-		return nil // The dispatcher's parameter limit reports this as an input error.
+	if len(call.Function.Arguments) > providers.MaxToolArgumentBytes {
+		return fmt.Errorf("工具参数超过 128 KiB")
 	}
 	var args toolArgs
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,9 +19,12 @@ import (
 const PDFWorkerFlag = "--attachment-pdf"
 const maxPDFPages = 100
 
+var ErrPDFNoText = errors.New("PDF 没有可提取的文字，扫描件可运行 OCR 或导出为文本")
+
 type pdfResult struct {
 	Sections []Section
 	Error    string
+	NoText   bool
 }
 
 // PDF parsing takes place in a short-lived child without server credentials.
@@ -56,6 +60,9 @@ func runPDFWorker(parent context.Context, timeout time.Duration, input io.Reader
 	var result pdfResult
 	if json.Unmarshal(output.Bytes(), &result) != nil {
 		return nil, fmt.Errorf("PDF 提取结果无效")
+	}
+	if result.NoText {
+		return nil, ErrPDFNoText
 	}
 	if result.Error != "" {
 		return nil, fmt.Errorf("%s", result.Error)
@@ -148,7 +155,8 @@ func readPDFAt(input io.ReaderAt, size int64) (result pdfResult) {
 		result.Sections = append(result.Sections, Section{Text: text, Page: i})
 	}
 	if len(result.Sections) == 0 {
-		result.Error = "PDF 没有可提取的文字，扫描件可先运行 OCR 或导出为文本"
+		result.Error = ErrPDFNoText.Error()
+		result.NoText = true
 	}
 	return result
 }

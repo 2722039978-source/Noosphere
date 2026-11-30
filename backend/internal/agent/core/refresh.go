@@ -124,7 +124,7 @@ func (e *engine) refresh() error {
 	e.Recheck = cloneChecks(e.RefreshChecks)
 	sample := e.ConflictedPaths[:min(12, len(e.ConflictedPaths))]
 	msg := fmt.Sprintf("工作区出现 %d 处输入变化。当前草稿已基于用户的新版本刷新。重叠文件使用用户版本，已有提议仍可通过 list_conflicts/read_conflict 查看。请重新核对影响并完成原验证和交付。重叠文件示例：%s", info.ChangedInputs, strings.Join(sample, "、"))
-	e.add(providers.ToolMessage{Role: "user", Content: msg})
+	e.add(providers.ToolMessage{Role: "user", Content: msg, InTurn: true})
 	detail := map[string]any{"changed_inputs": info.ChangedInputs, "conflicts": len(e.ConflictedPaths), "paths": sample}
 	if err = e.save("workspace_refreshed", "当前工作区已刷新，旧确认和交付检查已失效", detail); err != nil {
 		return err
@@ -146,7 +146,7 @@ func (e *engine) requireChecks() (any, error) {
 	}
 	e.Answer = ""
 	e.MissingAttempts++
-	e.add(providers.ToolMessage{Role: "user", Content: "草稿内容已变化。提交当前结果前，请重新执行以下检查：\n" + strings.Join(sample, "\n")})
+	e.add(providers.ToolMessage{Role: "user", Content: "草稿内容已变化。提交当前结果前，请重新执行以下检查：\n" + strings.Join(sample, "\n"), InTurn: true})
 	if e.MissingAttempts >= 3 {
 		return nil, e.wait("paused", "草稿变更后的验证尚未完成", map[string]any{"remaining": len(keys), "checks": sample})
 	}

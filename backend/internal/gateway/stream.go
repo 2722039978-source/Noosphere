@@ -86,7 +86,7 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Preview && (strings.TrimSpace(body.ModelID) == "" || body.SessionID != "" || body.AttachmentTurn.MessageID != "" ||
-		len(body.AttachmentTurn.IDs) != 0 || body.AttachmentTurn.Question != "") {
+		len(body.AttachmentTurn.IDs) != 0 || body.AttachmentTurn.Question != "" || body.AttachmentTurn.OCRPurpose != "") {
 		errors.WriteHTTP(w, r, errors.InvalidInput(errors.CatGateway, "模型试聊需要明确选择模型，且仅接收文本"))
 		return
 	}
@@ -111,17 +111,30 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
-	defer cancel()
-	messages, attachments, err := g.resolveChatAttachments(ctx, model, body.WorkspaceID, body.SessionID, body.AttachmentTurn, body.Messages)
-	if err != nil {
-		errors.WriteHTTP(w, r, errors.InvalidInput(errors.CatGateway, err.Error()))
-		return
+	ctx := r.Context()
+	if body.AttachmentTurn.OCRPurpose == "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 120*time.Second)
+		defer cancel()
 	}
 	start := time.Now()
 	var full strings.Builder
 	var callErr error
 	var execution *workspaces.Execution
+	var messages []map[string]string
+	var attachments workspaces.AttachmentContext
+	prepare := func() bool {
+		messages, attachments, callErr = g.resolveChatAttachments(ctx, model, body.WorkspaceID, body.SessionID, body.AttachmentTurn, body.Messages)
+		if callErr != nil && r.Context().Err() == nil {
+			errors.WriteHTTP(w, r, errors.InvalidInput(errors.CatGateway, callErr.Error()))
+		}
+		return callErr == nil
+	}
+	if body.AttachmentTurn.OCRPurpose == "" && !prepare() {
+		// Reject a local attachment validation failure before admitting the
+		// request ID, so the client can correct the attachments and retry.
+		return
+	}
 	if g.workspaceManager != nil && !body.Preview {
 		var err error
 		ctx, execution, err = g.workspaceManager.Start(ctx, workspaces.Run{ID: body.RequestID, WorkspaceID: body.WorkspaceID, SessionID: body.SessionID, Kind: "chat", Title: "AI 对话", ModelID: model.ID})
@@ -130,14 +143,24 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		execution.Emit("queued", "等待模型调用额度", nil)
-		if len(attachments.Citations) > 0 {
-			execution.Emit("attachments", "已准备附件引用", attachments)
-		}
 		defer func() {
 			if err := execution.Finish(map[string]any{"content": full.String(), "model_id": model.ID}, callErr); err != nil {
 				log.Printf("[workspaces] could not finish chat task %s: %v", execution.ID, err)
 			}
 		}()
+	}
+	if body.AttachmentTurn.OCRPurpose != "" {
+		if !prepare() {
+			return
+		}
+		// OCR has its own processing deadline. Keep the normal model budget
+		// after it finishes while both stages share the same cancellation.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 120*time.Second)
+		defer cancel()
+	}
+	if execution != nil && len(attachments.Citations) > 0 {
+		execution.Emit("attachments", "已准备附件引用", attachments)
 	}
 	if !body.Preview {
 		defer func() {
@@ -181,15 +204,9 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pMsgs := modelMessages(messages, attachments.ImageURLs)
-	temp, maxT := body.Temperature, body.MaxTokens
+	temp, maxT := body.Temperature, model.OutputTokens(body.MaxTokens)
 	if temp == 0 {
 		temp = 0.1
-	}
-	if maxT == 0 {
-		maxT = 4096
-	}
-	if model.MaxTokens > 0 {
-		maxT = model.MaxTokens
 	}
 	if body.Preview && (maxT < 1 || maxT > 768) {
 		maxT = 768
@@ -233,7 +250,7 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	controller := http.NewResponseController(w)
-	writeEvent := func(event map[string]string) error {
+	writeEvent := func(event any) error {
 		// Bound a slow/disconnected client's write, so it cannot hold an upstream slot forever.
 		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		data, err := json.Marshal(event)
@@ -250,6 +267,12 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 	if err := controller.Flush(); err != nil {
 		callErr = err
 		return
+	}
+	if body.AttachmentTurn.OCRPurpose != "" && len(attachments.Citations) > 0 {
+		callErr = writeEvent(map[string]any{"type": "attachments", "attachment_citations": attachments.Citations})
+		if callErr != nil {
+			return
+		}
 	}
 	fail := func(err error) {
 		callErr = err
@@ -283,11 +306,18 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 				fail(chunk.Error)
 				return
 			}
-			if chunk.Token != "" {
-				if firstToken && execution != nil {
+			if firstToken && (chunk.Token != "" || chunk.ReasoningContent != "") {
+				if execution != nil {
 					execution.Emit("streaming", "正在生成回复", nil)
 				}
 				firstToken = false
+			}
+			if chunk.ReasoningContent != "" {
+				if callErr = writeEvent(map[string]string{"type": "reasoning", "reasoning_content": chunk.ReasoningContent}); callErr != nil {
+					return
+				}
+			}
+			if chunk.Token != "" {
 				full.WriteString(chunk.Token)
 				if callErr = writeEvent(map[string]string{"type": "token", "token": chunk.Token}); callErr != nil {
 					return

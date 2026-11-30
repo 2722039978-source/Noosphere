@@ -38,25 +38,57 @@ func NewClaude(baseURL, apiKey string) (LLMProvider, error) {
 
 func (p *ClaudeProvider) Name() string { return "claude" }
 
+// The attachment store supplies original images as data URLs. Native
+// providers place the MIME type and the same base64 bytes in separate fields.
+func nativeImageData(value string) (mime, data string, err error) {
+	header, data, ok := strings.Cut(value, ",")
+	mime, isData := strings.CutPrefix(header, "data:")
+	mime, isBase64 := strings.CutSuffix(mime, ";base64")
+	if !ok || !isData || !isBase64 || !strings.HasPrefix(mime, "image/") || data == "" {
+		return "", "", fmt.Errorf("invalid inline image attachment")
+	}
+	return mime, data, nil
+}
+
+func claudeMessages(messages []Message) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, len(messages))
+	for _, m := range messages {
+		var content any = m.Content
+		if len(m.ImageURLs) > 0 {
+			parts := make([]map[string]any, 0, len(m.ImageURLs)+1)
+			for _, imageURL := range m.ImageURLs {
+				mime, data, err := nativeImageData(imageURL)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, map[string]any{
+					"type":   "image",
+					"source": map[string]string{"type": "base64", "media_type": mime, "data": data},
+				})
+			}
+			if m.Content != "" {
+				parts = append(parts, map[string]any{"type": "text", "text": m.Content})
+			}
+			content = parts
+		}
+		out = append(out, map[string]any{"role": m.Role, "content": content})
+	}
+	return out, nil
+}
+
 func (p *ClaudeProvider) Chat(ctx context.Context, model string, messages []Message, opts ChatOptions) (*ChatResponse, error) {
 	// Build Anthropic Messages API format
 	systemPrompt := opts.SystemPrompt
-	anthropicMsgs := make([]map[string]interface{}, 0)
-	for _, m := range messages {
-		anthropicMsgs = append(anthropicMsgs, map[string]interface{}{
-			"role":    m.Role,
-			"content": m.Content,
-		})
+	anthropicMsgs, err := claudeMessages(messages)
+	if err != nil {
+		return nil, err
 	}
 
 	temp := opts.Temperature
 	if temp == 0 && !opts.ExplicitTemperature {
 		temp = 0.1
 	}
-	maxT := opts.MaxTokens
-	if maxT == 0 {
-		maxT = 4096
-	}
+	maxT := outputTokenBudget(opts.MaxTokens)
 
 	body := map[string]interface{}{
 		"model":      model,
@@ -131,22 +163,16 @@ func (p *ClaudeProvider) Chat(ctx context.Context, model string, messages []Mess
 func (p *ClaudeProvider) ChatStream(ctx context.Context, model string, messages []Message, opts ChatOptions) (<-chan StreamChunk, error) {
 	// Build streaming request with stream: true
 	systemPrompt := opts.SystemPrompt
-	anthropicMsgs := make([]map[string]interface{}, 0)
-	for _, m := range messages {
-		anthropicMsgs = append(anthropicMsgs, map[string]interface{}{
-			"role":    m.Role,
-			"content": m.Content,
-		})
+	anthropicMsgs, err := claudeMessages(messages)
+	if err != nil {
+		return nil, err
 	}
 
 	temp := opts.Temperature
 	if temp == 0 && !opts.ExplicitTemperature {
 		temp = 0.1
 	}
-	maxT := opts.MaxTokens
-	if maxT == 0 {
-		maxT = 4096
-	}
+	maxT := outputTokenBudget(opts.MaxTokens)
 
 	body := map[string]interface{}{
 		"model":      model,
@@ -284,20 +310,25 @@ func (p *GeminiProvider) Chat(ctx context.Context, model string, messages []Mess
 		if role == "assistant" {
 			role = "model"
 		}
-		contents = append(contents, map[string]interface{}{
-			"role":  role,
-			"parts": []map[string]string{{"text": m.Content}},
-		})
+		parts := make([]map[string]any, 0, len(m.ImageURLs)+1)
+		if m.Content != "" || len(m.ImageURLs) == 0 {
+			parts = append(parts, map[string]any{"text": m.Content})
+		}
+		for _, imageURL := range m.ImageURLs {
+			mime, data, err := nativeImageData(imageURL)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, map[string]any{"inlineData": map[string]string{"mimeType": mime, "data": data}})
+		}
+		contents = append(contents, map[string]any{"role": role, "parts": parts})
 	}
 
 	temp := opts.Temperature
 	if temp == 0 && !opts.ExplicitTemperature {
 		temp = 0.1
 	}
-	maxT := opts.MaxTokens
-	if maxT == 0 {
-		maxT = 4096
-	}
+	maxT := outputTokenBudget(opts.MaxTokens)
 
 	generationConfig := map[string]interface{}{"maxOutputTokens": maxT}
 	if opts.TopP != nil {

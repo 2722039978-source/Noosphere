@@ -149,6 +149,9 @@ func inspectionTool(name string) bool {
 }
 func (e *engine) dispatch(ctx context.Context, call providers.ToolCall) (any, error) {
 	name, raw := call.Function.Name, json.RawMessage(call.Function.Arguments)
+	if len(raw) > providers.MaxToolArgumentBytes {
+		return nil, errors.New("工具参数超过 128 KiB，请分段编辑或使用草稿脚本")
+	}
 	if name == "read_conflict" || name == "list_conflicts" {
 		if len(e.ConflictedPaths) == 0 {
 			return nil, errors.New("当前工作区没有冲突")
@@ -156,8 +159,8 @@ func (e *engine) dispatch(ctx context.Context, call providers.ToolCall) (any, er
 		return e.conflictTool(ctx, call)
 	}
 	if name == "generate_artifact" {
-		if e.o.Generate == nil || len(raw) > 128000 {
-			return nil, errors.New("文档工具包不可用或请求超出限制")
+		if e.o.Generate == nil {
+			return nil, errors.New("文档工具包不可用")
 		}
 		var a toolArgs
 		_ = json.Unmarshal(raw, &a)
@@ -193,9 +196,6 @@ func (e *engine) dispatch(ctx context.Context, call providers.ToolCall) (any, er
 				return e.o.ReadOnly(ctx, name, raw)
 			}
 		}
-	}
-	if len(raw) > 32000 {
-		return nil, errors.New("工具参数超出传输限制；请分段编辑或使用草稿脚本")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

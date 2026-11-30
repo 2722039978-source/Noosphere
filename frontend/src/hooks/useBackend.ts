@@ -39,6 +39,7 @@ function useBackendController() {
   const [modules, setModules] = useState<Record<string, ModuleStateCompat>>({});
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [modelsReady, setModelsReady] = useState(false);
+  const [deepSeekOCRAvailable, setDeepSeekOCRAvailable] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
@@ -118,10 +119,14 @@ function useBackendController() {
       const d = await api.getModels();
       if(generation!==modelLoadGeneration.current)return;
       setModels(d.models || []);
+      setDeepSeekOCRAvailable(d.deepseek_ocr_available === true);
       setModelsReady(true);
       setModelsError(null);
     } catch (error) {
-      if(generation===modelLoadGeneration.current)setModelsError(errMessage(error));
+      if (generation === modelLoadGeneration.current) {
+        setDeepSeekOCRAvailable(false);
+        setModelsError(errMessage(error));
+      }
     }
   }, []);
 
@@ -295,7 +300,7 @@ function useBackendController() {
     startError || backendStatus.error?.trim() || connectionError;
 
   return {
-    health, modules, models, modelsReady, modelsError, sessions, metrics, backendStatus, retryCount,
+    health, modules, models, modelsReady, modelsError, deepSeekOCRAvailable, sessions, metrics, backendStatus, retryCount,
     backendError, startingBackend, restartBackend,
     checkHealth, loadModels, addModel, deleteModel,
     loadSessions, createSession, storeMemory, searchMemories,

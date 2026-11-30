@@ -90,6 +90,7 @@ export interface ModelCapabilities {
 export interface ModelsResponse {
   models: ModelConfig[];
   count?: number | null;
+  deepseek_ocr_available?: boolean;
 }
 
 export interface ModelSelection {
@@ -189,6 +190,8 @@ export interface ChatResponse {
 export interface StreamChunk {
   request_id?: string;
   token?: string;
+  reasoning_content?: string;
+  attachment_citations?: ContextCitation[];
   content?: string;
   count?: number;
   error?: string;
@@ -290,9 +293,12 @@ export interface ContextCitation {
 
 export interface ChatAttachment {
   id: string; name: string; size: number; source_hash: string;
+  ocr_required?: boolean;
 }
+export type AttachmentOCRPurpose = 'rich_layout_recognition' | 'text_recognition';
 export interface ChatAttachmentTurn {
   message_id: string; ids: string[]; question: string;
+  ocr_purpose?: AttachmentOCRPurpose;
 }
 
 export interface SourceLocation {

@@ -12,24 +12,27 @@ import (
 
 // SupportsImageInput reports the negotiated ability to attach pixels to a user message.
 func (model *ModelConfig) SupportsImageInput() bool {
-	return model != nil && model.visionEnabled() && (model.Provider == "openai_compatible" || model.Provider == "openai" || model.Provider == "ollama")
+	if model == nil {
+		return false
+	}
+	switch model.Provider {
+	case "openai_compatible", "openai", "ollama", "deepseek", "claude", "anthropic", "gemini", "google":
+		return model.visionEnabled()
+	default:
+		return false
+	}
 }
 
 func (g *Gateway) resolveChatAttachments(ctx context.Context, model *ModelConfig, workspaceID, sessionID string, turn workspaces.AttachmentTurn, messages []map[string]string) ([]map[string]string, workspaces.AttachmentContext, error) {
 	var sources workspaces.AttachmentContext
-	if len(turn.IDs) == 0 {
+	if len(turn.IDs) == 0 && turn.OCRPurpose == "" {
 		return messages, sources, nil
-	}
-	if g.workspaceManager == nil {
-		return nil, sources, fmt.Errorf("附件存储不可用，请重新启动应用")
 	}
 	i := len(messages) - 1
 	if i < 0 || messages[i]["role"] != "user" {
 		return nil, sources, fmt.Errorf("仅能将附件加入当前用户消息")
 	}
-	var err error
-	vision := model.SupportsImageInput()
-	sources, err = g.workspaceManager.PrepareModelAttachments(ctx, workspaceID, sessionID, turn, vision)
+	sources, err := g.PrepareModelAttachments(ctx, model, workspaceID, sessionID, turn)
 	if err != nil {
 		return nil, sources, err
 	}

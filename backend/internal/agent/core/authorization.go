@@ -29,7 +29,7 @@ func (e *engine) protected(name string) *ProtectedTool {
 func (e *engine) clearToolApproval() { e.ToolApproval = ""; e.ToolApproved = ""; e.ToolRejected = "" }
 func (e *engine) authorizeTool(call providers.ToolCall, t *ProtectedTool) (string, error) {
 	raw := json.RawMessage(call.Function.Arguments)
-	if !json.Valid(raw) || len(raw) > 32000 {
+	if !json.Valid(raw) || len(raw) > providers.MaxToolArgumentBytes {
 		return "", fmt.Errorf("操作参数无效")
 	}
 	scope, err := t.Prepare(e.ctx, raw)

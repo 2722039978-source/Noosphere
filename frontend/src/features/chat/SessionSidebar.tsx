@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Folder, MessageSquare, Plus, Search, SquarePen, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Folder, MessageSquare, Pencil, Plus, Search, SquarePen, Trash2, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -20,23 +20,63 @@ function MatchText({ match }: { match: NonNullable<SessionSearchResult['match']>
   return <>{match.snippet.slice(0, match.matchStart)}<mark>{match.snippet.slice(match.matchStart, match.matchEnd)}</mark>{match.snippet.slice(match.matchEnd)}</>;
 }
 
-const SessionItem = memo(function SessionItem({ result, active, running, onSelect }: {
+const SessionItem = memo(function SessionItem({ result, active, running, onSelect, restoreSearchFocus }: {
   result: SessionSearchResult;
   active: boolean;
   running: boolean;
   onSelect: SelectSession;
+  restoreSearchFocus: () => void;
 }) {
   const { session, match } = result;
+  const [draft, setDraft] = useState<string>();
+  const [invalid, setInvalid] = useState(false);
+  const renameButton = useRef<HTMLButtonElement>(null);
+
+  function stopEditing() {
+    setDraft(undefined);
+    setInvalid(false);
+    requestAnimationFrame(() => {
+      if (renameButton.current) renameButton.current.focus({ preventScroll: true });
+      else restoreSearchFocus();
+    });
+  }
+
   return <div className="ns-project-session group" data-active={active}>
-    <button type="button" onClick={() => onSelect(session.id, match?.messageId)}
-      aria-label={`打开会话 ${session.title}${match?.messageId ? '，定位匹配消息' : ''}`} title={session.title} aria-current={active ? 'true' : undefined}>
-      <MessageSquare size={13} aria-hidden="true" />
-      <span>{match?.source === 'title' ? <MatchText match={match} /> : session.title}
-        {match?.messageId && <small className="line-clamp-2 break-all text-text-3"><MatchText match={match} /></small>}
-      </span>
-      {running && <small className="ns-project-run-label">运行中</small>}
-    </button>
-    <Tooltip><TooltipTrigger asChild><button type="button" className="ns-session-remove" aria-label={`删除会话 ${session.title}`} onClick={() => useChatStore.getState().removeSession(session.id)}><Trash2 size={13} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="right">删除会话</TooltipContent></Tooltip>
+    {draft === undefined ? <>
+      <button type="button" onClick={() => onSelect(session.id, match?.messageId)}
+        aria-label={`打开会话 ${session.title}${match?.messageId ? '，定位匹配消息' : ''}`} title={session.title} aria-current={active ? 'true' : undefined}>
+        <MessageSquare size={13} aria-hidden="true" />
+        <span>{match?.source === 'title' ? <MatchText match={match} /> : session.title}
+          {match?.messageId && <small className="line-clamp-2 break-all text-text-3"><MatchText match={match} /></small>}
+        </span>
+        {running && <small className="ns-project-run-label">运行中</small>}
+      </button>
+      <div className="ns-session-actions">
+        <Tooltip><TooltipTrigger asChild><button ref={renameButton} type="button" className="ns-session-action" aria-label={`重命名会话 ${session.title}`}
+          onClick={() => setDraft(session.title)}><Pencil size={13} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="right">重命名会话</TooltipContent></Tooltip>
+        <Tooltip><TooltipTrigger asChild><button type="button" className="ns-session-action ns-session-remove" aria-label={`删除会话 ${session.title}`}
+          onClick={() => useChatStore.getState().removeSession(session.id)}><Trash2 size={13} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="right">删除会话</TooltipContent></Tooltip>
+      </div>
+    </> : <form className="ns-session-rename-form" onSubmit={event => {
+      event.preventDefault();
+      if (useChatStore.getState().renameSession(session.id, draft)) stopEditing();
+      else setInvalid(true);
+    }} onKeyDown={event => {
+      if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault();
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        stopEditing();
+      }
+    }}>
+      <Input autoFocus aria-label="会话标题" aria-invalid={invalid} value={draft}
+        onFocus={event => event.currentTarget.select()} onChange={event => { setDraft(event.target.value); setInvalid(false); }} />
+      <div className="ns-session-actions">
+        <button type="submit" className="ns-session-action" aria-label="保存会话标题" title="保存会话标题"><Check size={14} aria-hidden="true" /></button>
+        <button type="button" className="ns-session-action" aria-label="取消重命名" title="取消重命名" onClick={stopEditing}><X size={14} aria-hidden="true" /></button>
+      </div>
+      {invalid && <p role="alert" className="col-span-2 text-xs text-err">请输入 1–120 个字符。</p>}
+    </form>}
   </div>;
 });
 
@@ -68,7 +108,8 @@ export const SessionSidebar = memo(function SessionSidebar({ className, onSelect
     const ids = new Set(workspaces.map(workspace => workspace.id));
     const sessions = allSessions.filter(session => {
       const id = sessionWorkspaceId(session);
-      return deferredQuery ? ids.has(id) && session.messages.length : id === workspaceId && (session.messages.length || session.id === activeId);
+      const saved = session.messages.length > 0 || session.titleEdited;
+      return deferredQuery ? ids.has(id) && saved : id === workspaceId && (saved || session.id === activeId);
     });
     return searchSessions(sessions, deferredQuery);
   }, [allSessions, workspaces, workspaceId, activeId, deferredQuery]);
@@ -86,7 +127,8 @@ export const SessionSidebar = memo(function SessionSidebar({ className, onSelect
   function row(result: SessionSearchResult) {
     const { session } = result;
     return <SessionItem key={session.id} result={result} active={selectedChat && session.id === activeId} running={runningSession === session.id}
-      onSelect={(id, messageId) => choose(sessionWorkspaceId(session), id, messageId)} />;
+      onSelect={(id, messageId) => choose(sessionWorkspaceId(session), id, messageId)}
+      restoreSearchFocus={() => searchRef.current?.focus({ preventScroll: true })} />;
   }
 
   return <aside className={cn('ns-project-sidebar h-full shrink-0 flex-col', className)} aria-label="项目与会话">

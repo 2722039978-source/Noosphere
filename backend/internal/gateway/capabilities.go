@@ -47,7 +47,16 @@ func (model ModelConfig) visionEnabled() bool {
 	if model.ProtocolOptions.Vision != nil {
 		return *model.ProtocolOptions.Vision
 	}
-	return model.Metadata != nil && model.Metadata.Features.Vision == "supported"
+	if model.Metadata != nil && model.Metadata.Features.Vision != "" {
+		return model.Metadata.Features.Vision == "supported"
+	}
+	if model.Provider == "deepseek" {
+		switch strings.ToLower(strings.TrimSpace(model.ModelName)) {
+		case "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp":
+			return true
+		}
+	}
+	return false
 }
 
 func toolProviderAllowed(name string) bool {

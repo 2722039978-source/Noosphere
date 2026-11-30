@@ -141,12 +141,25 @@ pub struct ModelsResponse {
     #[serde(default)]
     pub models: Vec<ModelConfig>,
     pub count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deepseek_ocr_available: Option<bool>,
 }
 
 #[cfg(test)]
 mod capability_transport_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn model_list_preserves_deepseek_ocr_availability() {
+        let response: ModelsResponse = serde_json::from_value(json!({
+            "models": [], "deepseek_ocr_available": true,
+        }))
+        .unwrap();
+        assert_eq!(serde_json::to_value(response).unwrap()["deepseek_ocr_available"], true);
+        let response: ModelsResponse = serde_json::from_value(json!({ "models": [] })).unwrap();
+        assert!(serde_json::to_value(response).unwrap().get("deepseek_ocr_available").is_none());
+    }
 
     #[test]
     fn model_list_preserves_server_capabilities_and_legacy_unknown() {
@@ -191,6 +204,10 @@ pub struct StreamChunk {
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_citations: Option<Vec<serde_json::Value>>,
     /// Final authoritative text; replace accumulated text rather than append.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,

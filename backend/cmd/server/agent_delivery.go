@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/noosphere/backend/internal/agent/toolpack"
 	"io"
 	"runtime"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	agentcore "github.com/noosphere/backend/internal/agent/core"
 	"github.com/noosphere/backend/internal/agent/host"
 	"github.com/noosphere/backend/internal/agent/sandbox"
+	"github.com/noosphere/backend/internal/agent/toolpack"
 	"github.com/noosphere/backend/internal/gateway"
 	"github.com/noosphere/backend/internal/gateway/providers"
 	"github.com/noosphere/backend/internal/workspaces"
@@ -55,7 +55,7 @@ func (s deliverySession) Controls(after int64) ([]agentcore.Control, error) {
 	}
 	return out, nil
 }
-func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.Workspace, goal string, model *gateway.ModelConfig, gw *gateway.Gateway, registry *agent.Registry, mode string, budget agentBudget, systemEnabled bool) (any, error) {
+func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.Workspace, goal string, model *gateway.ModelConfig, gw *gateway.Gateway, registry *agent.Registry, mode string, budget agentBudget, systemEnabled bool, sessionID string, turn workspaces.AttachmentTurn) (any, error) {
 	id := workspaces.RunID(ctx)
 	validate := func() error { return m.ValidateAgent(ctx, id, ws.ID) }
 	if e := validate(); e != nil {
@@ -72,7 +72,30 @@ func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.
 	if e != nil {
 		return nil, e
 	}
-	o := agentcore.Options{MaxCommandSeconds: budget.CommandSeconds, Mode: mode, ContextWindow: model.ContextLength, MaxModelCalls: budget.ModelCalls, MaxToolCalls: budget.ToolCalls, MaxTokens: budget.Tokens, MaxActiveSeconds: budget.ActiveSeconds, Validate: validate}
+	var attachments workspaces.AttachmentContext
+	if turn.OCRPurpose != "" {
+		if !providers.ValidDeepSeekOCRPurpose(turn.OCRPurpose) {
+			return nil, fmt.Errorf("DeepSeek OCR 识别模式无效")
+		}
+		if !gw.DeepSeekOCRAvailable(model) {
+			return nil, workspaces.AgentWait{Status: "paused", Reason: "官方 DeepSeek OCR 凭据暂不可用，恢复连接后可继续任务"}
+		}
+		// Resolve references locally. A durable protected tool call handles the
+		// upload so resuming an Agent never replays it outside the approval flow.
+		attachments, e = m.PrepareAttachments(ctx, ws.ID, sessionID, turn)
+	} else {
+		attachments, e = gw.PrepareModelAttachments(ctx, model, ws.ID, sessionID, turn)
+	}
+	if e != nil {
+		return nil, e
+	}
+	goal += attachments.Prompt()
+	o := agentcore.Options{
+		InitialImageURLs: attachments.ImageURLs, ResetToolHistoryOnSteer: model.Provider == "deepseek" &&
+			(model.ProtocolOptions.Reasoning == nil || *model.ProtocolOptions.Reasoning),
+		MaxCommandSeconds: budget.CommandSeconds, Mode: mode, ContextWindow: model.ContextLength,
+		MaxModelCalls: budget.ModelCalls, MaxToolCalls: budget.ToolCalls, MaxTokens: budget.Tokens, MaxActiveSeconds: budget.ActiveSeconds, Validate: validate,
+	}
 	if toolpack.Status(m.AgentDataDir()).Installed {
 		o.Generate = func(c context.Context, raw json.RawMessage) (any, error) {
 			var spec toolpack.Spec
@@ -87,7 +110,18 @@ func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.
 			return toolpack.Generate(c, m.AgentDataDir(), d, spec)
 		}
 	}
+	if model.ContextLength > 0 {
+		o.OutputTokens = model.OutputTokens(0)
+	}
 	o.Protected = deliveryProtectedTools(m, ws, id, d, systemEnabled)
+	ocrTool, ocrPrompt, e := deliveryAttachmentOCR(ctx, gw, ws.ID, sessionID, model, turn)
+	if e != nil {
+		return nil, e
+	}
+	if ocrTool != nil {
+		o.Protected = append(o.Protected, *ocrTool)
+		goal += ocrPrompt
+	}
 	o.Publish = func(c context.Context, cursor int64, _ string, apply func() error) error {
 		return m.WithPublicationLease(c, id, ws.ID, cursor, apply)
 	}

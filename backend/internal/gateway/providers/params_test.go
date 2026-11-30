@@ -291,7 +291,7 @@ func TestResponsesInputMapsTurns(t *testing.T) {
 		{Role: "assistant", ToolCalls: []ToolCall{{ID: "call_1", Type: "function", Function: ToolFunction{Name: "project_list_files", Arguments: "{}"}}}},
 		{Role: "tool", ToolCallID: "call_1", Content: `{"ok":true}`},
 	}
-	items := responsesInput(messages)
+	items := responsesInput(messages, false)
 	if len(items) != 4 {
 		t.Fatalf("items = %d, want 4: %v", len(items), items)
 	}
@@ -509,6 +509,7 @@ func TestRejectedTopPDoesNotRetryAuthFailure(t *testing.T) {
 }
 
 func TestExplicitDeepSeekProtocolKeepsDirectAnswersOnProxyEndpoints(t *testing.T) {
+	disabled := false
 	for _, kind := range []string{"deepseek", "openai_compatible"} {
 		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -531,7 +532,7 @@ func TestExplicitDeepSeekProtocolKeepsDirectAnswersOnProxyEndpoints(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := provider.Chat(t.Context(), "fixture", nil, ChatOptions{}); err != nil {
+			if _, err := provider.Chat(t.Context(), "fixture", nil, ChatOptions{Reasoning: &disabled}); err != nil {
 				t.Fatal(err)
 			}
 		})
