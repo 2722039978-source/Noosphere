@@ -174,7 +174,7 @@ export function DevOpsPage() {
               return (
                 <div
                   key={name}
-                  className="flex items-center justify-between rounded-none px-3 py-2.5 text-[13px] hover:bg-secondary/40"
+                  className="flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] hover:bg-secondary/40"
                 >
                   <span className="flex items-center gap-2.5 text-text-2">
                     <StatusDot status={running ? "ok" : errored ? "err" : "idle"} pulse={running} />
@@ -204,24 +204,22 @@ export function DevOpsPage() {
             <h2 className="text-[15px] font-semibold text-text-1">诊断结果</h2>
             <div className="mt-4 flex flex-col gap-3">
               {diagResult.ai_diagnosis && (
-                <div className="rounded-none bg-brand-dim px-4 py-3.5 text-[13.5px] leading-relaxed text-text-1">
+                <div className="rounded-lg bg-brand-dim px-4 py-3.5 text-[13.5px] leading-relaxed text-text-1">
                   <div className="mb-1.5 flex items-center gap-2 text-xs text-brand-bright">
                     <ShieldCheck size={13} /> AI 诊断
                   </div>
-                  {diagResult.ai_diagnosis}
+                  <p className="whitespace-pre-wrap break-words">{diagResult.ai_diagnosis}</p>
                 </div>
               )}
               {Object.entries(diagResult.tools || {}).map(([name, result]) => (
-                <div key={name} className="rounded-none bg-secondary px-4 py-3">
+                <div key={name} className="rounded-lg bg-secondary px-4 py-3">
                   <div className="mb-1.5 flex items-center gap-2 text-[13px] text-acc-devops">
                     <TerminalSquare size={13} /> {name}
                     <Badge variant={result.success ? "ok" : "err"} className="ml-auto text-xs">
                       {result.success ? "成功" : "失败"}
                     </Badge>
                   </div>
-                  <pre className="max-h-[90px] overflow-auto font-mono text-xs whitespace-pre-wrap text-text-3">
-                    {result.output ? String(result.output).slice(0, 400) : result.error || "无输出"}
-                  </pre>
+                  <ToolOutput text={result.output ? String(result.output) : result.error || '无输出'} />
                 </div>
               ))}
             </div>
@@ -231,6 +229,15 @@ export function DevOpsPage() {
       </div>
     </div>
   );
+}
+
+function ToolOutput({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = text.length > 400;
+  return <>
+    <pre className="overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text-2">{long && !expanded ? text.slice(0, 400) + '…' : text}</pre>
+    {long && <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '展开全部'}</Button>}
+  </>;
 }
 
 function MetricCard({

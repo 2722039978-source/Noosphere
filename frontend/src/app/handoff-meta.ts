@@ -21,19 +21,19 @@ export function describeRouteHandoff(pathname: string): HandoffDescriptor {
   if (pathname === '/settings') {
     return {
       path: '/settings',
-      number: '06',
+      number: '07',
       title: '应用设置',
       english: 'PREFERENCES',
-      accent: '#7b6a58',
+      accent: 'var(--settings-a)',
     };
   }
   if (pathname === '/model-check' || pathname.startsWith('/model-lab') || pathname.startsWith('/evaluation-reports') || pathname.startsWith('/release-center')) {
     return {
       path: pathname,
-      number: '05',
+      number: '06',
       title: '模型测评',
       english: 'MODEL EVALUATION',
-      accent: '#586d84',
+      accent: 'var(--model-lab-a)',
     };
   }
   const normalized = modelSection(pathname) ? '/model-hub' : pathname;
@@ -53,7 +53,7 @@ export function describeRouteHandoff(pathname: string): HandoffDescriptor {
     number: '01',
     title: '对话与任务',
     english: 'CONVERSATION',
-    accent: '#8f5e34',
+    accent: 'var(--chat-a)',
   };
 }
 

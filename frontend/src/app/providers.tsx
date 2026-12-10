@@ -18,7 +18,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <BackendProvider>
-        <TooltipProvider>
+        <TooltipProvider delayDuration={380} skipDelayDuration={240}>
           <ToastProvider>
             <HashRouter>{children}</HashRouter>
           </ToastProvider>

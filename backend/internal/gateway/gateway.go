@@ -354,6 +354,9 @@ func (g *Gateway) HandleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		errors.WriteHTTP(w, r, modelSaveError(err))
 		return
 	}
+	g.providerMu.Lock()
+	g.evictProvider(modelID)
+	g.providerMu.Unlock()
 	json.NewEncoder(w).Encode(map[string]interface{}{"deleted": modelID})
 }
 
@@ -380,6 +383,7 @@ func (g *Gateway) HandleAddModel(w http.ResponseWriter, r *http.Request) {
 		ResetTemperatureSupport bool             `json:"reset_temperature_support"`
 		MaxTokensField          *string          `json:"max_tokens_field"`
 		ToolTransport           *string          `json:"tool_transport"`
+		Enabled                 *bool            `json:"enabled"`
 		StrictCredentialOrigin  bool             `json:"strict_credential_origin"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -462,6 +466,9 @@ func (g *Gateway) HandleAddModel(w http.ResponseWriter, r *http.Request) {
 		record := &g.config.Models[i]
 		record.IsDefault = record.ID == g.config.DefaultModel
 		if record.ID == body.ID {
+			if body.Enabled != nil {
+				record.Enabled = *body.Enabled
+			}
 			if body.MaxTokens != nil {
 				record.MaxTokens = *body.MaxTokens
 			}
@@ -676,13 +683,19 @@ func (g *Gateway) getOrCreateProvider(model *ModelConfig) (providers.LLMProvider
 	if local, ok := p.(interface{ SetLibraryDirectory(string) }); ok {
 		local.SetLibraryDirectory(g.libraryDirectory())
 	}
-	for cached := range g.providers {
-		if strings.HasPrefix(cached, model.ID+":") {
-			delete(g.providers, cached)
-		}
-	}
+	g.evictProvider(model.ID)
 	g.providers[key] = p
 	return p, nil
+}
+
+// evictProvider is called with providerMu held. Restrict eviction to the exact
+// id so that ids containing colons cannot evict a different model.
+func (g *Gateway) evictProvider(id string) {
+	for key := range g.providers {
+		if at := strings.LastIndexByte(key, ':'); at >= 0 && key[:at] == id {
+			delete(g.providers, key)
+		}
+	}
 }
 
 // isRetryable returns true for transient errors.

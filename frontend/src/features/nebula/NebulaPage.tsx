@@ -1,3 +1,4 @@
+import { PageHeader } from '@/components/ui/page-header';
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from 'react-router-dom';
 import { BookOpen, Brain, Plus, Search, Sparkles } from "lucide-react";
@@ -32,9 +33,7 @@ export function NebulaPage() {
   return (
     <div className="ns-nebula-scroll" data-workspace-page="nebula">
       <div className="ns-page-wrap ns-nebula-page">
-        <header className="ns-page-header ns-memory-page-heading">
-          <div className="min-w-0 flex-1"><h1>{history ? '历史记忆' : '记忆'}</h1></div>
-        </header>
+        <PageHeader className="ns-memory-page-heading" title={history ? '历史记忆' : '记忆'} icon={<Brain size={20} />} accent="var(--acc-nebula)" />
         {history ? <MemoryArchive /> : <KnowledgePanel />}
       </div>
     </div>
@@ -47,6 +46,7 @@ function MemoryArchive() {
   const [activeId, setActiveId] = useState("");
   const [memoryInput, setMemoryInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const [searched, setSearched] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -68,6 +68,8 @@ function MemoryArchive() {
     setActiveId(id); setSearchResults([]); setSearched(false);
     setError(''); setNotice(''); setStoring(false); setSearching(false);
   };
+
+  useEffect(() => { if (!activeId && sessions[0]) selectSession(sessions[0].id); }, [activeId, sessions]);
 
   const handleCreate = async () => {
     if (creating) return;
@@ -104,6 +106,7 @@ function MemoryArchive() {
     try {
       const r = await searchMemories(activeId, searchQuery);
       if (!alive.current || epoch !== selection.current) return;
+      setSubmittedQuery(searchQuery.trim());
       setSearchResults(r.results || []);
       setSearched(true);
     } catch (e) {
@@ -184,7 +187,7 @@ function MemoryArchive() {
           {searched && searchResults.length === 0 && (
             <EmptyState
               icon={<Search size={18} />}
-              title={`没有匹配「${searchQuery}」的记忆`}
+              title={`没有匹配「${submittedQuery}」的记忆`}
               description="尝试更换关键词，或先存储一些记忆内容。"
             />
           )}

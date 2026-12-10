@@ -7,59 +7,13 @@
 
 .ns-workbench {
   padding: 0 8px 8px 0;
-  background: light-dark(#efeae3, #131311);
+  background: transparent;
   color: var(--text-1);
 }
 
-html:not(.dark) .ns-reference-shell.ns-workbench {
-  --bg-app: #faf7f3;
-  --bg-raised: #f4efe8;
-  --bg-elevated: #fffdf9;
-  --bg-input: #fcfaf6;
-  --bg-glass: rgba(252, 249, 244, .92);
-  --border-subtle: rgba(88, 69, 49, .09);
-  --border-soft: rgba(88, 69, 49, .16);
-  --border-strong: rgba(88, 69, 49, .30);
-  --text-1: #231e1a;
-  --text-2: #544b43;
-  --text-3: #7a6f64;
-  --brand: #8f5e34;
-  --brand-bright: #704521;
-  --brand-dim: rgba(143, 94, 52, .11);
-  --primary: #26211c;
-  --primary-foreground: #fbf8f4;
-  --secondary: rgba(88, 69, 49, .065);
-  --muted: rgba(88, 69, 49, .05);
-  --ring: #9b6b3e;
-  --ns-shadow-soft: 0 2px 10px rgba(49, 34, 20, .04), 0 1px 2px rgba(49, 34, 20, .03);
-  --ns-shadow-float: 0 12px 34px rgba(49, 34, 20, .09), 0 2px 8px rgba(49, 34, 20, .04);
-  --ns-shadow-pop: 0 22px 56px rgba(32, 22, 13, .16);
-}
 
-html.dark .ns-reference-shell.ns-workbench {
-  --bg-app: #191816;
-  --bg-raised: #161513;
-  --bg-elevated: #21201d;
-  --bg-input: #1d1c19;
-  --bg-glass: rgba(29, 28, 25, .90);
-  --border-subtle: rgba(235, 223, 208, .08);
-  --border-soft: rgba(235, 223, 208, .15);
-  --border-strong: rgba(235, 223, 208, .28);
-  --text-1: #ede8e0;
-  --text-2: #b9b2a7;
-  --text-3: #8c867c;
-  --brand: #d0a574;
-  --brand-bright: #e3bc8e;
-  --brand-dim: rgba(208, 165, 116, .14);
-  --primary: #d0a574;
-  --primary-foreground: #1b1712;
-  --secondary: rgba(235, 223, 208, .07);
-  --muted: rgba(235, 223, 208, .045);
-  --ring: #d0a574;
-  --ns-shadow-soft: 0 2px 12px rgba(0, 0, 0, .24);
-  --ns-shadow-float: 0 14px 36px rgba(0, 0, 0, .38);
-  --ns-shadow-pop: 0 24px 64px rgba(0, 0, 0, .55);
-}
+
+
 
 .ns-workbench-frame {
   overflow: hidden;
@@ -139,9 +93,10 @@ html.dark .ns-reference-shell.ns-workbench {
   transition: transform 200ms var(--ns-ease-out);
 }
 
+.ns-rail-button[aria-label] svg { color:var(--item-accent,var(--text-2)); }
 .ns-rail-button:hover {
   color: var(--text-1);
-  background: light-dark(rgba(88, 69, 49, .08), rgba(235, 223, 208, .08));
+  background: var(--secondary);
 }
 
 .ns-rail-button:active:not(:disabled) {
@@ -151,10 +106,10 @@ html.dark .ns-reference-shell.ns-workbench {
 .ns-rail-button[aria-current="page"],
 .ns-rail-button[aria-expanded="true"] {
   background: light-dark(
-    color-mix(in srgb, var(--item-accent, var(--brand)) 13%, #fffdf9),
-    color-mix(in srgb, var(--item-accent, var(--brand)) 20%, #1d1c19)
+    color-mix(in srgb, var(--item-accent, var(--brand)) 13%, var(--solid-float)),
+    color-mix(in srgb, var(--item-accent, var(--brand)) 20%, var(--solid-panel))
   );
-  color: light-dark(var(--item-accent, var(--brand)), var(--brand-bright));
+  color: var(--item-accent, var(--brand));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--item-accent, var(--brand)) 24%, transparent);
 }
 
@@ -207,13 +162,13 @@ html.dark .ns-reference-shell.ns-workbench {
   gap: 8px;
   font-size: 10px;
   letter-spacing: .12em;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
 }
 
 .ns-tool-sidebar-kicker b {
   font-family: var(--font-mono);
   font-weight: 600;
-  color: var(--module-accent, var(--brand));
+  color: color-mix(in srgb, var(--module-accent) 60%, var(--text-1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -253,13 +208,13 @@ html.dark .ns-reference-shell.ns-workbench {
 
 .ns-section-links a:hover {
   color: var(--text-1);
-  background: light-dark(rgba(88, 69, 49, .06), rgba(235, 223, 208, .06));
+  background: var(--secondary);
 }
 
 .ns-section-links a[aria-current="page"] {
   color: var(--text-1);
   background: light-dark(
-    color-mix(in srgb, var(--module-accent, var(--brand)) 11%, #fffdf9),
+    color-mix(in srgb, var(--module-accent, var(--brand)) 11%, var(--solid-float)),
     color-mix(in srgb, var(--module-accent, var(--brand)) 17%, transparent)
   );
   font-weight: 600;
@@ -284,7 +239,7 @@ html.dark .ns-reference-shell.ns-workbench {
   padding: 8px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  background: light-dark(rgba(255, 253, 249, .7), rgba(255, 255, 255, .025));
+  background: var(--glass-input-bg);
   text-align: left;
   color: var(--text-2);
   transition: border-color 160ms var(--ns-ease-out), background-color 160ms var(--ns-ease-out);
@@ -319,7 +274,7 @@ html.dark .ns-reference-shell.ns-workbench {
 
 .ns-tool-workspace-copy small {
   font-size: 10.5px;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

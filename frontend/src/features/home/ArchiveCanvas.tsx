@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { WORKSPACE_MODULES } from '@/app/modules';
 import { ArchiveScene } from './scene/scene';
 import { FrameBudget } from './render-budget';
 
-type Props = { selected: number; onSelect: (index: number) => void; highQuality: boolean; inspecting: boolean; onFailure: () => void; onAutoQuality: () => void; adaptive: boolean; onReady?: () => void; decorative?: boolean };
+type Props = { simpleMotion?: boolean; selected: number; onSelect: (index: number) => void; highQuality: boolean; inspecting: boolean; onFailure: () => void; onAutoQuality: () => void; adaptive: boolean; onReady?: () => void; decorative?: boolean };
 
 /** Reference scene with a bounded React lifetime and demand-driven rendering. */
 export default function ArchiveCanvas(props: Props) {
@@ -20,6 +21,24 @@ export default function ArchiveCanvas(props: Props) {
       wake.current();
     }
   }, [props.selected, props.inspecting, loaded]);
+  useEffect(() => {
+    if (!sceneRef.current) return;
+    const root = document.documentElement;
+    const update = () => {
+      const module = WORKSPACE_MODULES[props.selected];
+      const accent = getComputedStyle(root).getPropertyValue(`--${module.id === 'assistant' ? 'chat' : module.id}-a`).trim();
+      sceneRef.current?.setTheme(root.classList.contains('dark'), accent || undefined);
+      wake.current();
+    };
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, [props.selected, loaded]);
+  useEffect(() => {
+    sceneRef.current?.setReduced(Boolean(props.simpleMotion) || matchMedia('(prefers-reduced-motion: reduce)').matches);
+    wake.current();
+  }, [props.simpleMotion]);
   useEffect(() => { sceneRef.current?.setQuality(props.highQuality); wake.current(); }, [props.highQuality]);
 
   useEffect(() => {
@@ -28,10 +47,11 @@ export default function ArchiveCanvas(props: Props) {
     let scene: ArchiveScene;
     try { scene = new ArchiveScene(container); } catch { current.current.onFailure(); return; }
     sceneRef.current = scene;
+    scene.setTheme(document.documentElement.classList.contains('dark'));
     scene.setPresentation(props.decorative ? 'overview' : 'archive');
     let disposed = false, ready = false, frame = 0, until = 0, previousDraw = 0;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    const updateMotion = () => { scene.setReduced(reduced.matches); requestDraw(); };
+    const updateMotion = () => { scene.setReduced(reduced.matches || Boolean(current.current.simpleMotion)); requestDraw(); };
     const budget = new FrameBudget(props.decorative ? 48 : 28);
     const draw = (now: number) => {
       frame = 0;
@@ -52,8 +72,8 @@ export default function ArchiveCanvas(props: Props) {
     };
     wake.current = requestDraw;
     reduced.addEventListener('change', updateMotion);
-    scene.setReduced(reduced.matches);
-    const breath = props.decorative ? setInterval(() => { if (!reduced.matches) requestDraw(2400); }, 16000) : undefined;
+    scene.setReduced(reduced.matches || Boolean(current.current.simpleMotion));
+    const breath = props.decorative ? setInterval(() => { if (!reduced.matches && !current.current.simpleMotion) requestDraw(2400); }, 16000) : undefined;
     const resize = () => { if (!disposed) { scene.resize(); requestDraw(); } };
     const observer = new ResizeObserver(resize);
     observer.observe(container);

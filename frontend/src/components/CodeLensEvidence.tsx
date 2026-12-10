@@ -12,7 +12,7 @@ function EvidenceDrawer({ label, title, description, children }: {
   const [open, setOpen] = useState(false);
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="outline" size="sm" type="button" className="max-w-full whitespace-normal text-left">{label}</Button></DialogTrigger>
-    <DialogContent className="!left-auto !right-0 !top-0 !h-dvh !w-full !max-w-[min(100vw,44rem)] !translate-x-0 !translate-y-0 content-start !rounded-none overflow-y-auto border-l border-border-soft">
+    <DialogContent placement="right" className="ns-evidence-drawer content-start overflow-y-auto">
       <DialogTitle className="break-all pr-10">{title}</DialogTitle>
       <DialogDescription>{description}</DialogDescription>
       {open && children}

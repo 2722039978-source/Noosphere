@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/noosphere/backend/internal/core"
@@ -64,11 +65,20 @@ func registerRoutes(mux *http.ServeMux, lc *core.Lifecycle, gw *gateway.Gateway)
 func healthHandler(lc *core.Lifecycle) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		modules := lc.Snapshot()
+		failed := make([]string, 0)
+		for name, module := range modules {
+			if module.State == core.StateError {
+				failed = append(failed, name)
+			}
+		}
+		sort.Strings(failed)
 		json.NewEncoder(w).Encode(map[string]interface{}{
+			"degraded": len(failed) > 0, "failed_modules": failed,
 			"status":      "ok",
 			"instance_id": os.Getenv("NOOSPHERE_BACKEND_INSTANCE"),
 			"version":     Version,
-			"modules":     lc.Snapshot(),
+			"modules":     modules,
 			"time":        time.Now().UTC().Format(time.RFC3339),
 		})
 	}

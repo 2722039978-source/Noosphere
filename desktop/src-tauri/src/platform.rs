@@ -149,6 +149,10 @@ pub(crate) fn open_directory(path: &Path) -> Result<(), String> {
     if !path.is_absolute() || !path.is_dir() {
         return Err("目录不存在或路径不是绝对路径".into());
     }
+    open_target(path.as_os_str())
+}
+
+pub(crate) fn open_target(target: &std::ffi::OsStr) -> Result<(), String> {
     #[cfg(windows)]
     let opener = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
@@ -163,12 +167,12 @@ pub(crate) fn open_directory(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     command.env("PATH", "/usr/local/bin:/usr/bin:/bin");
     let mut child = command
-        .arg(path)
+        .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| format!("无法打开目录：{error}"))?;
+        .map_err(|error| format!("无法打开目标：{error}"))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

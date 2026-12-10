@@ -8,20 +8,26 @@ use serde_json::{json, Map, Value};
 use tauri::ipc::Channel;
 
 #[tauri::command]
-pub fn get_models() -> Result<ModelsResponse, ApiError> {
-    api_get("/api/gateway/models")
+pub async fn get_models() -> Result<ModelsResponse, ApiError> {
+    crate::commands::services::blocking(move || {
+        api_get("/api/gateway/models")
+    }).await
 }
 
 #[tauri::command]
-pub fn add_model(model: ModelConfig) -> Result<Value, ApiError> {
-    let mut body = serde_json::to_value(model).map_err(|_| ApiError::new("无法保存模型配置"))?;
-    body["strict_credential_origin"] = Value::Bool(true);
-    api_post("/api/gateway/models", &body.to_string())
+pub async fn add_model(model: ModelConfig) -> Result<Value, ApiError> {
+    crate::commands::services::blocking(move || {
+        let mut body = serde_json::to_value(model).map_err(|_| ApiError::new("无法保存模型配置"))?;
+        body["strict_credential_origin"] = Value::Bool(true);
+        api_post("/api/gateway/models", &body.to_string())
+    }).await
 }
 
 #[tauri::command]
-pub fn delete_model(id: String) -> Result<Value, ApiError> {
-    api_delete(&format!("/api/gateway/models/{id}"))
+pub async fn delete_model(id: String) -> Result<Value, ApiError> {
+    crate::commands::services::blocking(move || {
+        api_delete(&format!("/api/gateway/models/{id}"))
+    }).await
 }
 
 #[tauri::command]
@@ -88,24 +94,28 @@ mod diagnostic_tests {
 
 /// 非流式对话: 返回结构化 ChatResponse
 #[tauri::command]
-pub fn gateway_chat(
+pub async fn gateway_chat(
     messages: Vec<ChatMessageParam>,
     model_id: Option<String>,
     project: Option<String>,
     system_prompt: Option<String>,
 ) -> Result<ChatResponse, ApiError> {
-    let body = json!({
-        "messages": messages,
-        "model_id": model_id.unwrap_or_default(),
-        "project": project.unwrap_or_default(),
-        "system_prompt": system_prompt.unwrap_or_default(),
-    });
-    api_post("/api/gateway/chat", &body.to_string())
+    crate::commands::services::blocking(move || {
+        let body = json!({
+            "messages": messages,
+            "model_id": model_id.unwrap_or_default(),
+            "project": project.unwrap_or_default(),
+            "system_prompt": system_prompt.unwrap_or_default(),
+        });
+        api_post("/api/gateway/chat", &body.to_string())
+    }).await
 }
 
 #[tauri::command]
-pub fn gateway_stats() -> Result<Value, ApiError> {
-    api_get("/api/gateway/stats")
+pub async fn gateway_stats() -> Result<Value, ApiError> {
+    crate::commands::services::blocking(move || {
+        api_get("/api/gateway/stats")
+    }).await
 }
 
 /// Resolve only once the request is registered, so a subsequent cancel cannot miss it.

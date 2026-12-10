@@ -1,43 +1,49 @@
 import { create } from "zustand";
 
-export type Theme = "dark" | "light";
-
-const STORAGE_KEY = "noosphere-theme";
-
-function readInitialTheme(): Theme {
+export type Theme = "system" | "light" | "dark";
+const key = "noosphere-theme";
+const media = matchMedia("(prefers-color-scheme: dark)");
+const resolve = (mode: Theme) =>
+  mode === "system" ? (media.matches ? "dark" : "light") : mode;
+function read(): Theme {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "light" || saved === "dark") return saved;
+    const saved = localStorage.getItem(key);
+    if (saved === "dark" || saved === "light") return saved;
   } catch {
-    /* localStorage 不可用时沿用档案界面的浅色主题 */
+    /* private browsing */
   }
-  return "light";
+  return "system";
 }
-
-function applyTheme(theme: Theme) {
-  document.documentElement.classList.toggle("light", theme === "light");
+function apply(mode: Theme) {
+  const theme = resolve(mode);
   document.documentElement.classList.toggle("dark", theme === "dark");
+  document.documentElement.classList.toggle("light", theme === "light");
+  return theme;
 }
-
 interface ThemeState {
   theme: Theme;
-  toggle: () => void;
-  setTheme: (t: Theme) => void;
+  resolved: "light" | "dark";
+  toggle(): void;
+  setTheme(t: Theme): void;
 }
-
+const initial = read();
 export const useThemeStore = create<ThemeState>((set, get) => ({
-  theme: readInitialTheme(),
-  toggle: () => get().setTheme(get().theme === "dark" ? "light" : "dark"),
-  setTheme: (t) => {
+  theme: initial,
+  resolved: apply(initial),
+  toggle: () => get().setTheme(get().resolved === "dark" ? "light" : "dark"),
+  setTheme(theme) {
     try {
-      localStorage.setItem(STORAGE_KEY, t);
+      localStorage.setItem(key, theme);
     } catch {
-      /* ignore */
+      /* session preference still works */
     }
-    applyTheme(t);
-    set({ theme: t });
+    set({ theme, resolved: apply(theme) });
   },
 }));
-
-// 挂载时立即应用主题 (与 index.html 内联脚本一致, 避免闪烁)
-applyTheme(useThemeStore.getState().theme);
+const sync = () => {
+  if (useThemeStore.getState().theme === "system")
+    useThemeStore.setState({ resolved: apply("system") });
+};
+media.addEventListener("change", sync);
+if (import.meta.hot)
+  import.meta.hot.dispose(() => media.removeEventListener("change", sync));

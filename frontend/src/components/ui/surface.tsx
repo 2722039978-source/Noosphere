@@ -7,7 +7,7 @@ function Surface({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="surface"
-      className={cn("ns-surface border border-border-soft bg-bg-raised/40", className)}
+      className={cn("ns-surface border border-border-soft ", className)}
       {...props}
     />
   );

@@ -79,7 +79,7 @@
 
 .ns-conversation-list-label {
   padding: 4px 10px 6px;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
   font-size: 11px;
   font-weight: 550;
   letter-spacing: .04em;
@@ -133,7 +133,7 @@
 .ns-project-session > button:first-child svg,
 .ns-session-placeholder svg {
   flex-shrink: 0;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
   transition: color 160ms;
 }
 
@@ -201,7 +201,7 @@
   width: 26px;
   height: 26px;
   border-radius: 6px;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
   transition: opacity 150ms, color 140ms, background-color 140ms;
 }
 
@@ -246,7 +246,7 @@
   border-radius: 7px;
   padding: 5px 10px;
   text-align: left;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
   font-size: 12px;
   transition: background-color 150ms, color 150ms;
 }
@@ -289,7 +289,7 @@
 
 .ns-sidebar-project svg {
   flex-shrink: 0;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
 }
 
 .ns-sidebar-project span {
@@ -311,7 +311,7 @@
 }
 
 .ns-sidebar-add-project {
-  color: var(--text-3);
+  color: var(--text-muted-readable);
   font-size: 12.5px;
 }
 
@@ -378,7 +378,7 @@
 
 .ns-sidebar-task > svg {
   flex-shrink: 0;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
 }
 
 .ns-sidebar-task > span {
@@ -391,7 +391,7 @@
 
 .ns-sidebar-task small {
   flex-shrink: 0;
-  color: var(--text-3);
+  color: var(--text-muted-readable);
   font-size: 10.5px;
 }
 
@@ -438,3 +438,5 @@
 .ns-project-sidebar-drawer .ns-sidebar-top {
   padding-right: 41px;
 }
+
+.ns-project-session small.line-clamp-2 { white-space: normal; overflow-wrap: anywhere; }

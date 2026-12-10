@@ -85,8 +85,21 @@ export function createStreamRunner(options: RunnerOptions) {
     );
     return pending;
   }
+  function resetIdleDeadline(run: Running, initial = false) {
+    if (run.input.agentMode || run.ended) return;
+    clearTimeout(run.deadline);
+    // First output can include OCR (180s), queue admission (60s), and
+    // upstream setup (120s). After progress only the model idle budget applies.
+    const timeout = initial ? (run.input.attachmentTurn?.ocr_purpose ? 375_000 : 195_000) : 130_000;
+    run.deadline = setTimeout(() => {
+      if (run.ended) return;
+      finish(run, "failed", "等待模型输出超时，请重试。");
+      void cancelTransport(run).catch(() => {});
+    }, options.timeoutMs ?? timeout);
+  }
   function receive(run: Running, event: RunEvent) {
     if (current !== run || run.ended || (event.request_id && event.request_id !== run.input.requestId)) return;
+    if (event.token || event.reasoning_content) resetIdleDeadline(run);
     if (event.attachment_citations && run.input.attachmentTurn?.ocr_purpose) {
       options.attachmentCitations?.(run.input, event.attachment_citations);
     }
@@ -131,13 +144,7 @@ export function createStreamRunner(options: RunnerOptions) {
           run.phase = "waiting";
           options.active({ ...input, phase: "waiting" });
           // Agent 的执行期限由后台任务管理，排队和多轮请求继续读取任务状态。
-          if (!input.agentMode) {
-            run.deadline = setTimeout(() => {
-              if (run.ended) return;
-              finish(run, "failed", "模型响应超时，请重试。");
-              void cancelTransport(run).catch(() => {});
-            }, options.timeoutMs ?? (input.attachmentTurn?.ocr_purpose ? 315_000 : 130_000));
-          }
+          resetIdleDeadline(run, true);
           run.acknowledged = options.start(input, messages, (event) => receive(run, event));
           await run.acknowledged;
         } catch (error) {

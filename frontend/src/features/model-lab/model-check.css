@@ -60,7 +60,7 @@
   animation: ns-panel-enter 260ms 35ms var(--ns-ease-out) both;
 }
 .ns-model-check-turns { height: clamp(200px, 40vh, 380px); overflow-y: auto; padding: 18px; }
-.ns-model-check-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100%; text-align: center; color: var(--text-3); font-size: 13.5px; }
+.ns-model-check-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100%; text-align: center; color: var(--text-muted-readable); font-size: 13.5px; }
 .ns-model-check-empty svg { color: var(--trial-accent); opacity: .85; }
 .ns-model-check-turn { display: grid; gap: 9px; margin-bottom: 16px; font-size: 14px; line-height: 1.72; animation: ns-panel-enter 200ms var(--ns-ease-out) both; }
 .ns-model-check-question {
@@ -73,7 +73,7 @@
 }
 .ns-model-check-question, .ns-model-check-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ns-model-check-answer { padding-left: 12px; border-left: 2px solid color-mix(in srgb, var(--trial-accent) 42%, transparent); }
-.ns-model-check-answer > p[role="status"] { color: var(--text-3); font-size: 12.5px; }
+.ns-model-check-answer > p[role="status"] { color: var(--text-muted-readable); font-size: 12.5px; }
 .ns-model-check-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--err); font-size: 12.5px; line-height: 1.5; margin: 5px 0; }
 .ns-model-check-composer { display: grid; gap: 10px; padding: 13px 15px 14px; border-top: 1px solid var(--border-subtle); background: light-dark(rgba(244, 239, 232, .42), rgba(255, 255, 255, .015)); }
 .ns-model-check-composer textarea { resize: vertical; min-height: 58px; max-height: 128px; }

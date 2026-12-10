@@ -4,15 +4,32 @@ import { useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useChatPersistence, useChatStore } from './chat-store';
+import { selectSessionList, useChatPersistence, useChatStore } from './chat-store';
 import { searchSessions, type SessionSearchResult } from './session-search';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { useUiStore } from '@/stores/ui-store';
 import { sessionWorkspaceId } from './chat-backup';
 import { sortRecentWorkspaces } from './workspace-recency';
-import { useGenerationStore } from './chat-runtime';
+import { cancelGeneration, useGenerationStore } from './chat-runtime';
 import { WorkspaceTasks } from './WorkspaceTasks';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { useToast } from '@/components/ui/toast';
+import { useSyncExternalStore } from 'react';
 import './project-sidebar.css';
+
+const pendingDeletions = new Map<string, ReturnType<typeof setTimeout>>();
+const deletionListeners = new Set<() => void>();
+let deletionRevision = 0;
+function changedDeletions() { deletionRevision++; for (const listener of deletionListeners) listener(); }
+function subscribeDeletions(fn: () => void) { deletionListeners.add(fn); return () => { deletionListeners.delete(fn); }; }
+function finishDelete(id: string, commit: boolean) {
+  if (!pendingDeletions.has(id)) return;
+  clearTimeout(pendingDeletions.get(id)); pendingDeletions.delete(id);
+  if (commit) useChatStore.getState().removeSession(id);
+  changedDeletions();
+}
+export function commitPendingChatDeletes() { for (const id of pendingDeletions.keys()) finishDelete(id, true); }
+
 
 type SelectSession = (sessionId: string, messageId?: string) => void;
 
@@ -20,11 +37,12 @@ function MatchText({ match }: { match: NonNullable<SessionSearchResult['match']>
   return <>{match.snippet.slice(0, match.matchStart)}<mark>{match.snippet.slice(match.matchStart, match.matchEnd)}</mark>{match.snippet.slice(match.matchEnd)}</>;
 }
 
-const SessionItem = memo(function SessionItem({ result, active, running, onSelect, restoreSearchFocus }: {
+const SessionItem = memo(function SessionItem({ result, active, running, onSelect, onDelete, restoreSearchFocus }: {
   result: SessionSearchResult;
   active: boolean;
   running: boolean;
   onSelect: SelectSession;
+  onDelete: (id: string) => void;
   restoreSearchFocus: () => void;
 }) {
   const { session, match } = result;
@@ -55,7 +73,7 @@ const SessionItem = memo(function SessionItem({ result, active, running, onSelec
         <Tooltip><TooltipTrigger asChild><button ref={renameButton} type="button" className="ns-session-action" aria-label={`重命名会话 ${session.title}`}
           onClick={() => setDraft(session.title)}><Pencil size={13} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="right">重命名会话</TooltipContent></Tooltip>
         <Tooltip><TooltipTrigger asChild><button type="button" className="ns-session-action ns-session-remove" aria-label={`删除会话 ${session.title}`}
-          onClick={() => useChatStore.getState().removeSession(session.id)}><Trash2 size={13} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="right">删除会话</TooltipContent></Tooltip>
+          onClick={() => onDelete(session.id)}><Trash2 size={13} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="right">删除会话</TooltipContent></Tooltip>
       </div>
     </> : <form className="ns-session-rename-form" onSubmit={event => {
       event.preventDefault();
@@ -87,7 +105,7 @@ export const SessionSidebar = memo(function SessionSidebar({ className, onSelect
 }) {
   const ready = useChatPersistence(state => state.ready);
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
-  const allSessions = useChatStore(state => state.sessions);
+
   const activeId = useChatStore(state => state.activeId);
   const workspaces = useWorkspaceStore(state => state.workspaces);
   const workspaceId = useWorkspaceStore(state => state.activeId);
@@ -101,18 +119,46 @@ export const SessionSidebar = memo(function SessionSidebar({ className, onSelect
   const [earlierOpen, setEarlierOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(true);
   const deferredQuery = useDeferredValue(query.trim());
+  const { toast } = useToast();
+  const [confirmDelete, setConfirmDelete] = useState<string>();
+  const revision = useSyncExternalStore(subscribeDeletions, () => deletionRevision);
+  function requestDelete(id: string) {
+    if (useGenerationStore.getState().active?.sessionId === id) setConfirmDelete(id);
+    else queueDelete(id);
+  }
+  function queueDelete(id: string) {
+    const chat = useChatStore.getState();
+    const session = chat.sessions.find(s => s.id === id);
+    if (!session || pendingDeletions.has(id)) return;
+    pendingDeletions.set(id, setTimeout(() => finishDelete(id, true), 5000));
+    const wasActive = chat.activeId === id;
+    if (wasActive) {
+      const next = chat.sessions.find(s => sessionWorkspaceId(s) === sessionWorkspaceId(session) && !pendingDeletions.has(s.id));
+      if (next) chat.setActive(next.id);
+      else { useChatStore.setState({ activeId: null }); useWorkspaceStore.getState().rememberChat(sessionWorkspaceId(session), null); }
+    }
+    const after = useChatStore.getState().activeId;
+    changedDeletions();
+    toast(`已移除「${session.title}」`, 'info', { label: '撤销', duration: 5000, onClick: () => {
+      if (!pendingDeletions.has(id)) return;
+      finishDelete(id, false);
+      if (wasActive && useChatStore.getState().activeId === after) useChatStore.getState().setActive(id);
+    } });
+  }
+  const allSessions = useChatStore(deferredQuery ? state => state.sessions : selectSessionList);
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (searchOpen) searchRef.current?.focus(); }, [searchOpen]);
   const projects = useMemo(() => sortRecentWorkspaces(workspaces, allSessions, workspaceId, recentIds), [workspaces, allSessions, workspaceId, recentIds]);
   const results = useMemo(() => {
     const ids = new Set(workspaces.map(workspace => workspace.id));
     const sessions = allSessions.filter(session => {
+      if (pendingDeletions.has(session.id)) return false;
       const id = sessionWorkspaceId(session);
       const saved = session.messages.length > 0 || session.titleEdited;
       return deferredQuery ? ids.has(id) && saved : id === workspaceId && (saved || session.id === activeId);
     });
     return searchSessions(sessions, deferredQuery);
-  }, [allSessions, workspaces, workspaceId, activeId, deferredQuery]);
+  }, [allSessions, workspaces, workspaceId, activeId, deferredQuery, revision]);
   const recentCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const recent = deferredQuery ? results : results.filter(({ session }) => session.updatedAt >= recentCutoff);
   const earlier = deferredQuery ? [] : results.filter(({ session }) => session.updatedAt < recentCutoff);
@@ -127,6 +173,7 @@ export const SessionSidebar = memo(function SessionSidebar({ className, onSelect
   function row(result: SessionSearchResult) {
     const { session } = result;
     return <SessionItem key={session.id} result={result} active={selectedChat && session.id === activeId} running={runningSession === session.id}
+      onDelete={requestDelete}
       onSelect={(id, messageId) => choose(sessionWorkspaceId(session), id, messageId)}
       restoreSearchFocus={() => searchRef.current?.focus({ preventScroll: true })} />;
   }
@@ -165,5 +212,17 @@ export const SessionSidebar = memo(function SessionSidebar({ className, onSelect
         </section>
       </>}
     </div>
+    <Dialog open={!!confirmDelete} onOpenChange={open => { if (!open) setConfirmDelete(undefined); }}>
+      <DialogContent><DialogTitle>停止生成并删除会话？</DialogTitle><DialogDescription>将停止这次回复。删除后 5 秒内可以撤销，已停止的回复不会自动恢复。</DialogDescription>
+        <div className="flex justify-end gap-3"><button type="button" onClick={() => setConfirmDelete(undefined)}>保留会话</button>
+          <button type="button" className="text-err" onClick={() => {
+            const id = confirmDelete;
+            setConfirmDelete(undefined);
+            if (!id) return;
+            if (useGenerationStore.getState().active?.sessionId === id) void cancelGeneration();
+            queueDelete(id);
+          }}>停止并删除</button></div>
+      </DialogContent>
+    </Dialog>
   </aside>;
 });

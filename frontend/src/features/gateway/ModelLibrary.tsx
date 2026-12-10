@@ -37,17 +37,17 @@ export function RuntimeManager({ library, required, busy, run, change }: Control
   const [installing, setInstalling] = useState(false);
   const open = required || actionsOpen;
   return <section aria-label="推理运行时" className="ns-library-runtime">
-    <Button size="sm" variant="ghost" aria-expanded={open} disabled={busy} onClick={() => setActionsOpen(!actionsOpen)}><Cpu />推理运行时</Button>
+    <Button size="sm" variant="ghost" aria-expanded={open} disabled={busy || required} title={required ? "此模型需要先配置运行时" : undefined} onClick={() => setActionsOpen(!actionsOpen)}><Cpu />推理运行时</Button>
     {open && <div className="grid min-w-0 gap-2.5">
       {library?.runtimes.map(runtime => <div key={runtime.id} className="ns-runtime-row">
-        <div><strong>{runtime.version || 'llama-server'}</strong><p>{runtime.path}</p><small>{runtime.status === 'ready' ? runtime.devices.join(' · ') || '未报告加速设备' : runtime.status === 'changed' ? '程序已变化' : '程序缺失'}</small></div>
+        <div><strong>{runtime.version || 'llama-server'}</strong><p className="min-w-0 break-all">{runtime.path}</p><small>{runtime.status === 'ready' ? runtime.devices.join(' · ') || '未报告加速设备' : runtime.status === 'changed' ? '程序已变化' : '程序缺失'}</small></div>
         {runtime.status === 'ready' && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
           await change({ action: 'diagnose_runtime', id: runtime.id });
         })}>检测设备</Button>}
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => { await change({ action: 'forget_runtime', id: runtime.id }); })}>撤销授权</Button>
       </div>)}
       {library?.candidates.filter(path => !library.runtimes.some(runtime => runtime.path === path && runtime.status === 'ready')).map(path =>
-        <div key={path} className="ns-runtime-row"><span>{path}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => { await change({ action: 'authorize_runtime', path }); })}>授权此运行时</Button></div>)}
+        <div key={path} className="ns-runtime-row"><span className="min-w-0 break-all">{path}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => { await change({ action: 'authorize_runtime', path }); })}>授权此运行时</Button></div>)}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(async () => {
           const [path] = await api.pickModelLibraryFiles('runtime');
@@ -92,6 +92,7 @@ export function LibraryModelDetails({ model, library, busy, run, change, onForge
   });
   function save(event: FormEvent) {
     event.preventDefault();
+    if (!name.trim()) return;
     void run(async () => {
       await change({ action: 'configure', id: model.id, name: name.trim(), runtime_id: runtimeId || null,
         context: context ? Number(context) : null, gpu_layers: layers ? Number(layers) : null, device: device || null, projector: projector || null });
@@ -127,7 +128,7 @@ export function LibraryModelDetails({ model, library, busy, run, change, onForge
             })}>选择投影器…</Button>
             {projector && <Button type="button" size="sm" variant="ghost" onClick={() => setProjector('')}>移除关联</Button>}</div>
           </div>
-          <Button size="sm" type="submit" className="justify-self-end">保存模型设置</Button>
+          <Button size="sm" type="submit" disabled={!name.trim()} className="justify-self-end">保存模型设置</Button>
         </fieldset></form>
         <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void locate()}>重新定位文件…</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setForget(!forget)}>移除模型记录</Button></div>

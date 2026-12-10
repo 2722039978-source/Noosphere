@@ -17,7 +17,9 @@ function policyFor(data: unknown) {
 }
 
 export function AgentRunTimeline({ events }: { events: RunEvent[] }) {
-  return <ol aria-label="执行时间线" className="grid gap-1 py-2 text-xs text-text-2">
+  const timestamps = events.map(e => Date.parse(e.created_at)).filter(Number.isFinite);
+  const span = timestamps.length > 1 ? Math.max(0, timestamps[timestamps.length - 1] - timestamps[0]) / 1000 : null;
+  return <details className="ns-chat-fold" open><summary>执行时间线{span !== null && <small>{span.toFixed(1)} 秒</small>}</summary><ol aria-label="执行时间线" className="grid gap-1 py-2 text-xs text-text-2">
     {events.filter(event => event.message).map(event => {
       const policy = policyFor(event.data);
       return <li key={event.seq}>
@@ -29,5 +31,5 @@ export function AgentRunTimeline({ events }: { events: RunEvent[] }) {
         </span>}
       </li>;
     })}
-  </ol>;
+  </ol></details>;
 }

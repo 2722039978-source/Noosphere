@@ -126,6 +126,10 @@ export class ArchiveScene {
   private rotation = 0;
   private targetRotation = 0;
   private light: THREE.DirectionalLight;
+  private readonly lighting: ReturnType<typeof createArchiveLighting>;
+  private readonly floorMaterial = new THREE.MeshStandardMaterial({ roughness: .95 });
+  private dark = false;
+  private accent = '#4F46E5';
   private clock = 0;
   private loaded = false;
   private labelCanvas = document.createElement("canvas");
@@ -159,9 +163,10 @@ export class ArchiveScene {
       "三维研究档案阵列，可点击选择档案",
     );
     container.appendChild(this.renderer.domElement);
-    this.scene.background = new THREE.Color("#eae5e1");
-    this.scene.fog = new THREE.Fog("#eae5e1", 22, 47);
-    this.light = createArchiveLighting(this.renderer, this.scene, lightingLook);
+    this.scene.background = new THREE.Color("#EDF2F9");
+    this.scene.fog = new THREE.Fog("#EDF2F9", 22, 47);
+    this.lighting = createArchiveLighting(this.renderer, this.scene, lightingLook);
+    this.light = this.lighting.key;
     this.light.castShadow = true;
     Object.assign(this.light.shadow.camera, {
       left: -16,
@@ -177,7 +182,7 @@ export class ArchiveScene {
     this.light.shadow.radius = 4;
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshStandardMaterial({ color: "#d8c9b9", roughness: 0.95 }),
+      this.floorMaterial,
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -4.63;
@@ -188,6 +193,7 @@ export class ArchiveScene {
     this.camera.fov = 6.15;
     this.camera.lookAt(this.cameraAim);
     this.bindPointer();
+    this.setTheme(false);
   }
   async load() {
     this.labelMark.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(labelMarkSvg)}`;
@@ -322,7 +328,7 @@ export class ArchiveScene {
             "varying float vPanelHeight;\n" + shader.fragmentShader;
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <color_fragment>",
-            "#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(0.40, 0.30, 0.20), vec3(1.0, 0.98, 0.94), smoothstep(0.1, 1.0, vPanelHeight));",
+            "#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(0.23, 0.31, 0.41), vec3(0.96, 0.98, 1.0), smoothstep(0.1, 1.0, vPanelHeight));",
           );
         };
         arrayMat.roughness = 0.28;
@@ -369,6 +375,7 @@ export class ArchiveScene {
     );
     label.position.set(-1.36, 3.04, 0.255);
     this.model.add(label);
+    this.setTheme(this.dark, this.accent);
     this.appearance.prepare(this.model);
     this.appearance.apply(this.model, 0);
     this.drawLabel(0);
@@ -491,6 +498,17 @@ export class ArchiveScene {
       if (this.rotation !== 0) this.returnY = this.model.position.y;
     } else this.returnY = null;
   }
+  setTheme(dark: boolean, accentHex = dark ? '#818CF8' : '#4F46E5') {
+    this.dark = dark;
+    this.accent = accentHex;
+    const background = dark ? '#0B0F1A' : '#EDF2F9';
+    (this.scene.background as THREE.Color).set(background);
+    (this.scene.fog as THREE.Fog).color.set(background);
+    this.floorMaterial.color.set(dark ? '#121b30' : '#d8e3f1');
+    this.lighting.setTheme(dark, accentHex);
+    this.appearance.setTheme(dark);
+  }
+
   setReduced(value: boolean) {
     this.reduced = value;
   }

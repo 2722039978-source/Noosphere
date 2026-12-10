@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 import { useLocation } from 'react-router-dom';
 import { describeRouteHandoff, type HandoffDescriptor } from './handoff-meta';
 
@@ -11,6 +12,7 @@ function readHandoff(state: unknown, pathname: string): HandoffDescriptor | null
 
 export function WorkspaceHandoff() {
   const location = useLocation();
+  const motion = useMotionAllowed();
   const [handoff, setHandoff] = useState<HandoffDescriptor | null>(() => readHandoff(location.state, location.pathname));
 
   useEffect(() => {
@@ -21,7 +23,7 @@ export function WorkspaceHandoff() {
     return () => clearTimeout(timer);
   }, [location.key, location.pathname, location.state]);
 
-  if (!handoff || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  if (!handoff || !motion) return null;
   return (
     <div
       className="ns-dossier-handoff is-arriving"

@@ -13,6 +13,8 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   reasoningContent?: string;
+  reasoningStartedAt?: number;
+  reasoningLastAt?: number;
   sourceProjectPath?: string;
   evidenceSnapshotOnly?: boolean;
   attachments?: ChatAttachment[];
@@ -67,6 +69,11 @@ interface ChatState {
   removeMessageFrom: (sessionId: string, msgId: string) => void;
   clearStreamingFlags: () => void;
 }
+
+// An index for list views that do not display partial token content. It expires
+// naturally when a batch finishes or any non-token operation replaces the array.
+const sessionLists = new WeakMap<ChatSession[], ChatSession[]>();
+export const selectSessionList = (state: Pick<ChatState, 'sessions'>) => sessionLists.get(state.sessions) ?? state.sessions;
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 let selectionEpoch = 0;
@@ -265,24 +272,21 @@ export const useChatStore = create<ChatState>()(
         } : s),
       })),
 
-      appendToken: (sessionId, msgId, token, reasoning) =>
-        set((st) => ({
-          sessions: st.sessions.map((s) =>
-            s.id === sessionId
-              ? {
-                  ...s,
-                  messages: s.messages.map((m) =>
-                    m.id === msgId ? {
-                      ...m,
-                      content: m.content + token,
-                      ...(reasoning ? { reasoningContent: (m.reasoningContent ?? '') + reasoning } : {}),
-                    } : m
-                  ),
-                  updatedAt: Date.now(),
-                }
-              : s
-          ),
-        })),
+      appendToken: (sessionId, msgId, token, reasoning) => set(state => {
+        const index = state.sessions.findIndex(s => s.id === sessionId);
+        if (index < 0 || (!token && !reasoning)) return state;
+        const session = state.sessions[index];
+        const messageIndex = session.messages[session.messages.length - 1]?.id === msgId ? session.messages.length - 1 : session.messages.findIndex(m => m.id === msgId);
+        if (messageIndex < 0) return state;
+        const messages = session.messages.slice();
+        const message = messages[messageIndex];
+        messages[messageIndex] = { ...message, content: message.content + token,
+          ...(reasoning ? { reasoningContent: (message.reasoningContent ?? '') + reasoning, reasoningStartedAt: message.reasoningStartedAt ?? Date.now(), reasoningLastAt: Date.now() } : {}) };
+        const sessions = state.sessions.slice();
+        sessions[index] = { ...session, messages, updatedAt: Date.now() };
+        sessionLists.set(sessions, selectSessionList(state));
+        return { sessions };
+      }),
 
       finishMessage: (sessionId, msgId, error) => {
         set((st) => ({

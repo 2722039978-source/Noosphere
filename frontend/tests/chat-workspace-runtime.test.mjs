@@ -5,7 +5,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Only desktop IPC is replaced. The real stores, persistence and stream runner run below.
 const requests=[], searches=[];
@@ -21,7 +21,7 @@ globalThis.indexedDB=new IDBFactory();
 globalThis.localStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
 globalThis.window={localStorage:globalThis.localStorage,addEventListener(){},removeEventListener(){}};
 globalThis.document={addEventListener(){},removeEventListener(){}};
-const result=await build({stdin:{contents:`export * from './src/features/chat/chat-runtime'; export * from './src/features/chat/chat-store'; export {useWorkspaceStore} from './src/stores/workspace-store';`,resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'browser',plugins:[{name:'desktop-boundary',setup(build){
+const result=await build({stdin:{contents:`export * from './src/features/chat/chat-runtime'; export * from './src/features/chat/chat-store'; export {useWorkspaceStore} from './src/stores/workspace-store';`,resolveDir:fileURLToPath(new URL('../',import.meta.url))},bundle:true,write:false,format:'esm',platform:'browser',plugins:[{name:'desktop-boundary',setup(build){
   build.onResolve({filter:/^@\/lib\/api$/},()=>({path:'api',namespace:'stub'}));
   build.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const api=globalThis.__workspaceChatApi; export const errMessage=e=>String(e);',loader:'js'}));
   build.onResolve({filter:/^@tauri-apps\/api\/core$/},()=>({path:'channel',namespace:'channel'}));

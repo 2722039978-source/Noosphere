@@ -23,15 +23,17 @@ export function DiagnosticAgentPanel() {
   const run=async()=>{
     if(busy)return;
     const workspaceId=activeId;
+    if (!issue.trim() || observation.current) return;
+    let cancelled = false;
     const controller=new AbortController();observation.current=controller;setBusy(true);setError('');setResult(null);setTask(null);
     try {
       const submitted=await api.submitWorkspaceRun(workspaceId,'diagnosis',`诊断 · ${issue.trim().slice(0,60)}`,{issue:issue.trim()});
       if(controller.signal.aborted || currentWorkspace.current!==workspaceId)return;
       setTask(submitted);
-      const completed=await waitForWorkspaceRun(submitted.id,api.getWorkspaceRun,{signal:controller.signal,onUpdate:setTask});
+      const completed=await waitForWorkspaceRun(submitted.id,api.getWorkspaceRun,{signal:controller.signal,onUpdate:next=>{ cancelled=next.status==='cancelled'; setTask(next); }});
       setResult(completed.result as Awaited<ReturnType<typeof api.devopsLoop>>);
     }
-    catch(error){if(!controller.signal.aborted && currentWorkspace.current===workspaceId)setError(errMessage(error));}
+    catch(error){if(!cancelled && !controller.signal.aborted && currentWorkspace.current===workspaceId)setError(errMessage(error));}
     finally{if(observation.current===controller){observation.current=null;setBusy(false);}}
   };
   const cancel=async()=>{
@@ -44,11 +46,12 @@ export function DiagnosticAgentPanel() {
   return <Surface className="px-6 py-5">
     <h2 className="text-[15px] font-semibold text-text-1">按问题诊断</h2>
     <p className="mt-2 text-[13px] text-text-2">描述故障，运行只读检查。</p>
-    <div className="mt-4 flex flex-wrap gap-3">
+    <form onSubmit={event=>{event.preventDefault();void run()}} className="mt-4 flex flex-wrap gap-3">
       <Input aria-label="诊断问题" value={issue} disabled={busy} maxLength={4000} onChange={e=>setIssue(e.target.value)} placeholder="例如：检查 Spooler 服务的状态" className="min-w-48 flex-1" />
-      <Button disabled={busy||!issue.trim()} onClick={()=>void run()}>{busy?'诊断中…':'开始诊断'}</Button>
-      {task && isRunActive(task) && <Button variant="outline" disabled={cancelling} onClick={()=>void cancel()}>{cancelling?'取消中…':'取消诊断'}</Button>}
-    </div>
+      <Button type="submit" disabled={busy||!issue.trim()}>{busy?'诊断中…':'开始诊断'}</Button>
+      {task && isRunActive(task) && <Button type="button" variant="outline" disabled={cancelling} onClick={()=>void cancel()}>{cancelling?'取消中…':'取消诊断'}</Button>}
+    </form>
+    {task?.status==='cancelled' && !error && <p role="status" className="mt-3 text-xs text-text-2">诊断已取消。</p>}
     {error && <p role="alert" className="mt-3 text-xs text-err">{error}</p>}
     {busy && <p role="status" className="ns-result-status">{task ? RUN_STATUS_LABEL[task.status] : '正在提交'} · 可在对话侧栏查看任务</p>}
     {result && <div className="ns-enter mt-4 space-y-3">

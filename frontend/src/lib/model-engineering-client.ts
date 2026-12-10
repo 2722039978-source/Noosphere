@@ -1,5 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
-import { api } from './api';
+import { api, invoke } from './api';
 import { waitForWorkspaceRun } from './task-client';
 import { MODEL_IDENTITY_UPDATED } from './model-identity-events';
 import type { ModelEngineeringError, ModelEngineeringRequest, ModelEngineeringResponses } from './model-engineering-types';

@@ -36,6 +36,7 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
   const [search, setSearch] = useState('');
   const queryClient = useQueryClient();
   const library = useQuery({ queryKey: ['model-library'], queryFn: api.modelLibrary, staleTime: 30000, retry: false });
+  const [startingEngine, setStartingEngine] = useState<LocalEngine>();
   const [working, setWorking] = useState('');
   const [auto, setAuto] = useState(true);
   const [result, setResult] = useState<ModelDiagnostic>();
@@ -49,8 +50,9 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
   }, []);
 
   const choices = localModelChoices(models, discovery.engines, preferred?.id);
-  const enabled = choices.filter(item => item.config?.enabled !== false);
-  const selection = selectedKey ? choices.find(item => item.key === selectedKey) : enabled.find(item => modelIsOnline(item)) ?? enabled[0];
+  const matched = choices.filter(item => [item.name, item.target.model_name, item.engine?.name].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
+  const enabled = matched.filter(item => item.config?.enabled !== false);
+  const selection = selectedKey ? matched.find(item => item.key === selectedKey) : enabled.find(item => modelIsOnline(item)) ?? enabled[0];
   const engine = selection?.engine;
   const custom = engine?.id === 'custom_llama';
   const entry = custom ? library.data?.models?.find(model => model.id === selection?.target.model_name) : undefined;
@@ -66,7 +68,7 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
   const actionLabel = needsStart ? switching ? '切换并启动' : '启动并使用' : standalone ? '开始对话' : '使用模型';
   const checking = discovery.isPending && discovery.isFetching;
   const conflictName = conflict?.models.find(model => model.loaded)?.name ?? (conflict && localEngineName(conflict));
-  const matched = choices.filter(item => [item.name, item.target.model_name, item.engine?.name].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
+
 
   async function perform(action: () => Promise<void>) {
     if (inFlight.current) return;
@@ -90,7 +92,10 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
 
   async function operate(target: LocalEngine, action: LocalEngineAction) {
     setWorking(action === 'stop' ? '正在停止模型…' : action === 'switch' ? '正在切换并加载模型…' : '正在启动模型…');
-    const next = await discovery.operate(target, action, target.id === engine?.id ? modelName : undefined);
+    if (action !== 'stop') setStartingEngine(target);
+    let next: LocalEngine;
+    try { next = await discovery.operate(target, action, target.id === engine?.id ? modelName : undefined); }
+    finally { if (mounted.current) setStartingEngine(undefined); }
     if (action === 'stop') {
       const preferences = useEnginePreferences.getState();
       if (target.id !== 'custom_llama') preferences.revoke(target);
@@ -183,9 +188,9 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
       </button>)}
     </div>}
     {!checking && !choices.length && <p className="text-sm text-text-2">请选择 GGUF 文件，或启动 Ollama、LM Studio 后重新扫描。</p>}
-    {!checking && selectedKey && !selection && <p role="alert" className="text-xs text-err">未找到所选模型，请重新扫描或选择列表中的模型。</p>}
-    {entry && library.data && <LibraryModelDetails key={JSON.stringify(entry)} model={entry} library={library.data} run={perform} change={changeLibrary} busy={!!working || generating || !!selection?.model?.loaded || engine?.state === 'starting'} onForget={() => setSelectedKey('')} />}
-    <RuntimeManager key={entry?.id ?? ''} library={library.data} required={!!entry && entry.status.startsWith('runtime_')} busy={!!working || generating || !!discovery.engines.find(item => item.id === 'custom_llama' && item.managed)} run={perform} change={changeLibrary} />
+    {!checking && !search && selectedKey && !selection && <p role="alert" className="text-xs text-err">未找到所选模型，请重新扫描或选择列表中的模型。</p>}
+    {entry && library.data && <LibraryModelDetails key={`model:${entry.id || entry.path}`} model={entry} library={library.data} run={perform} change={changeLibrary} busy={!!working || generating || !!selection?.model?.loaded || engine?.state === 'starting'} onForget={() => setSelectedKey('')} />}
+    <RuntimeManager key={`runtime:${entry?.id ?? ''}`} library={library.data} required={!!entry && entry.status.startsWith('runtime_')} busy={!!working || generating || !!discovery.engines.find(item => item.id === 'custom_llama' && item.managed)} run={perform} change={changeLibrary} />
     {selection && <div className="ns-model-use">
       {switching && <p>切换时会先停止 {conflictName}。</p>}
       {waitingForOther && <p>{conflictName} 正在启动，完成后可以切换。</p>}
@@ -198,9 +203,9 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
           engine?.state === 'starting' || needsStart && (!canStart || externalConflict || waitingForOther)} onClick={() => void useModel()}>{actionLabel}</Button>
       </div>
     </div>}
-    {engine && (engine.state === 'starting' || /正在(切换并加载|启动)模型/.test(working)) &&
+    {(startingEngine || engine?.state === 'starting') &&
       <Button variant="outline" size="sm" className="justify-self-start" onClick={() => {
-        void discovery.operate(engine, 'stop', modelName).catch(problem => setError(errMessage(problem)));
+        void discovery.operate((startingEngine ?? engine)!, 'stop', modelName).catch(problem => setError(errMessage(problem)));
       }}>取消启动</Button>}
     {working && <p role="status" className="text-xs text-text-2">{working}</p>}
     {generating && <p className="text-xs text-text-2">对话正在运行，结束后可切换模型。</p>}

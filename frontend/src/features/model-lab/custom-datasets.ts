@@ -3,12 +3,12 @@ import type { DatasetDocument, DatasetRevision, DatasetTask, GoTaskType } from '
 export const GO_TYPES: GoTaskType[] = ['int', 'int64', 'float64', 'string', 'bool', '[]int', '[]int64', '[]float64', '[]string', '[]bool'];
 export const DATASET_LIMIT = 64 * 1024;
 export interface DatasetIssue { path: string; message: string }
-export interface DraftAssertion { input: string; expected: string }
-export interface DraftCase extends Omit<DatasetTask, 'assertions'> { assertions: DraftAssertion[] }
+export interface DraftAssertion { rowKey: string; input: string; expected: string }
+export interface DraftCase extends Omit<DatasetTask, 'assertions'> { rowKey: string; assertions: DraftAssertion[] }
 export interface DatasetDraft extends Omit<DatasetDocument, 'cases'> { cases: DraftCase[] }
 export interface DatasetValidation { document?: DatasetDocument; issues: DatasetIssue[] }
 export function blankCase(index = 1): DraftCase {
-  return { id: `case-${index}`, category: '', task: '', function: 'Solve', input_type: 'int', output_type: 'int', faulty_source: '', assertions: [{ input: '', expected: '' }] };
+  return { rowKey: crypto.randomUUID(), id: `case-${index}`, category: '', task: '', function: 'Solve', input_type: 'int', output_type: 'int', faulty_source: '', assertions: [{ rowKey: crypto.randomUUID(), input: '', expected: '' }] };
 }
 export function blankDataset(): DatasetDraft {
   return { schema_version: 1, benchmark_id: '', version: '', title: '', scoring_rule: 'exact', cases: [blankCase()] };
@@ -17,7 +17,7 @@ export function exampleDataset(): DatasetDocument {
   return { schema_version: 1, benchmark_id: 'example-go', version: '1.0.0', title: '模板示例：整数加一', description: '明确标记的教学模板，请替换为自己的任务后保存。', scoring_rule: 'exact', cases: [{ id: 'add-one', category: 'logic', task: '修复 Solve，返回输入整数加一。', function: 'Solve', input_type: 'int', output_type: 'int', faulty_source: 'package main\n\nfunc Solve(input int) int {\n\treturn input\n}', assertions: [{ input: 0, expected: 1 }, { input: -2, expected: -1 }] }] };
 }
 export function datasetToDraft(document: DatasetDocument): DatasetDraft {
-  return { ...document, cases: document.cases.map(task => ({ ...task, assertions: task.assertions.map(a => ({ input: JSON.stringify(a.input), expected: JSON.stringify(a.expected) })) })) };
+  return { ...document, cases: document.cases.map(task => ({ ...task, rowKey: crypto.randomUUID(), assertions: task.assertions.map(a => ({ rowKey: crypto.randomUUID(), input: JSON.stringify(a.input), expected: JSON.stringify(a.expected) })) })) };
 }
 export function datasetUsesUnsafeIntegers(document: DatasetDocument): boolean {
   const unsafe = (value: unknown, type: string): boolean => type.startsWith('[]') ? Array.isArray(value) && value.some(item => unsafe(item, type.slice(2))) : (type === 'int' || type === 'int64') && typeof value === 'number' && !Number.isSafeInteger(value);
@@ -86,7 +86,7 @@ export function parseDatasetImport(text: string, workspaceID = 'local', preserve
 }
 export function draftToDocument(draft: DatasetDraft, workspaceID = 'local'): DatasetValidation {
   const syntax: DatasetIssue[] = [];
-  const cases = draft.cases.map((task, ci) => ({ ...task, assertions: task.assertions.map((a, ai) => {
+  const cases = draft.cases.map(({rowKey: _rowKey, ...task}, ci) => ({ ...task, assertions: task.assertions.map((a, ai) => {
     const parsed: { input: unknown; expected: unknown } = { input: undefined, expected: undefined };
     for (const key of ['input', 'expected'] as const) { try { parsed[key] = JSON.parse(a[key]); } catch { syntax.push({ path: `cases[${ci}].assertions[${ai}].${key}`, message: '请输入有效 JSON；字符串须带双引号' }); } }
     return parsed;

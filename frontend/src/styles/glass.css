@@ -1,0 +1,205 @@
+/* The light field has one fixed stacking context. Only the three orbs move. */
+@property --orb-a {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #4f46e5;
+}
+@property --orb-b {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0ea5e9;
+}
+@property --orb-c {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a78bfa;
+}
+.ns-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--bg-canvas);
+  --orb-a: var(--module-accent);
+  --orb-b: var(--module-accent-2);
+  --orb-c: color-mix(in srgb, var(--module-accent-2) 54%, var(--nebula-b));
+  transition:
+    --orb-a 0.7s,
+    --orb-b 0.7s,
+    --orb-c 0.7s;
+}
+.ns-ambient > .orb {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, currentColor, transparent);
+  animation: ns-orb-drift 32s ease-in-out infinite alternate;
+  opacity: 0.17;
+}
+.ns-ambient > .orb-a {
+  width: 62vmax;
+  height: 62vmax;
+  left: -19vmax;
+  top: -20vmax;
+  color: var(--orb-a);
+}
+.ns-ambient > .orb-b {
+  width: 54vmax;
+  height: 54vmax;
+  right: -15vmax;
+  bottom: -18vmax;
+  color: var(--orb-b);
+  animation-duration: 38s;
+  animation-direction: alternate-reverse;
+}
+.ns-ambient > .orb-c {
+  width: 48vmax;
+  height: 48vmax;
+  left: 33%;
+  top: 9%;
+  color: var(--orb-c);
+  opacity: 0.08;
+  animation-duration: 24s;
+}
+.ns-ambient .grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23888' filter='url(%23n)' d='M0 0h140v140H0z'/%3E%3C/svg%3E");
+}
+@keyframes ns-orb-drift {
+  from {
+    transform: translate3d(-4%, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(8%, 7%, 0) scale(1.1);
+  }
+}
+.ns-return-stage {
+  position: relative;
+}
+.ns-reference-shell.ns-workbench,
+.ns-workbench .ns-workspace-column,
+.ns-reference-shell.ns-workbench main,
+.ns-workbench .ns-project-page,
+.ns-workbench .ns-chat {
+  background: transparent;
+}
+.ns-workbench .ns-workbench-frame {
+  background: var(--glass-shell-bg);
+  border-radius: var(--card-radius);
+  box-shadow: var(--glass-specular-top), var(--ns-shadow-soft);
+}
+.ns-desktop-titlebar,
+.ns-tool-rail,
+.ns-workbench .ns-project-sidebar,
+.ns-workbench .ns-project-mobile-header,
+.ns-workbench .ns-chat-session-header {
+  background: var(--glass-shell-bg);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-specular-top);
+}
+.ns-workbench .ns-model-archive-backdrop {
+  background: transparent;
+}
+.ns-health-details {
+  position: relative;
+}
+.ns-health-details summary {
+  cursor: pointer;
+  color: var(--warn);
+}
+.ns-health-details ul {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  min-width: 180px;
+  background: var(--solid-float);
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--control-radius);
+  z-index: 10;
+}
+.ns-page-header .ns-page-symbol {
+  color: var(--header-accent, var(--module-accent));
+}
+.ns-page-header {
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--header-accent, var(--module-accent)) 25%,
+    var(--border-soft)
+  );
+}
+:root[data-glass="subtle"] {
+  --glass-blur: blur(7px);
+  --glass-shell-bg: color-mix(in srgb, var(--solid-panel) 85%, transparent);
+  --glass-float-bg: color-mix(in srgb, var(--solid-float) 92%, transparent);
+}
+:root:is([data-motion="off"], [data-glass="solid"], [data-hidden="true"]) {
+  --glass-blur: none;
+  --glass-shell-bg: var(--solid-panel);
+  --glass-surface-bg: var(--solid-panel);
+  --glass-input-bg: var(--solid-panel);
+  --glass-float-bg: var(--solid-float);
+}
+:root:is([data-motion="off"], [data-glass="solid"], [data-hidden="true"])
+  .ns-ambient
+  > * {
+  display: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html:root:root {
+    --glass-blur: none;
+    --glass-shell-bg: var(--solid-panel);
+    --glass-surface-bg: var(--solid-panel);
+    --glass-input-bg: var(--solid-panel);
+    --glass-float-bg: var(--solid-float);
+  }
+  .ns-ambient > * {
+    display: none;
+    animation: none;
+  }
+}
+
+[data-slot="dialog-content"],
+[data-slot="select-content"],
+[data-slot="dropdown-menu-content"],
+[data-slot="tooltip-content"],
+.ns-toast {
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-specular-top), var(--ns-shadow-pop);
+}
+[data-slot="dialog-content"],
+[data-slot="select-content"],
+[data-slot="dropdown-menu-content"] {
+  --popover: var(--glass-float-bg);
+}
+.ns-desktop-controls {
+  position: relative;
+  pointer-events: auto;
+}
+.ns-desktop-titlebar:has(.ns-desktop-controls) {
+  z-index: 60;
+}
+.ns-rail-signal {
+  height: 20px;
+  margin-bottom: 7px;
+  display: grid;
+  place-content: center;
+}
+.ns-rail-signal .ns-workspace-signal {
+  width: 17px;
+  height: 17px;
+}
+.ns-rail-signal .ns-workspace-signal b {
+  inset: 7px;
+}
+.ns-rail-signal .ns-workspace-signal i:nth-child(2) {
+  inset: 0 4px;
+}
+.ns-rail-signal .ns-workspace-signal span::after {
+  width: 3px;
+  height: 3px;
+}

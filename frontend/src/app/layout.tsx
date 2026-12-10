@@ -8,13 +8,14 @@ import { SessionSidebar } from '@/features/chat/SessionSidebar';
 import { useChatPersistence, useChatStore } from '@/features/chat/chat-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { ProjectPickerDialog } from '@/components/WorkspaceHub';
+import { CommandPalette } from '@/components/CommandPalette';
+import { WorkspaceSignal } from '@/components/WorkspaceSignal';
 import StatusBar from '@/components/StatusBar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { WorkspaceHandoff } from './WorkspaceHandoff';
 import { modelSection } from './model-navigation';
-import { routeAccent } from './handoff-meta';
 import { ModelArchiveBackdrop } from '@/features/model-lab/ModelArchiveBackdrop';
 import './workbench.css';
 
@@ -32,25 +33,25 @@ interface ToolSection {
 }
 
 const tools: ToolSection[] = [
-  { label: '模型', number: '05', english: 'MODEL LIBRARY', accent: '#586d84', icon: Layers3, route: 'gateway', links: [
+  { label: '模型', number: '05', english: 'MODEL LIBRARY', accent: 'var(--gateway-a)', icon: Layers3, route: 'gateway', links: [
     { label: '本地模型', to: '/model-hub' }, { label: '高级管理', to: '/model-hub/config' },
   ] },
-  { label: '测评', number: '05', english: 'EVALUATION LAB', accent: '#627285', icon: FlaskConical, route: 'gateway', links: [
+  { label: '测评', number: '06', english: 'EVALUATION LAB', accent: 'var(--model-lab-a)', icon: FlaskConical, route: 'gateway', links: [
     { label: '模型试聊', to: '/model-check' }, { label: '正式测评', to: '/model-lab' },
     { label: '数据集', to: '/model-lab/datasets' }, { label: '测评报告', to: '/evaluation-reports', descendants: true },
     { label: '发布演练', to: '/release-center', descendants: true },
   ] },
-  { label: '代码', number: '02', english: 'CODE INTELLIGENCE', accent: '#436d66', icon: CodeXml, route: 'codelens', links: [
+  { label: '代码', number: '02', english: 'CODE INTELLIGENCE', accent: 'var(--codelens-a)', icon: CodeXml, route: 'codelens', links: [
     { label: '项目索引', to: '/codelens' }, { label: '搜索代码', to: '/codelens#codelens-search-title' },
     { label: '分析文件', to: '/codelens#file-analysis' },
   ] },
-  { label: '记忆', number: '03', english: 'MEMORY ARCHIVE', accent: '#686285', icon: Bookmark, route: 'nebula', links: [
+  { label: '记忆', number: '03', english: 'MEMORY ARCHIVE', accent: 'var(--nebula-a)', icon: Bookmark, route: 'nebula', links: [
     { label: '已保存的记忆', to: '/nebula' }, { label: '历史记忆', to: '/nebula?view=history' },
   ] },
-  { label: '系统', number: '04', english: 'SYSTEM TELEMETRY', accent: '#996d36', icon: Wrench, route: 'devops', links: [
+  { label: '系统', number: '04', english: 'SYSTEM TELEMETRY', accent: 'var(--devops-a)', icon: Wrench, route: 'devops', links: [
     { label: '系统资源', to: '/devops' }, { label: '诊断工具', to: '/devops?view=diagnostics' },
   ] },
-  { label: '设置', number: '06', english: 'PREFERENCES', accent: '#7b6a58', icon: Settings, route: 'settings', footer: true, links: [
+  { label: '设置', number: '07', english: 'PREFERENCES', accent: 'var(--settings-a)', icon: Settings, route: 'settings', footer: true, links: [
     { label: '外观', to: '/settings' }, { label: '会话备份', to: '/settings#chat-backup' },
     { label: '软件更新', to: '/settings#app-update' }, { label: '应用信息', to: '/settings#app-info' },
   ] },
@@ -124,7 +125,6 @@ export function AppLayout() {
   const panelName = chat ? '项目与会话' : tool?.label ?? '导航';
   const section = modelSection(location.pathname);
   const archive = Boolean(section) && location.pathname !== '/model-hub';
-  const activeAccent = tool?.accent ?? routeAccent(location.pathname);
 
   useEffect(() => {
     if (!workspaceReady || !isTauri()) return;
@@ -162,7 +162,6 @@ export function AppLayout() {
     className="ns-app-shell ns-reference-shell ns-workbench flex min-h-0 flex-1 overflow-hidden"
     data-model-archive-active={archive}
     data-project-chat={chat}
-    style={{ '--module-accent': activeAccent } as CSSProperties}
   >
     <a href="#workspace-main" className="ns-skip-link" onClick={event => { event.preventDefault(); document.getElementById('workspace-main')?.focus(); }}>跳到主要内容</a>
     <WorkspaceHandoff />
@@ -170,7 +169,7 @@ export function AppLayout() {
       <div className="ns-rail-group">
         <Tooltip>
           <TooltipTrigger asChild>
-            <Link to="/chat" className="ns-rail-button" aria-label="对话" aria-current={chat ? 'page' : undefined} style={{ '--item-accent': '#8f5e34' } as CSSProperties}>
+            <Link to="/chat" className="ns-rail-button" aria-label="对话" aria-current={chat ? 'page' : undefined} style={{ '--item-accent': 'var(--chat-a)' } as CSSProperties}>
               <MessageSquare aria-hidden="true" />
             </Link>
           </TooltipTrigger>
@@ -187,6 +186,7 @@ export function AppLayout() {
       </div>
 
       <i className="ns-rail-divider" aria-hidden="true" />
+      <div className="ns-rail-signal"><WorkspaceSignal /></div>
 
       <div className="ns-rail-group">
         {primaryTools.map(item => (
@@ -208,6 +208,7 @@ export function AppLayout() {
       </div>
 
       <div className="ns-rail-group ns-rail-footer">
+        <CommandPalette />
         {footerTools.map(item => (
           <Tooltip key={item.label}>
             <TooltipTrigger asChild>
@@ -247,10 +248,10 @@ export function AppLayout() {
             </DialogContent>
           </Dialog>
           <main id="workspace-main" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col outline-none">
-            <div key={location.pathname} className="ns-page ns-project-page flex min-h-0 flex-1 flex-col"><Outlet /></div>
+            <div key={location.pathname.split('/')[1]} className="ns-page ns-project-page flex min-h-0 flex-1 flex-col"><Outlet /></div>
           </main>
         </div>
-        {backend.health === 'online' && !backend.backendError ? <span role="status" className="sr-only">后端在线</span> : <StatusBar backend={backend} />}
+        {backend.health === 'online' && !backend.backendError && !Object.values(backend.modules).some(m => m.state === 'error') ? <span role="status" className="sr-only">后端在线</span> : <StatusBar backend={backend} />}
       </div>
     </div>
     <ProjectPickerDialog open={projectOpen} onOpenChange={setProjectOpen} onProjectSaved={() => selectSession(useChatStore.getState().activeId ?? '')} />

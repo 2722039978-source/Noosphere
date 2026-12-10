@@ -200,7 +200,7 @@ func (p *ClaudeProvider) ChatStream(ctx context.Context, model string, messages 
 	req.Header.Set("x-api-key", p.apiKey)
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	resp, err := sendChatRequest(p.client, req)
+	resp, err := sendChatRequest(streamingClient(p.client), req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch: %w", err)
 	}
@@ -215,7 +215,7 @@ func (p *ClaudeProvider) ChatStream(ctx context.Context, model string, messages 
 		defer close(ch)
 		defer resp.Body.Close()
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 4096), 65536)
+		scanner.Buffer(make([]byte, 4096), 2<<20)
 		var full strings.Builder
 		for scanner.Scan() {
 			if ctx.Err() != nil {

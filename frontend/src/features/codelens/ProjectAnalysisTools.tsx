@@ -8,6 +8,9 @@ import { Surface } from '@/components/ui/surface';
 import { useEvidenceDraft } from './evidence-draft';
 import { artifactCitation } from './project-evidence';
 
+import { SectionTitle } from './SectionTitle';
+import { GitBranch, FileSearch } from 'lucide-react';
+
 const STATUS = { resolved: '已确定目标', candidate: '候选目标', unresolved: '无法确定' };
 const RELATION = { call: '调用', calls: '调用', import: '导入', imports: '导入', route: '路由' } as Record<string, string>;
 
@@ -24,19 +27,20 @@ function SourceTraceTool({ workspaceId, enabled }: { workspaceId: string; enable
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const active = useRef(true);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   async function run() {
     if (busy || !enabled || !query.trim()) return;
     setBusy(true);
     setTrace(undefined);
     setError('');
-    try { setTrace(await api.codelensTrace(workspaceId, query.trim())); }
-    catch (cause) { setError(errMessage(cause)); }
-    finally { setBusy(false); }
+    try { const next = await api.codelensTrace(workspaceId, query.trim()); if (active.current) setTrace(next); }
+    catch (cause) { if (active.current) setError(errMessage(cause)); }
+    finally { if (active.current) setBusy(false); }
   }
 
   return <Surface className="ns-codelens-stage" aria-labelledby="source-trace-title">
-    <h2 className="text-base font-semibold" id="source-trace-title">源码追踪</h2>
-    <p className="mt-2 text-xs leading-6 text-text-2">输入函数名、文件或路径，查看定义、导入与调用关系。</p>
+    <SectionTitle id="source-trace-title" description="输入函数名、文件或路径，查看定义、导入与调用关系。" icon={<GitBranch size={15} />}>源码追踪</SectionTitle>
     <form className="ns-codelens-form-row" onSubmit={event => { event.preventDefault(); void run(); }}>
       <Input className="flex-1" aria-label="追踪符号或路径" value={query} onChange={event => setQuery(event.target.value)} placeholder="例如 registerWorkspaceWorkers" maxLength={300} />
       <Button type="submit" disabled={!enabled || !query.trim() || busy}>{busy ? '追踪中…' : '追踪'}</Button>
@@ -58,7 +62,7 @@ function SourceTraceTool({ workspaceId, enabled }: { workspaceId: string; enable
           <div className="flex flex-wrap items-center gap-2"><SourceEvidenceButton workspaceId={workspaceId} location={relation.source} />
             {relation.target && <><span aria-label="目标">→</span><SourceEvidenceButton workspaceId={workspaceId} location={relation.target} /></>}
           </div>
-          {relation.candidates?.map(candidate => <SourceEvidenceButton key={`${candidate.file}:${candidate.start_line}`} workspaceId={workspaceId} location={candidate} />)}
+          <div className="flex flex-wrap gap-2">{relation.candidates?.map(candidate => <SourceEvidenceButton key={JSON.stringify([candidate.file, candidate.start_line, candidate.end_line, candidate.symbol])} workspaceId={workspaceId} location={candidate} />)}</div>
         </li>)}
       </ul>
     </div>}
@@ -91,8 +95,7 @@ function ArtifactToolPanel({ workspaceId, projectPath }: { workspaceId: string; 
   }
 
   return <Surface className="ns-codelens-stage" aria-labelledby="artifact-analysis-title">
-    <h2 className="text-base font-semibold" id="artifact-analysis-title">产物分析 <span className="ml-2 text-xs text-text-3">REA</span></h2>
-    <p className="mt-2 text-xs leading-6 text-text-2">输入项目内的可执行文件路径，读取 PE 导入表或 Go 构建信息。</p>
+    <SectionTitle id="artifact-analysis-title" description="输入项目内的可执行文件路径，读取 PE 导入表或 Go 构建信息。" icon={<FileSearch size={15} />}>产物分析 <small>REA</small></SectionTitle>
     <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); void run(); }}>
       <Input aria-label="产物相对路径" value={path} onChange={event => setPath(event.target.value)} placeholder="例如 release/Noosphere.exe" maxLength={1024} />
       <div className="flex flex-wrap items-center gap-2">

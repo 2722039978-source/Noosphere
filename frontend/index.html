@@ -5,16 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Noosphere Desktop</title>
     <link rel="icon" type="image/png" href="/noosphere-mark.png" />
-    <script>
-      // 首屏前应用浅色主题, 避免闪烁
-      (function () {
-        try {
-          const dark = localStorage.getItem("noosphere-theme") === "dark";
-          document.documentElement.classList.toggle("light", !dark);
-          document.documentElement.classList.toggle("dark", dark);
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

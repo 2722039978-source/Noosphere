@@ -4,7 +4,7 @@ import './first-evaluation.css';
 export function FirstEvaluationPath({ stage }: { stage: 'prepare' | 'running' | 'report' }) {
   const current = stage === 'report' ? 3 : stage === 'running' ? 2 : 1;
   const steps = [
-    { title: '连接与版本', detail: '复用已接入模型', to: '/model-hub' },
+    { title: '连接与版本', detail: '复用已接入模型', to: '/model-hub/config' },
     { title: '环境与参数', detail: '检查并保存配置', to: '/model-lab' },
     { title: '执行任务', detail: '后台保存进度' },
     { title: '阅读结果', detail: '核对质量与证据', to: '/evaluation-reports' },

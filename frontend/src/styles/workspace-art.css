@@ -18,18 +18,6 @@
   object-position: 65% center;
   opacity: .85;
 }
-.ns-reference-shell[data-workspace-art-active="true"] > .ns-sidebar { background: #f7f6f1; }
-.ns-reference-shell[data-workspace-art-active="true"] .ns-workspace-column > .ns-masthead {
-  height: 64px;
-  padding-top: 14px;
-}
-.ns-reference-shell[data-workspace-art-active="true"] .ns-masthead-tools { transform: translateY(13px); }
-.ns-reference-shell[data-workspace-art-active="true"] .ns-masthead-current {
-  top: 4px;
-  gap: 3px;
-  font-size: 9px;
-  line-height: 10px;
-}
 .ns-reference-shell[data-workspace-art-active="true"] .ns-workspace-content,
 .ns-reference-shell[data-workspace-art-active="true"] main,
 .ns-reference-shell[data-workspace-art-active="true"] .ns-page { background: transparent; }
@@ -97,7 +85,6 @@
 html.dark .ns-workspace-backdrop { background: #191c19; }
 html.dark .ns-workspace-background-image { opacity: .085; }
 html.dark .ns-reference-shell[data-workspace-art-active="true"] main { background: transparent; }
-html.dark .ns-reference-shell[data-workspace-art-active="true"] > .ns-sidebar { background: #1c1f1b; }
 html.dark .ns-reference-shell[data-workspace-art-active="true"] .ns-page-wrap .ns-surface,
 html.dark .ns-reference-shell[data-workspace-art-active="true"] .ns-chat-session-header,
 html.dark .ns-reference-shell[data-workspace-art-active="true"] .ns-chat form,
@@ -105,7 +92,6 @@ html.dark .ns-reference-shell[data-workspace-art-active="true"] .ns-chat-empty {
 html.dark .ns-reference-shell[data-workspace-art-active="true"] .ns-page-symbol { background: #23272080; }
 /* Compact the existing navigation so all eight destinations stay visible. */
 @media (min-width: 1024px) {
-  .ns-app-shell.ns-reference-shell .ns-sidebar { padding-top: 20px; }
   .ns-app-shell.ns-reference-shell .ns-sidebar-brand { margin-bottom: 18px; }
   .ns-app-shell.ns-reference-shell .ns-sidebar-brand > strong { font-size: 25px; }
   .ns-app-shell.ns-reference-shell .ns-sidebar-brand small { font-size: 8px; margin-top: 5px; }
@@ -120,8 +106,6 @@ html.dark .ns-reference-shell[data-workspace-art-active="true"] .ns-page-symbol 
   .ns-app-shell.ns-reference-shell .ns-sidebar-foot { margin: 24px 8px 65px; }
 }
 @media (max-width: 1023px) {
-  .ns-reference-shell[data-workspace-art-active="true"] .ns-workspace-column > .ns-masthead { height: 82px; padding-top: 8px; }
-  .ns-reference-shell[data-workspace-art-active="true"] .ns-masthead-tools { transform: none; }
   .ns-reference-shell[data-workspace-art-active="true"] .ns-page-wrap { padding: 5px 24px 28px; }
 }
 @media (max-width: 720px) {
@@ -130,7 +114,6 @@ html.dark .ns-reference-shell[data-workspace-art-active="true"] .ns-page-symbol 
   .ns-reference-shell[data-workspace-art-active="true"] .ns-page-symbol { width: 44px; height: 44px; flex-basis: 44px; }
 }
 @media (max-width: 639px) {
-  .ns-reference-shell[data-workspace-art-active="true"] .ns-workspace-column > .ns-masthead { height: 75px; padding-top: 0; }
   .ns-reference-shell[data-workspace-art-active="true"] .ns-page-wrap { padding: 8px 18px 26px; gap: 16px; }
   .ns-reference-shell[data-workspace-art-active="true"] .ns-page-header h1 { font-size: 30px; }
   .ns-reference-shell[data-workspace-art-active="true"] .ns-page-header .ns-kicker { gap: 7px; font-size: 9px; }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 
 	"github.com/noosphere/backend/internal/workspaces"
 )
@@ -149,7 +150,7 @@ func (g *Gateway) HandleSelectModel(w http.ResponseWriter, r *http.Request) {
 	defer g.mu.Unlock()
 	unchanged := false
 	for _, current := range g.config.Models {
-		if current.ID == model.ID && current == *model {
+		if current.ID == model.ID && reflect.DeepEqual(current, *model) {
 			unchanged = true
 			break
 		}

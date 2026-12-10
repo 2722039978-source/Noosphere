@@ -40,6 +40,12 @@ export function DesktopTitleBar() {
     return () => { disposed = true; unlisten?.(); };
   }, [native, nativeTitlebar]);
 
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(''), 6000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
   const control = async (action: 'minimize' | 'maximize' | 'close') => {
     setError('');
     try {
@@ -53,7 +59,7 @@ export function DesktopTitleBar() {
   };
 
   return <>
-    <header className="ns-desktop-titlebar" data-in-home={inHome}>
+    <header {...(native && !nativeTitlebar ? { 'data-tauri-drag-region': true } : {})} className="ns-desktop-titlebar" data-in-home={inHome}>
       <Tooltip>
         <TooltipTrigger asChild>
           <Link to="/home" className="ns-titlebar-brand" aria-label="功能介绍" aria-current={inHome ? 'page' : undefined}>
@@ -99,6 +105,6 @@ export function DesktopTitleBar() {
         </div>
       )}
     </header>
-    {error && <p role="alert" className="ns-titlebar-error">{error}</p>}
+    {error && <p role="alert" className="ns-titlebar-error">{error} <button type="button" aria-label="关闭窗口错误提示" onClick={() => setError('')}>关闭</button></p>}
   </>;
 }

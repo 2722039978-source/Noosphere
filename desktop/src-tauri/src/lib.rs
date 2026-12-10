@@ -28,6 +28,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::services::start_backend,
             commands::services::check_health,
+            commands::services::open_external_url,
             commands::services::get_backend_status,
             commands::gateway::get_models,
             commands::gateway::add_model,

@@ -77,7 +77,7 @@ export function localModelChoices(configs: ModelConfig[], engines: LocalEngine[]
   const counts = new Map<string, number>();
   for (const { name } of choices.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
   return [...choices.values()].map(choice => (counts.get(choice.name) ?? 0) > 1 ? {
-    ...choice, name: [choice.name, choice.target.model_name, new URL(choice.target.base_url).host].join(' · '),
+    ...choice, name: [choice.name, choice.target.model_name, localUrl(choice.target.base_url)?.host || choice.target.base_url].join(' · '),
   } : choice);
 }
 

@@ -118,11 +118,23 @@ backend/python/codelens/requirements-dev.txt
 !/backend/internal/modellab/public_report_test.go
 !/backend/internal/config/upgrade_test.go
 !/backend/cmd/server/server_test.go
+!/backend/cmd/server/health_degraded_test.go
+!/backend/internal/gateway/stream_idle_test.go
+!/frontend/tests/archive-theme-ui.cjs
+!/frontend/tests/archive-return.cjs
+!/frontend/tests/feature-intro.cjs
+!/frontend/tests/workspace-handoff.cjs
 !/backend/internal/gateway/providers/params_test.go
 !/backend/internal/ownedprocess/process_test.go
 !/backend/internal/ownedprocess/ollama_unix_test.go
 !/backend/internal/attachmentfile/extract_test.go
 !/scripts/desktop-release-manifest.test.mjs
+!/frontend/tests/modelops-stability.test.mjs
+!/frontend/tests/modelops-navigation.cjs
+!/frontend/tests/current-model-archive.cjs
+!/frontend/tests/glass-contrast.cjs
+!/frontend/tests/rendered-contrast.cjs
+!/frontend/tests/window-drawers.cjs
 
 # 本地视频和设计过程记录
 /video/
@@ -137,3 +149,11 @@ backend/python/codelens/requirements-dev.txt
 !/desktop/src-tauri/icons/128x128.png
 !/desktop/src-tauri/icons/icon.ico
 !/desktop/src-tauri/icons/icon.icns
+
+!/frontend/tests/glass-matrix.cjs
+!/frontend/tests/chat-glass-ui.cjs
+!/frontend/tests/workbench-preferences.cjs
+
+!/frontend/tests/local-expiry.test.mjs
+
+!/frontend/tests/refinement-ui.cjs

@@ -40,10 +40,10 @@
 .ns-codelens-workspace .ns-codelens-form-row input { width: 100%; min-width: 0; min-height: 36px; font-size: 13px; }
 .ns-codelens-workspace .ns-codelens-quick-fill { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; }
 .ns-codelens-workspace .ns-codelens-quick-fill > .ns-button { height: auto; min-height: 27px; padding: 4px 0; gap: 6px; font-size: 11px; color: var(--module-accent, var(--text-2)); }
-.ns-codelens-workspace .ns-codelens-quick-fill > span { font-size: 11px; line-height: 1.6; color: var(--text-3); }
+.ns-codelens-workspace .ns-codelens-quick-fill > span { font-size: 11px; line-height: 1.6; color: var(--text-muted-readable); }
 .ns-codelens-workspace .ns-codelens-result-tools { border-top: 1px solid var(--border-soft); padding-top: 14px; }
 .ns-codelens-workspace .ns-codelens-result-tools input { font-size: 12px; }
-.ns-codelens-workspace .ns-codelens-result-count { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 32px; margin-top: 4px; font-size: 11px; color: var(--text-3); }
+.ns-codelens-workspace .ns-codelens-result-count { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 32px; margin-top: 4px; font-size: 11px; color: var(--text-muted-readable); }
 .ns-codelens-workspace .ns-codelens-result-count .ns-button { height: 27px; gap: 4px; padding-inline: 6px; font-size: 11px; }
 .ns-codelens-workspace .ns-record-detail { min-width: 0; background: color-mix(in srgb, var(--bg-elevated) 92%, transparent); }
 .ns-codelens-workspace .ns-record-detail summary { padding: 12px; font-size: 12px; }

@@ -126,7 +126,9 @@ where
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(if requested_ocr { 305 } else { 120 }))
+        // Headers can follow OCR (180s), admission (60s), and upstream
+        // handshake/first content (120s). Leave room for Go's structured reply.
+        .read_timeout(Duration::from_secs(if requested_ocr { 370 } else { 190 }))
         .pool_max_idle_per_host(0)
         .build()
     {
@@ -137,7 +139,8 @@ where
     if let Some(token) = token { request = request.bearer_auth(token); }
     let mut response = match request.send().await {
         Ok(response) => response,
-        Err(error) => return Outcome::Failed(format!("connect stream: {error}")),
+        Err(error) if error.is_timeout() => return Outcome::Failed("等待后端建立模型连接超时".into()),
+        Err(error) => return Outcome::Failed(format!("无法连接本地模型网关：{error}")),
     };
     if !response.status().is_success() {
         let status = response.status();
@@ -148,12 +151,16 @@ where
                 let error = value.get("error")?;
                 error.as_str().or_else(|| error.get("message")?.as_str()).map(str::to_owned)
             });
-        return Outcome::Failed(detail.unwrap_or_else(|| format!("stream HTTP {status}")));
+        return Outcome::Failed(detail.unwrap_or_else(|| format!("模型网关请求失败（HTTP {status}）")));
     }
 
     let mut decoder = SseDecoder::default();
     loop {
-        let bytes = match response.chunk().await {
+        let chunk = match tokio::time::timeout(Duration::from_secs(125), response.chunk()).await {
+            Ok(result) => result,
+            Err(_) => return Outcome::Failed("模型网关长时间没有返回数据，请检查后端服务".into()),
+        };
+        let bytes = match chunk {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
                 // Accept legacy servers with no final blank line, but never
@@ -167,7 +174,7 @@ where
                 }
                 return Outcome::Failed("stream interrupted before completion".into());
             }
-            Err(error) => return Outcome::Failed(format!("read stream: {error}")),
+            Err(error) => return Outcome::Failed(format!("读取模型输出失败：{error}")),
         };
         let frames = match decoder.push(&bytes) {
             Ok(frames) => frames,

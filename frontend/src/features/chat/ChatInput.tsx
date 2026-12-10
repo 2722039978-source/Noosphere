@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AtSign, Paperclip, Plus, Send, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ModelConfig } from "@/hooks/useBackend";
@@ -25,6 +25,7 @@ interface Props {
   modelBusy?: boolean;
   initialAgentMode?: boolean;
   initialText?: string;
+  example?: { text: string; key: number };
   lifecycleState?: 'starting' | 'offline' | 'preparing' | 'waiting' | 'streaming' | 'settled' | 'idle';
   lifecycleLabel?: string;
   streaming: boolean;
@@ -44,7 +45,7 @@ export interface ChatSubmitOptions {
 }
 
 /** 概念稿输入框: 紧凑移动布局、宽阔桌面布局，底部附件/模式 + 右侧发送 */
-export function ChatInput({ modelChoices, selectedModel, deepSeekOCRAvailable, attachmentSessionId = '', onModelChange, onConfigureModel, modelBusy, initialAgentMode = false, initialText = '', lifecycleState = 'idle', lifecycleLabel = '', streaming, busy, blocked, onSend, onStop }: Props) {
+export function ChatInput({ modelChoices, selectedModel, deepSeekOCRAvailable, attachmentSessionId = '', onModelChange, onConfigureModel, modelBusy, initialAgentMode = false, initialText = '', example, lifecycleState = 'idle', lifecycleLabel = '', streaming, busy, blocked, onSend, onStop }: Props) {
   const [text, setText] = useState(initialText);
   const [agentMode, setAgentMode] = useState(initialAgentMode);
   const [reviewedActions, setReviewedActions] = useState(false);
@@ -116,8 +117,16 @@ export function ChatInput({ modelChoices, selectedModel, deepSeekOCRAvailable, a
     el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
   };
 
+  const sendHelpId = useId();
+  useLayoutEffect(() => { resize(); }, [text]);
+  useLayoutEffect(() => {
+    if (example) { setText(example.text); ref.current?.focus({ preventScroll: true }); }
+  }, [example]);
   const canSend = !needsGrant && (!!text.trim() || !!attachments.length || !!artifact) &&
     !capabilityBlocked && !streaming && !busy && !blocked && !attachmentDraft.blocked;
+  const sendHelp = canSend ? '' : needsGrant ? '请先确认项目授权。' : blocked ? '请先启动所选模型。'
+    : capabilityBlocked || (busy ? '请等待当前操作完成。' : attachmentDraft.blocked ? '请等待附件就绪或移除失败的附件。'
+    : '请填写问题或添加附件。');
   const submit = () => {
     if (!canSend) return;
     const workspace = useWorkspaceStore.getState();
@@ -179,7 +188,7 @@ export function ChatInput({ modelChoices, selectedModel, deepSeekOCRAvailable, a
             </button>
             {reuse && <span className="max-w-full truncate">{previousFiles.attachments?.map(file => file.name).join('、')} · 本次发送会引用所选附件</span>}
           </div>}
-          {selectedModel && (capabilityBlocked || agentMode && !agentSupport.known) && <p role="status" className="px-4 pt-3 text-xs text-text-2" data-testid="chat-capability-note">{capabilityReason}</p>}
+          {selectedModel && (capabilityBlocked || agentMode && !agentSupport.known) && <p role="status" className="px-4 pt-3 text-xs text-text-2" id={capabilityBlocked ? sendHelpId : undefined} data-testid="chat-capability-note">{capabilityReason}</p>}
           {attachmentDraft.files.length > 0 || artifact ? (
             <div className="ns-composer-attachments flex flex-wrap gap-2 border-b border-border-subtle px-4 py-2.5" data-testid="chat-attachments">
               {artifact && <span className="ns-attachment-chip">
@@ -232,10 +241,15 @@ export function ChatInput({ modelChoices, selectedModel, deepSeekOCRAvailable, a
             rows={1}
             placeholder={agentMode ? '描述你希望完成的任务…' : compact ? '输入问题…' : '输入问题，或从下方选择功能…'}
             className="ns-chat-input block w-full resize-none bg-transparent text-text-1 placeholder:text-text-3 outline-none"
-            onChange={(e) => {
-              setText(e.target.value);
-              resize();
+            onPaste={event => {
+              if (!canAttach) return;
+              const files = Array.from(event.clipboardData.items)
+                .filter(item => item.kind === 'file' && /^image\/(png|jpeg)$/i.test(item.type))
+                .map(item => item.getAsFile()).filter((file): file is File => !!file)
+                .map(file => /\.(png|jpe?g)$/i.test(file.name) ? file : new File([file], `粘贴图像-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`, { type: file.type }));
+              if (files.length) { event.preventDefault(); attachmentDraft.add(files); }
             }}
+            onChange={e => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -301,15 +315,17 @@ export function ChatInput({ modelChoices, selectedModel, deepSeekOCRAvailable, a
                   <Square aria-hidden="true" />
                 </Button>
               ) : (
+                <span title={sendHelp || undefined}>
                 <Button
                   size="icon"
                   className="ns-composer-send shrink-0"
                   onClick={() => void submit()}
-                  disabled={!canSend}
+                  disabled={!canSend} aria-describedby={sendHelp ? sendHelpId : undefined}
                   aria-label="发送"
                 >
                   <Send aria-hidden="true" />
                 </Button>
+                {sendHelp && !(selectedModel && capabilityBlocked) && <span id={sendHelpId} className="sr-only">{sendHelp}</span>}</span>
               )}
             </div>
           </div>

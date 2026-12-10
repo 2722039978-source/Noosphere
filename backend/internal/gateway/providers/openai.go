@@ -192,7 +192,11 @@ func (p *OpenAIProvider) postChat(ctx context.Context, path string, build func(C
 		if p.apiKey != "" && !IsManagedGGUF(p.baseURL, model) {
 			req.Header.Set("Authorization", "Bearer "+p.apiKey)
 		}
-		resp, err := sendChatRequest(p.completionClient(model, needsVision), req)
+		client := p.completionClient(model, needsVision)
+		if streaming, _ := body["stream"].(bool); streaming {
+			client = streamingClient(client)
+		}
+		resp, err := sendChatRequest(client, req)
 		if err != nil {
 			// A dropped connection is common on public relays and the request is
 			// a read-only completion, so one retry is safe.
@@ -341,7 +345,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 		defer close(ch)
 		defer resp.Body.Close()
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 4096), 65536)
+		scanner.Buffer(make([]byte, 4096), 2<<20)
 		var full strings.Builder
 		var finishReason string
 		for scanner.Scan() {

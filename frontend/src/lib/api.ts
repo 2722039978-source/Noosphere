@@ -4,7 +4,7 @@
  */
 import { invoke as desktopInvoke, type Channel, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 
-function invoke<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
+export function invoke<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return Promise.reject(new Error('当前为浏览器预览，请在 Noosphere 桌面应用中连接本地服务。'));
   return desktopInvoke<T>(command, args, options);
 }

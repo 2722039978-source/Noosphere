@@ -87,6 +87,10 @@ func Internal(category Category, msg string) *AppError {
 
 func codeToHTTP(c Code) int {
 	switch c {
+	case ErrUnavailable:
+		return http.StatusServiceUnavailable
+	case ErrTimeout:
+		return http.StatusGatewayTimeout
 	case ErrNotFound:
 		return http.StatusNotFound
 	case ErrInvalidInput:

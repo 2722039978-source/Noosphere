@@ -32,6 +32,9 @@ export function AgentDeliveryPanel({ run, events, controls = false, showAnswer =
   const waiting = status === 'waiting_approval';
   const finalizeUndo = data?.undo_receipt_pending;
   const active = isRunActive(run);
+  const [expanded, setExpanded] = useState(true);
+  useEffect(() => { if (waiting) setExpanded(true); }, [waiting]);
+  const elapsed = Date.parse(run.updated_at) - Date.parse(run.created_at);
   const finalText = (run.result as { answer?: string } | null)?.answer;
   async function control(action: AgentControl['action'], value?: string, expected?: string) {
     if (sending.current) return;
@@ -55,6 +58,7 @@ export function AgentDeliveryPanel({ run, events, controls = false, showAnswer =
   }
   const request = [...events].reverse().find(event => event.phase === 'waiting_approval' && (event.data as {digest?: string} | null)?.digest === approval);
   return <section className="my-3 space-y-3 text-sm" aria-label="任务交付">
+    <details className="ns-chat-fold" data-live={active} open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}><summary>任务交付{Number.isFinite(elapsed) && elapsed >= 0 && <small>已记录 {(elapsed / 1000).toFixed(1)} 秒</small>}</summary><div className="mt-3 space-y-3">
     {showAnswer && finalText && <p className="whitespace-pre-wrap">{finalText}</p>}
     {controls && active && !data?.history && !data?.undone && <div className="space-y-2">
       {!partial && (status !== 'paused' || data) && <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); if (instruction.trim()) void control('steer', instruction.trim()); }}>
@@ -108,7 +112,7 @@ export function AgentDeliveryPanel({ run, events, controls = false, showAnswer =
       {data.undone && <p role="status">{finalizeUndo ? '文件已恢复，请确认撤销结果以结束本轮任务。' : '本轮文件改动已撤销。'}</p>}
     </>}
     {message && <p role="status">{message}</p>}
-  </section>;
+  </div></details></section>;
 }
 
 function ArtifactCard({ item, workspace, run }: { item: AgentArtifact; workspace: string; run: string }) {

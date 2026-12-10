@@ -2,18 +2,24 @@ const { spawn } = require('node:child_process');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const requireFrontend = createRequire(path.resolve(process.cwd(), 'package.json'));
+const frontend = path.resolve(__dirname, '../frontend');
+const requireFrontend = createRequire(path.join(frontend, 'package.json'));
 
 async function main() {
   const viteEntry = requireFrontend.resolve('vite/package.json');
   const { createServer } = await import(pathToFileURL(path.join(path.dirname(viteEntry), 'dist/node/index.js')).href);
-  const vite = await createServer({ server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false, watch: null } });
+  const vite = await createServer({ root: frontend, server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false, watch: null } });
   await vite.listen();
   try {
     const { port } = vite.httpServer.address();
-    for (const script of ['tests/model-selection-ui.cjs', 'tests/local-model-switch-ui.cjs', 'tests/model-library-ui.cjs', 'tests/model-check-ui.cjs', 'tests/project-knowledge.cjs', '../scripts/agent-delivery-ui.cjs']) {
+    for (const script of ['tests/model-selection-ui.cjs', 'tests/local-model-switch-ui.cjs', 'tests/model-library-ui.cjs', 'tests/model-check-ui.cjs', 'tests/project-knowledge.cjs', '../scripts/agent-delivery-ui.cjs',
+      'tests/chat-glass-ui.cjs', 'tests/refinement-ui.cjs', 'tests/modelops-navigation.cjs', 'tests/glass-contrast.cjs',
+      'tests/window-drawers.cjs', 'tests/workbench-preferences.cjs', 'tests/archive-theme-ui.cjs',
+      'tests/feature-intro.cjs', 'tests/archive-return.cjs', 'tests/workspace-handoff.cjs',
+      'tests/current-model-archive.cjs', 'tests/rendered-contrast.cjs']) {
       const code = await new Promise((resolve, reject) => {
         const child = spawn(process.execPath, [script], {
+          cwd: frontend,
           env: { ...process.env, QA_URL: `http://127.0.0.1:${port}/`, QA_BROWSER: process.env.QA_BROWSER || 'chromium' },
           stdio: 'inherit',
         });

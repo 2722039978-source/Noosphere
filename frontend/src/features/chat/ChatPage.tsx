@@ -1,8 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUpRight, Bookmark, CircleCheck, CodeXml, FolderOpen } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useBackend } from "@/hooks/useBackend";
-import { useChatStore, useChatPersistence } from "./chat-store";
+import { useChatStore, selectSessionList, useChatPersistence } from "./chat-store";
 import { cancelGeneration, sendChat, useGenerationStore } from "./chat-runtime";
 import { ChatInput, type ChatSubmitOptions } from "./ChatInput";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { api, errMessage, type ModelConfig } from '@/lib/api';
 import { engineIdentity, useEnginePreferences, useLocalEngines } from '@/features/gateway/local-engine';
 import { isLocalModel, localEngineForModel, localEngineName, localModelChoices, modelConnectionKey, modelIsOnline, needsModelSetup, portableConflict, type LocalModelChoice, type ModelTarget } from '@/features/gateway/local-model-match';
 import { ConversationMemory, memoryRevisionInstruction, type MemoryRevisionRequest } from './ConversationMemory';
+import { commitPendingChatDeletes } from './SessionSidebar';
 import './chat-layout.css';
 
 const MessageBubble = lazy(() => import("./MessageBubble").then((module) => ({ default: module.MessageBubble })));
@@ -28,6 +29,7 @@ const TaskConversation = lazy(() => import('./TaskConversation').then(module => 
 export function ChatPage() {
   const location = useLocation();
   const workspaceId = useWorkspaceStore(state => state.activeId);
+  useEffect(() => { window.addEventListener("pagehide", commitPendingChatDeletes); return () => { window.removeEventListener("pagehide", commitPendingChatDeletes); commitPendingChatDeletes(); }; }, []);
   const task = new URLSearchParams(location.search).get('task');
   if (task && task !== 'new') return <Suspense fallback={<LoadingState label="正在打开任务…" />}><TaskConversation key={`${workspaceId}:${task}`} runId={task} /></Suspense>;
   return <ChatConversation taskDraft={task === 'new'} />;
@@ -38,7 +40,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const { models, modelsReady, modelsError, deepSeekOCRAvailable, loadModels } = useBackend();
   const location = useLocation();
   const navigate = useNavigate();
-  const allSessions = useChatStore((state) => state.sessions);
+  const allSessions = useChatStore(selectSessionList);
   const workspaceId = useWorkspaceStore(state => state.activeId);
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
   const workspaceName = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId)?.name ?? '本地工作区');
@@ -54,6 +56,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const pageMounted = useRef(true);
   useEffect(()=>{pageMounted.current=true;return()=>{pageMounted.current=false;};},[]);
   const generation = useGenerationStore((state) => state.active);
+  const [example, setExample] = useState<{ text: string; key: number; scope: string }>();
   const [capabilityError, setCapabilityError] = useState('');
   const [searchTarget, setSearchTarget] = useState<{ sessionId: string; messageId: string; request: number } | null>(null);
   const searchRequestRef = useRef(0);
@@ -61,6 +64,9 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const nearBottom = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
   const [justSettled, setJustSettled] = useState(false);
+  const settledTimer = useRef<ReturnType<typeof setTimeout>>();
+  const scrollFrame = useRef(0);
+  const lastScrollTop = useRef(0);
   const wasStreamingRef = useRef(false);
   const pageRef = useRef<HTMLDivElement>(null);
   const intentEntry = `${location.key}:${location.search}`;
@@ -72,10 +78,27 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const intentResolution = resolveModelChatIntent(intent, { models, modelsReady, modelsError, persistenceReady: ready, workspaceReady, workspaceId, historyState: location.state });
   const intentPending = !!intent && intentResolution.status !== 'consumed';
   const usableModels = useMemo(() => models.filter(model => model.enabled !== false), [models]);
-  const session = sessions.find(item => item.id === activeId);
+  const session = useChatStore(state => state.sessions.find(item => item.id === activeId && (item.workspaceId ?? 'local') === workspaceId));
   const draftSessionId = useMemo(() => crypto.randomUUID(), [workspaceId, session?.id]);
   const composerSessionId = session?.id ?? draftSessionId;
   const chatKey = `${workspaceId}:${composerSessionId}`;
+  const headerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    const header = headerRef.current;
+    const composer = page?.querySelector<HTMLElement>('.ns-chat-composer');
+    if (!page || !header || !composer) return;
+    const measure = () => {
+      page.style.setProperty('--chat-header-height', header.offsetHeight + 'px');
+      page.style.setProperty('--chat-composer-height', composer.offsetHeight + 'px');
+      if (nearBottom.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    observer.observe(composer);
+    return () => observer.disconnect();
+  }, [chatKey]);
   const [memoryRevision, setMemoryRevision] = useState<MemoryRevisionRequest>();
   const [setup, setSetup] = useState<{ preferred?: ModelTarget & { id?: string }; workspaceId: string; sessionId?: string; draftId: string } | null>(null);
   const setupRef = useRef(setup);
@@ -111,7 +134,14 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const localChoice = effectiveModel && modelChoices.find(choice => choice.key === modelConnectionKey(effectiveModel));
   const localOffline = !!engine && !modelIsOnline(localChoice);
   useEffect(() => {
+    wasStreamingRef.current = false;
+    setJustSettled(false);
+    lastScrollTop.current = 0;
+    return () => { clearTimeout(settledTimer.current); cancelAnimationFrame(scrollFrame.current); scrollFrame.current = 0; };
+  }, [workspaceId, session?.id]);
+  useEffect(() => {
     if (streaming) {
+      clearTimeout(settledTimer.current);
       wasStreamingRef.current = true;
       setJustSettled(false);
       return;
@@ -121,8 +151,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
     const latestMessage = session?.messages[session.messages.length - 1];
     if (latestMessage?.role === 'assistant' && (!latestMessage.status || latestMessage.status === 'completed') && latestMessage.content) {
       setJustSettled(true);
-      const timer = setTimeout(() => setJustSettled(false), 1400);
-      return () => clearTimeout(timer);
+      settledTimer.current = setTimeout(() => setJustSettled(false), 1400);
     }
   }, [streaming, session?.id, session?.messages]);
   useEffect(() => {
@@ -142,8 +171,20 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
     return()=>{current=false;};
   },[ready,session?.id,streaming,modelSelection,intentPending,syncModel,restoreAttempt,models]);
   const hasSearchTarget = searchTarget?.sessionId === session?.id && !!session?.messages.some((message) => message.id === searchTarget?.messageId);
+  const contentObserver = useRef<ResizeObserver>();
   const onMessagesMount = useCallback((node: HTMLDivElement | null) => {
-    if (node && nearBottom.current && !hasSearchTarget && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    contentObserver.current?.disconnect();
+    if (!node) return;
+    const follow = () => {
+      if (nearBottom.current && !hasSearchTarget && scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        lastScrollTop.current = scrollRef.current.scrollTop;
+      }
+    };
+    follow();
+    // Markdown sampling, fonts and disclosure panels can grow after the token update.
+    contentObserver.current = new ResizeObserver(follow);
+    contentObserver.current.observe(node);
   }, [hasSearchTarget]);
 
   const selectHistory = useCallback((sessionId: string, messageId?: string) => {
@@ -221,7 +262,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   }, [scanningEngines, modelSelection, intent, intentEntry, intentResolution.status, intentResolution.model?.id, acceptModelIntent]);
   useEffect(() => {
     if (!ready || !workspaceReady || intentPending || hasSearchTarget) return;
-    const frame = requestAnimationFrame(() => pageRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入问题"]')?.focus({ preventScroll: true }));
+    const frame = requestAnimationFrame(() => { if (document.activeElement === document.body) pageRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入问题"]')?.focus({ preventScroll: true }); });
     return () => cancelAnimationFrame(frame);
   }, [ready, workspaceReady, session?.id, intentPending, hasSearchTarget]);
   useEffect(() => {
@@ -318,6 +359,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   return (
     <div ref={pageRef} className="ns-chat flex h-full min-h-0" data-chat-state={lifecycleState}>
       <div className="ns-chat-column flex min-w-0 flex-1 flex-col">
+        <div ref={headerRef} className="ns-chat-overlay-header">
         {freshChat ? <h1 className="sr-only">新对话</h1> : <header className="ns-chat-session-header shrink-0 border-b border-border-subtle">
           <div className="ns-chat-rail ns-chat-header-inner">
             <div className="min-w-0 flex-1">
@@ -370,13 +412,21 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
         {hasSearchTarget && (
           <div className="ns-chat-rail ns-chat-status-strip"><span role="status" className="min-w-0 flex-1 text-text-2">已定位到匹配消息</span><Button variant="ghost" size="sm" onClick={latest}>返回最新消息</Button></div>
         )}
+        </div>
         <div className="ns-chat-stage relative flex min-h-0 flex-1 flex-col">
           <div key={`messages:${chatKey}`} ref={scrollRef} className="ns-project-chat-transition relative min-h-0 flex-1 overflow-y-auto" aria-label="对话消息" onScroll={() => {
             const element = scrollRef.current;
             if (!element) return;
-            const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
-            nearBottom.current = atBottom;
-            setShowLatest(!atBottom && !hasSearchTarget);
+            if (element.scrollTop < lastScrollTop.current - 1 && element.scrollHeight - element.scrollTop - element.clientHeight >= 100) nearBottom.current = false;
+            if (scrollFrame.current) return;
+            scrollFrame.current = requestAnimationFrame(() => {
+              scrollFrame.current = 0;
+              const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
+              if (atBottom) nearBottom.current = true;
+              else if (element.scrollTop < lastScrollTop.current - 1) nearBottom.current = false;
+              lastScrollTop.current = element.scrollTop;
+              setShowLatest(!nearBottom.current && !hasSearchTarget);
+            });
           }}>
             {!session?.messages.length && !memoryRevision ? (
               <div className="ns-chat-rail ns-chat-empty flex min-h-full flex-col justify-center">
@@ -396,6 +446,10 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
                 {taskDraft && <p className="ns-welcome-description">写下任务目标，可随时从侧栏查看执行进度与操作审批。</p>}
                 {!taskDraft && <>
                   <p className="ns-welcome-description">与 AI 协作，完成代码分析、任务执行与项目长期记忆。</p>
+                  <div aria-label="示例问题" className="ns-chat-examples">
+                    {['帮我梳理项目结构', '解释这段代码', '整理本次会议的待办事项'].map(text => <button key={text} type="button" disabled={!ready || !workspaceReady}
+                      onClick={() => setExample({ text, key: Date.now(), scope: chatKey })}>{text}</button>)}
+                  </div>
                   <div className="ns-welcome-actions" aria-label="对话快捷操作">
                     <Link to="/codelens" className="ns-welcome-card">
                       <span className="ns-welcome-card-icon"><CodeXml aria-hidden="true" /></span>
@@ -439,6 +493,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
           )}
         </div>
         <ChatInput key={`composer:${chatKey}`} attachmentSessionId={composerSessionId} modelChoices={modelChoices} selectedModel={effectiveModel}
+          example={example?.scope === chatKey ? example : undefined}
           deepSeekOCRAvailable={deepSeekOCRAvailable}
           onConfigureModel={() => openSetup(effectiveModel && isLocalModel(effectiveModel) ? effectiveModel : undefined)} initialAgentMode={taskDraft}
           initialText={taskDraft && location.state?.taskSessionId === session?.id && typeof location.state?.taskGoal === 'string' ? location.state.taskGoal : ''}

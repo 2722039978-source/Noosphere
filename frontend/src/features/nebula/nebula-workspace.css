@@ -11,7 +11,7 @@
 .ns-nebula-page .ns-memory-editor textarea { min-height: 112px; border-radius: 8px; background: var(--bg-input); }
 .ns-memory-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ns-memory-filters > input { flex: 1; min-width: 200px; }
-.ns-memory-result-count { padding: 12px 0 0; font-size: 12px; color: var(--text-3); }
+.ns-memory-result-count { padding: 12px 0 0; font-size: 12px; color: var(--text-muted-readable); }
 .ns-knowledge-record { background: var(--bg-app); border-radius: 10px; transition: border-color 160ms var(--ns-ease-out), background-color 160ms var(--ns-ease-out); }
 .ns-knowledge-record:hover { border-color: color-mix(in srgb, var(--acc-nebula) 38%, var(--border-soft)); background: var(--bg-elevated); }
 .ns-nebula-history { margin-top: 16px; padding: 12px 0; border-top: 1px solid var(--border-soft); }

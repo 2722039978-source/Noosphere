@@ -28,7 +28,7 @@ const featureCopy: Record<WorkspaceModule['id'], { title: string; description: s
 export function HomePage() {
   const navigate = useNavigate();
   const backend = useBackend();
-  const { graphics, boot } = useExperienceStore();
+  const { graphics, boot, motion = 'full' } = useExperienceStore();
   const archiveReturn = useArchiveReturn();
   const returningOnMount = useRef(Boolean(archiveReturn.sourcePath));
   const [selected, setSelected] = useState(() => {
@@ -43,8 +43,14 @@ export function HomePage() {
   const [sceneFailed, setSceneFailed] = useState(false);
   const [autoLow, setAutoLow] = useState(false);
   const [sceneAllowed, setSceneAllowed] = useState(false);
-  const [bootVisible, setBootVisible] = useState(() => boot && !bootSeen && !returningOnMount.current && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [bootVisible, setBootVisible] = useState(() => boot && motion === 'full' && !bootSeen && !returningOnMount.current && !matchMedia('(prefers-reduced-motion: reduce)').matches);
   const finishBoot = useCallback(() => { bootSeen = true; setBootVisible(false); }, []);
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => { if (media.matches || motion !== 'full') finishBoot(); };
+    sync(); media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, [finishBoot, motion]);
   const failScene = useCallback(() => setSceneFailed(true), []);
   const lowerQuality = useCallback(() => setAutoLow(true), []);
   const choose = useCallback((index: number) => { setSelected(index); setInspecting(false); }, []);
@@ -53,7 +59,7 @@ export function HomePage() {
   const matches = searchModules(query);
   const searchTerm = query.trim().toLocaleLowerCase();
   const results = WORKSPACE_MODULES.filter(item => matches.includes(item)
-    || (featureCopy[item.id].title + featureCopy[item.id].description).includes(searchTerm));
+    || (featureCopy[item.id].title + featureCopy[item.id].description).toLocaleLowerCase().includes(searchTerm));
   useEffect(() => { lastSelected = selected; }, [selected]);
   useEffect(() => {
     if (!returningOnMount.current) return;
@@ -63,16 +69,16 @@ export function HomePage() {
   useEffect(() => {
     if (archiveReturn.phase !== 'loading') return;
     const media = matchMedia('(min-width: 900px) and (prefers-reduced-motion: no-preference)');
-    const readyIfStatic = () => { if (!media.matches || graphics === 'off' || sceneFailed) archiveReturn.ready(); };
+    const readyIfStatic = () => { if (!media.matches || graphics === 'off' || motion === 'off' || sceneFailed) archiveReturn.ready(); };
     readyIfStatic();
     media.addEventListener('change', readyIfStatic);
     return () => media.removeEventListener('change', readyIfStatic);
-  }, [archiveReturn.phase, archiveReturn.ready, graphics, sceneFailed]);
+  }, [archiveReturn.phase, archiveReturn.ready, graphics, motion, sceneFailed]);
   useEffect(() => () => clearTimeout(departure.current), []);
   const enter = useCallback((path: string) => {
     if (departure.current) return;
     void preloadWorkspace(path);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { navigate(path); return; }
+    if (motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches) { setSearchOpen(false); navigate(path); return; }
     const index = WORKSPACE_MODULES.findIndex(item => item.to === path);
     if (index >= 0) setSelected(index);
     const handoff = describeRouteHandoff(path);
@@ -80,8 +86,8 @@ export function HomePage() {
     departure.current = setTimeout(() => {
       departure.current = undefined;
       navigate(path, { state: { archiveHandoff: handoff } });
-    }, 450);
-  }, [navigate]);
+    }, motion === 'simple' ? 160 : 450);
+  }, [navigate, motion]);
   const followLink = (event: React.MouseEvent<HTMLDivElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
@@ -108,7 +114,7 @@ export function HomePage() {
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
   }, [searchOpen, module.to, enter, bootVisible, finishBoot, archiveReturn.phase]);
-  const renderScene = sceneAllowed && graphics !== 'off' && !sceneFailed;
+  const renderScene = sceneAllowed && motion !== 'off' && graphics !== 'off' && !sceneFailed;
   const departingHandoff = departing ? describeRouteHandoff(departing) : null;
   return <>
     <div onClickCapture={followLink} {...(bootVisible || departing ? { inert: '' } : {})}
@@ -125,7 +131,7 @@ export function HomePage() {
       <div className="ns-archive-visual" aria-hidden="true">
         {renderScene ? <Suspense fallback={<span className="ns-scene-loading">正在载入三维场景…</span>}>
           <ArchiveCanvas selected={selected} onSelect={choose} highQuality={graphics === 'high' || (graphics === 'auto' && !autoLow)}
-            inspecting={inspecting} adaptive={graphics === 'auto'} onFailure={failScene} onAutoQuality={lowerQuality} onReady={archiveReturn.ready} />
+            inspecting={inspecting} simpleMotion={motion === 'simple'} adaptive={graphics === 'auto'} onFailure={failScene} onAutoQuality={lowerQuality} onReady={archiveReturn.ready} />
         </Suspense> : <div className="ns-static-orbits"><i /><i /><i /><b /></div>}
       </div>
       <header className="ns-archive-masthead">
@@ -134,7 +140,7 @@ export function HomePage() {
           <p>连接本地模型，在对话中处理文件、代码和任务。</p>
         </div>
         <nav aria-label="介绍页操作">
-          {module.id !== 'assistant' && <Link className="ns-intro-back" to="/chat"><ArrowLeft size={15} aria-hidden="true" />返回对话</Link>}
+          <Link className="ns-intro-back" to="/chat"><ArrowLeft size={15} aria-hidden="true" />返回对话</Link>
           <Button className="ns-intro-search" variant="outline" size="sm" onClick={() => setSearchOpen(true)}><Search aria-hidden="true" />搜索功能</Button>
           <Button asChild variant="ghost" size="icon-sm"><Link to="/settings" aria-label="设置"><Settings2 aria-hidden="true" /></Link></Button>
         </nav>
@@ -161,7 +167,7 @@ export function HomePage() {
           <nav className="ns-archive-module-nav" aria-label="功能列表">
             {WORKSPACE_MODULES.map((item, index) => {
               const { title, Icon } = featureCopy[item.id];
-              return <button key={item.id} type="button" onClick={() => choose(index)} aria-label={`选择${title}`} aria-pressed={index === selected}><Icon size={18} aria-hidden="true" /><span>{title}</span></button>;
+              return <button key={item.id} type="button" style={{ '--module-accent': item.accent } as CSSProperties} onClick={() => choose(index)} aria-label={`选择${title}`} aria-pressed={index === selected}><Icon size={18} aria-hidden="true" /><span>{title}</span></button>;
             })}
           </nav>
           <div className="ns-archive-step">
@@ -180,7 +186,10 @@ export function HomePage() {
           <div className="ns-module-results">
             {results.map(item => {
               const result = featureCopy[item.id];
-              return <Link key={item.id} to={item.to} onClick={() => setSearchOpen(false)}><result.Icon size={17} aria-hidden="true" /><div><strong>{result.title}</strong><small>{result.description}</small></div><ArrowUpRight size={16} aria-hidden="true" /></Link>;
+              return <Link key={item.id} to={item.to} onClick={event => {
+                if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault(); enter(item.to);
+              }}><result.Icon size={17} aria-hidden="true" /><div><strong>{result.title}</strong><small>{result.description}</small></div><ArrowUpRight size={16} aria-hidden="true" /></Link>;
             })}
             {!results.length && <p role="status">没有找到匹配的功能。</p>}
           </div>

@@ -24,7 +24,17 @@ function PageAnchor() {
   const { pathname, hash, key } = useLocation();
   useEffect(() => {
     const id = hash.slice(1) || (pathname === '/settings' ? 'settings-start' : pathname === '/codelens' ? 'codelens-start' : '');
-    if (id) document.getElementById(id)?.scrollIntoView({ block: 'start', inline: 'nearest' });
+    if (!id) return;
+    const scroll = () => {
+      const node = document.getElementById(id);
+      node?.scrollIntoView({ block: 'start', inline: 'nearest' });
+      return !!node;
+    };
+    if (scroll()) return;
+    const observer = new MutationObserver(() => { if (scroll()) observer.disconnect(); });
+    observer.observe(document.getElementById('root')!, { childList: true, subtree: true });
+    const timeout = setTimeout(() => observer.disconnect(), 650);
+    return () => { observer.disconnect(); clearTimeout(timeout); };
   }, [pathname, hash, key]);
   return null;
 }

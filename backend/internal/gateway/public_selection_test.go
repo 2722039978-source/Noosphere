@@ -625,3 +625,40 @@ func TestOutputTokensReservesInputSpaceWithinKnownContext(t *testing.T) {
 		})
 	}
 }
+
+func TestReenableAndEvictModel(t *testing.T) {
+	g, _, _ := publicSelectionGateway(t)
+	g.providers = make(map[string]providers.LLMProvider)
+	save := func(field string) {
+		r := httptest.NewRecorder()
+		g.HandleAddModel(r, httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"disabled","name":"local","provider":"openai_compatible","base_url":"http://127.0.0.1:1/v1","model_name":"disabled"`+field+`}`)))
+		if r.Code != http.StatusCreated {
+			t.Fatal(r.Code, r.Body.String())
+		}
+	}
+	save("")
+	if g.findModel("disabled") != nil {
+		t.Fatal("missing enabled field should preserve disabled state")
+	}
+	save(`,"enabled":true`)
+	model := g.findModel("disabled")
+	if model == nil {
+		t.Fatal("explicit enabled field did not persist")
+	}
+	_, err := g.getOrCreateProvider(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := providerCacheKey(model)
+	if g.providers[key] == nil {
+		t.Fatal("no cached provider")
+	}
+	g.providers["disabled:other:digest"] = g.providers[key]
+	req := httptest.NewRequest("DELETE", "/", nil)
+	req.SetPathValue("id", model.ID)
+	rec := httptest.NewRecorder()
+	g.HandleDeleteModel(rec, req)
+	if rec.Code != 200 || len(g.providers) != 1 || g.providers["disabled:other:digest"] == nil {
+		t.Fatal("wrong provider eviction", rec.Code)
+	}
+}

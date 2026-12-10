@@ -5,6 +5,7 @@ import App from "./App";
 import "./index.css";
 import './styles/workspace.css';
 import './styles/motion.css';
+import './styles/glass.css';
 
 // The composer handles selected files. Drops elsewhere must not navigate the WebView to a file.
 const preventFileNavigation = (event: DragEvent) => {

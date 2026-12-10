@@ -16,6 +16,13 @@ type UpstreamHTTPError struct {
 
 func (e *UpstreamHTTPError) Error() string { return fmt.Sprintf("upstream %d: %s", e.Status, e.Detail) }
 
+// stream callers own their context and reset their idle deadline on content.
+func streamingClient(base *http.Client) *http.Client {
+	client := *base
+	client.Timeout = 0
+	return &client
+}
+
 func sendChatRequest(client *http.Client, req *http.Request) (*http.Response, error) {
 	// Keep normal inference on the same endpoint validated by the connection
 	// probe. Redirects could forward provider-specific headers and prompts.

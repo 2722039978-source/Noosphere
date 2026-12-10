@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -19,15 +19,25 @@ function nodeToText(node: ReactNode): string {
   return nodeToText(el?.props?.children);
 }
 
+function CopyText({ text, label }: { text: string; label: string }) {
+  const [feedback, setFeedback] = useState<'ok' | 'error'>();
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(timer.current); }; }, []);
+  async function copy() {
+    let result: 'ok' | 'error' = 'ok';
+    try { await navigator.clipboard.writeText(text); } catch { result = 'error'; }
+    if (!mounted.current) return;
+    clearTimeout(timer.current);
+    setFeedback(result);
+    timer.current = setTimeout(() => setFeedback(undefined), 1800);
+  }
+  return <button type="button" aria-label={label} className="ns-message-action-btn" data-feedback={feedback} onClick={() => void copy()}>
+    {feedback === 'ok' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+    <span aria-live="polite">{feedback === 'ok' ? '已复制' : feedback === 'error' ? '复制失败，请手动复制' : label}</span>
+  </button>;
+}
 function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement>) {
-  const [copied, setCopied] = useState(false);
-  const copy = useCallback(() => {
-    navigator.clipboard.writeText(nodeToText(children)).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  }, [children]);
-
   // children 是 <code className="hljs language-xxx">
   const codeEl = (Array.isArray(children) ? children[0] : children) as
     | { props?: { className?: string } }
@@ -35,24 +45,36 @@ function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement>)
   const lang = String(codeEl?.props?.className || "").match(/language-([\w-]+)/)?.[1] || "";
 
   return (
-    <div className="group/code my-3.5 overflow-hidden rounded-[10px] border border-border-soft shadow-soft">
+    <div className="ns-chat-terminal group/code my-3.5 overflow-hidden">
       <div className="flex items-center justify-between border-b border-border-subtle bg-bg-raised px-3.5 py-2">
         <span className="font-mono text-[11px] tracking-[.08em] text-text-3 uppercase">
           {lang || "code"}
         </span>
-        <button
-          onClick={copy}
-          className="flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-text-3 transition-colors hover:bg-secondary hover:text-text-1"
-        >
-          {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
-          {copied ? "已复制" : "复制"}
-        </button>
+        <CopyText text={nodeToText(children)} label="复制代码" />
       </div>
-      <pre {...props} className="overflow-x-auto bg-[#181715] p-4 text-[12.5px] leading-relaxed text-[#eae5dc]">
+      <pre {...props} className="overflow-x-auto p-4 text-[12.5px] leading-relaxed">
         {children}
       </pre>
     </div>
   );
+}
+
+function ExternalLink({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
+  const [error, setError] = useState('');
+  if (!href || !/^https?:\/\//i.test(href)) return <span>{children}</span>;
+  const open = async (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    if (event.type === 'auxclick' && event.button !== 1) return;
+    try {
+      const url = new URL(href);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+      if ('__TAURI_INTERNALS__' in window) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('open_external_url', { url: url.href });
+      } else window.open(url.href, '_blank', 'noopener,noreferrer');
+    } catch { setError('无法打开此链接。'); }
+  };
+  return <><a href={href} target="_blank" rel="noopener noreferrer" onClick={open} onAuxClick={open} className="text-brand hover:underline">{children}</a>{error && <span role="status">{error}</span>}</>;
 }
 
 const markdownComponents = {
@@ -69,11 +91,7 @@ const markdownComponents = {
       {children}
     </code>
   ),
-  a: ({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
-    <a href={href} target="_blank" rel="noreferrer" className="text-brand hover:underline">
-      {children}
-    </a>
-  ),
+  a: ExternalLink,
   table: ({ children }: React.HTMLAttributes<HTMLTableElement>) => (
     <div className="my-3 overflow-x-auto rounded-lg border border-border-subtle">
       <table className="w-full text-sm">{children}</table>
@@ -88,6 +106,22 @@ const markdownComponents = {
     <td className="border-b border-border-subtle px-3 py-1.5">{children}</td>
   ),
 };
+
+// Keep partial Markdown readable without repeatedly rebuilding highlighted code trees.
+export const RenderMarkdown = memo(function RenderMarkdown({ text, highlight }: { text: string; highlight: boolean }) {
+  return <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={highlight ? [rehypeHighlight] : []} components={markdownComponents}>{text}</Markdown>;
+});
+function MessageMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+  const latest = useRef(text);
+  latest.current = text;
+  const [sample, setSample] = useState(text);
+  useEffect(() => {
+    if (!streaming) return;
+    const timer = setInterval(() => setSample(latest.current), 160);
+    return () => clearInterval(timer);
+  }, [streaming]);
+  return <RenderMarkdown text={streaming ? sample : text} highlight={!streaming} />;
+}
 
 interface Props {
   workspaceId?: string;
@@ -129,7 +163,7 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
     return (
       <div {...anchorProps} className={cn("ns-chat-message ns-chat-message-user", highlightClass)}>
         <div className="ns-user-card">
-          <div className="ns-chat-message-label"><span>你的消息</span></div>
+          <div className="ns-chat-message-label"><span>你的消息</span>{message.content && <CopyText text={message.content} label="复制消息" />}</div>
           <div className="ns-message-body whitespace-pre-wrap text-text-1">
             {message.content}
           </div>
@@ -151,6 +185,7 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
             <i className="ns-assistant-dot" data-streaming={!!message.streaming} aria-hidden="true" />
             Noosphere
           </span>
+          {!!message.content && !message.streaming && <CopyText text={message.content} label="复制消息" />}
           {!!message.contextCount && (
             <Badge variant="info" className="text-[11px]">
               {message.contextCount} 条参考依据
@@ -165,20 +200,14 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
         </div>
 
         {message.reasoningContent && (
-          <details className="mb-3 rounded-lg border border-border-subtle px-3 py-2 text-xs text-text-2">
-            <summary className="cursor-pointer font-medium">思考过程</summary>
+          <details className="ns-chat-fold mb-3 text-xs text-text-2" data-live={message.streaming && !message.content}>
+            <summary className="cursor-pointer font-medium">思考过程{message.reasoningLastAt && message.reasoningStartedAt && <small>输出跨度 {Math.max(0, (message.reasoningLastAt - message.reasoningStartedAt) / 1000).toFixed(1)} 秒</small>}</summary>
             <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words leading-relaxed">{message.reasoningContent}</div>
           </details>
         )}
         <div className="ns-message-body text-text-1">
           {message.content ? (
-            <Markdown
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeHighlight]}
-              components={markdownComponents}
-            >
-              {message.content}
-            </Markdown>
+            <MessageMarkdown text={message.content} streaming={!!message.streaming} />
           ) : message.agentEngine === 2 && message.agentRunId ? null : (
             <div className="ns-assistant-pending">
               {message.streaming && <span className="ns-mini-orbit" aria-hidden="true"><i /><b /></span>}

@@ -1,3 +1,4 @@
+import { RenderMarkdown } from './MessageBubble';
 import { useState } from 'react';
 import { ArrowLeft, ArrowUpRight, RotateCcw } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -100,7 +101,7 @@ export function TaskConversation({ runId }: { runId: string }) {
           {showRun && <>
             <article className="ns-chat-message"><h2 className="ns-chat-message-label">任务目标</h2><p className="ns-message-body whitespace-pre-wrap">{goal}</p></article>
             <article className="ns-chat-message"><h2 className="ns-chat-message-label">{active ? '执行进度' : showRun.kind === 'agent' && answer ? '模型结论' : '任务状态'}</h2>
-              {answer && <p className="ns-message-body whitespace-pre-wrap">{answer}</p>}
+              {answer && <div className="ns-message-body"><RenderMarkdown text={answer} highlight /></div>}
               {showRun.error && <p role="alert" className="text-sm text-err">{showRun.error}</p>}
               {!answer && !showRun.error && <p className="text-sm text-text-2">{[...events].reverse().find(event => event.message)?.message || RUN_STATUS_LABEL[showRun.status]}</p>}
               {destination && <Link to={destination} className="mt-3 inline-flex items-center gap-1 text-sm text-brand">打开产物 <ArrowUpRight size={14} /></Link>}

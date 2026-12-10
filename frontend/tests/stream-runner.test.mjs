@@ -86,3 +86,25 @@ test("cancel errors are reported and shutdown awaits in-flight cancellation", as
   await tick(); assert.equal(settled, false); remote.reject(new Error("offline")); await stopped; await shutdown;
   assert.equal(h.errors.length, 1); assert.equal(h.runner.active, null);
 });
+
+test("both text and reasoning extend the idle deadline and unrelated events do not", async t => {
+  const h = harness(t, { timeoutMs: 100 }); h.runner.start(h.input()); await tick();
+  const receive = h.receivers.get("a");
+  for (const event of [{ token: "a" }, { reasoning_content: "b" }, { token: "c" }]) {
+    t.mock.timers.tick(80); receive(event); assert.ok(h.runner.active);
+  }
+  t.mock.timers.tick(80); receive({ request_id: "other", token: "ignored" }); receive({});
+  t.mock.timers.tick(20); await tick(); assert.equal(h.terminal()[0][2], "failed");
+});
+
+test("OCR allowance is only for first output and durable agents are independent", async t => {
+  const h = harness(t);
+  h.runner.start(h.input("ocr", {attachmentTurn:{ocr_purpose:"text_recognition"}}));
+  await tick(); t.mock.timers.tick(240_000);
+  assert.ok(h.runner.active);
+  h.receivers.get("ocr")({reasoning_content:"准备好了"});
+  t.mock.timers.tick(129_999); assert.ok(h.runner.active);
+  t.mock.timers.tick(1); await tick(); assert.equal(h.runner.active,null);
+  h.runner.start(h.input("agent",{agentMode:true})); await tick();
+  t.mock.timers.tick(500_000); assert.equal(h.runner.active.requestId,"agent");
+});

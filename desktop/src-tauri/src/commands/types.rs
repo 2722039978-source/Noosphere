@@ -27,12 +27,19 @@ impl std::fmt::Display for ApiError {
 
 /// 原始响应体 → T: 先探测 Go 错误载荷, 再反序列化目标类型
 pub(crate) fn parse_body<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, ApiError> {
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
-        if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
-            return Err(ApiError::new(err));
-        }
+    if let Some(error) = response_error(body) {
+        return Err(error);
     }
     serde_json::from_str(body).map_err(|e| ApiError::new(format!("parse response: {e}")))
+}
+
+pub(crate) fn response_error(body: &str) -> Option<ApiError> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let err = value.get("error")?;
+    let message = err.as_str().or_else(|| err.get("message")?.as_str())?;
+    let mut result = ApiError::new(message);
+    result.code = err.get("code").and_then(|code| code.as_str()).map(str::to_owned);
+    Some(result)
 }
 
 // ============ services ============
@@ -47,6 +54,10 @@ pub struct ModuleState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealthResponse {
+    #[serde(default)]
+    pub degraded: bool,
+    #[serde(default)]
+    pub failed_modules: Vec<String>,
     pub status: String,
     pub version: String,
     pub modules: HashMap<String, ModuleState>,

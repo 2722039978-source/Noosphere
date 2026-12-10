@@ -3,34 +3,44 @@ use crate::commands::types::{ApiError, SystemMetrics};
 use serde_json::{json, Value};
 
 #[tauri::command]
-pub fn get_status() -> Result<Value, ApiError> {
-    api_get("/api/v1/devops/status")
+pub async fn get_status() -> Result<Value, ApiError> {
+    crate::commands::services::blocking(move || {
+        api_get("/api/v1/devops/status")
+    }).await
 }
 
 #[tauri::command]
-pub fn get_metrics() -> Result<SystemMetrics, ApiError> {
-    api_get("/api/v1/devops/metrics")
+pub async fn get_metrics() -> Result<SystemMetrics, ApiError> {
+    crate::commands::services::blocking(move || {
+        api_get("/api/v1/devops/metrics")
+    }).await
 }
 
 #[tauri::command]
-pub fn diagnose(issue: String) -> Result<Value, ApiError> {
-    api_post("/api/v1/devops/diagnose", &json!({ "issue": issue }).to_string())
+pub async fn diagnose(issue: String) -> Result<Value, ApiError> {
+    crate::commands::services::blocking(move || {
+        api_post("/api/v1/devops/diagnose", &json!({ "issue": issue }).to_string())
+    }).await
 }
 
 #[tauri::command]
-pub fn execute_tool(
+pub async fn execute_tool(
     name: String,
     args: Option<Value>,
 ) -> Result<Value, ApiError> {
-    api_post(
-        "/api/v1/devops/tools/execute",
-        &json!({ "name": name, "args": args.unwrap_or(json!({})) }).to_string(),
-    )
+    crate::commands::services::blocking(move || {
+        api_post(
+            "/api/v1/devops/tools/execute",
+            &json!({ "name": name, "args": args.unwrap_or(json!({})) }).to_string(),
+        )
+    }).await
 }
 
 #[tauri::command]
-pub fn list_tools() -> Result<Value, ApiError> {
-    api_get("/api/v1/devops/tools")
+pub async fn list_tools() -> Result<Value, ApiError> {
+    crate::commands::services::blocking(move || {
+        api_get("/api/v1/devops/tools")
+    }).await
 }
 
 #[tauri::command]

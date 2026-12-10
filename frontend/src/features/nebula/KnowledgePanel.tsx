@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { localMinute, expiryInstant } from './local-expiry';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Plus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, errMessage, type KnowledgeMemory, type KnowledgeSource } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace-store';
-import { useChatStore } from '@/features/chat/chat-store';
+import { selectSessionList, type ChatMessage, useChatStore } from '@/features/chat/chat-store';
 import { sessionWorkspaceId } from '@/features/chat/chat-backup';
 import { SourceEvidenceButton } from '@/components/CodeLensEvidence';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,15 @@ export function KnowledgePanel() {
 }
 
 function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: string; projectPath: string; name: string }) {
+  const sessions = useChatStore(selectSessionList);
+  const originals = useMemo(() => {
+    const bySession = new Map<string, Map<string, ChatMessage>>();
+    for (const session of sessions) {
+      if (sessionWorkspaceId(session) !== workspaceId) continue;
+      bySession.set(session.id, new Map(session.messages.filter(m => m.sourceProjectPath === undefined || m.sourceProjectPath === projectPath).map(m => [m.id, m])));
+    }
+    return bySession;
+  }, [sessions, workspaceId, projectPath]);
   const [items, setItems] = useState<KnowledgeMemory[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [deleting, setDeleting] = useState<KnowledgeMemory | null>(null);
@@ -111,7 +121,7 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
     setEditor({
       mode, current: item, content: item.content, category: item.category,
       source: mode === 'replace' ? { kind: 'note' } : item.source,
-      expiry: item.valid_until ? new Date(item.valid_until).toISOString().slice(0, 16) : '',
+      expiry: item.valid_until ? localMinute(item.valid_until) : '',
       pending: item.status === 'proposed',
     });
     setError('');
@@ -121,8 +131,8 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
   function saveEditor() {
     if (!editor) return;
     const { current, mode, content, category, source, expiry, pending } = editor;
-    const until = expiry ? Date.parse(expiry + ':00Z') : 0;
-    if (!Number.isFinite(until)) {
+    const until = expiryInstant(expiry, current?.valid_until);
+    if (until === null) {
       setError('请输入有效的到期时间。');
       return;
     }
@@ -132,7 +142,7 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
       ...(mode === 'edit' ? current : {}),
       content, category, source, status,
       ...(mode === 'replace' ? { supersedes: current?.id, supersedes_revision: current?.revision } : {}),
-      valid_until: expiry ? new Date(until).toISOString() : '',
+      valid_until: until,
     }, status === 'proposed' ? '已保存为待确认。' : '记忆已保存。', true);
   }
 
@@ -198,8 +208,8 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
           {editor.source.kind === 'file' && <div className="ns-memory-file-source mt-2 flex flex-wrap gap-2">
             <Input aria-label="来源相对路径" placeholder="例如 src/main.go" value={editor.source.file ?? ''} disabled={editor.mode === 'edit'}
               onChange={event => updateEditor({ source: { ...editor.source, file: event.target.value } })} />
-            <input className={field} aria-label="来源起始行" type="number" min="1" value={editor.source.start_line} onChange={event => updateEditor({ source: { ...editor.source, start_line: Number(event.target.value) } })} />
-            <input className={field} aria-label="来源结束行" type="number" min="1" value={editor.source.end_line} onChange={event => updateEditor({ source: { ...editor.source, end_line: Number(event.target.value) } })} />
+            <input className={field} aria-label="来源起始行" type="number" min="1" required value={editor.source.start_line ?? ''} onChange={event => updateEditor({ source: { ...editor.source, start_line: Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : undefined } })} />
+            <input className={field} aria-label="来源结束行" type="number" min="1" required value={editor.source.end_line ?? ''} onChange={event => updateEditor({ source: { ...editor.source, end_line: Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : undefined } })} />
           </div>}
           {editor.mode === 'new' && <label className="mt-2 flex items-center gap-2 text-xs text-text-2">
             <input type="checkbox" checked={editor.pending} onChange={event => updateEditor({ pending: event.target.checked })} />保存为待确认
@@ -244,7 +254,7 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
           {inactiveReason && <span>{inactiveReason}</span>}
         </div>
         <p className="my-2 whitespace-pre-wrap break-words text-sm leading-6">{item.content}</p>
-        <MemorySource item={item} workspaceId={workspaceId} projectPath={projectPath} />
+        <MemorySource item={item} workspaceId={workspaceId} original={originals.get(item.source.session_id ?? '')?.get(item.source.message_id ?? '')} />
         <div className="mt-2 flex flex-wrap items-center gap-1">
           {item.status === 'proposed' && <Button size="sm" variant="outline" disabled={busy} onClick={() => save({ ...item, status: 'confirmed' }, '记忆已确认。')}>确认采用</Button>}
           {liveRecord && <Button size="sm" variant="ghost" asChild><Link to="/chat" state={{ memoryId: item.id, memoryWorkspaceId: workspaceId }}>在对话中改写<ArrowUpRight aria-hidden="true" /></Link></Button>}
@@ -283,16 +293,8 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
   </Surface>;
 }
 
-function MemorySource({ item, workspaceId, projectPath }: { item: KnowledgeMemory; workspaceId: string; projectPath: string }) {
+function MemorySource({ item, workspaceId, original }: { item: KnowledgeMemory; workspaceId: string; original?: ChatMessage }) {
   const { source } = item;
-  const original = useChatStore(state => {
-    if (source.kind !== 'chat') return undefined;
-    const session = state.sessions.find(chat => chat.id === source.session_id);
-    if (!session || sessionWorkspaceId(session) !== workspaceId) return undefined;
-    const message = session.messages.find(entry => entry.id === source.message_id);
-    if (!message || (message.sourceProjectPath !== undefined && message.sourceProjectPath !== projectPath)) return undefined;
-    return message;
-  });
   return <details className="ns-memory-advanced">
     <summary>查看来源</summary>
     <div className="mt-1 grid gap-1 text-xs leading-relaxed text-text-2">

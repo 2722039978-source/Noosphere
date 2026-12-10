@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useLocation, type Location } from 'react-router-dom';
+import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 import { WORKSPACE_MODULES } from './modules';
 import { modelSection } from './model-navigation';
 import { describeRouteHandoff } from './handoff-meta';
@@ -12,16 +13,18 @@ export const useArchiveReturn = () => useContext(ReturnContext);
 /** 保持档案过渡层，直到三维场景就绪。 */
 export function ArchiveReturn({ children }: { children: (location: Location) => ReactNode }) {
   const location = useLocation();
+  const motion = useMotionAllowed();
   const [displayed, setDisplayed] = useState(location);
   const [transition, setTransition] = useState<ReturnState | null>(null);
   const ready = useCallback(() => setTransition(current => current?.phase === 'loading' ? { ...current, phase: 'arriving' } : current), []);
 
   useLayoutEffect(() => {
+    if (!motion) { setTransition(null); setDisplayed(location); return; }
     if (location === displayed) return;
     const toHome = location.pathname === '/home';
     const sourcePath = modelSection(displayed.pathname) ? '/model-hub' : displayed.pathname;
     const fromWorkspace = sourcePath === '/settings' || WORKSPACE_MODULES.some(item => item.to === sourcePath);
-    if (toHome && fromWorkspace && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (toHome && fromWorkspace && motion) {
       setTransition({ phase: 'departing', sourcePath });
       const timer = setTimeout(() => {
         setTransition({ phase: 'loading', sourcePath });
@@ -31,7 +34,7 @@ export function ArchiveReturn({ children }: { children: (location: Location) => 
     }
     setTransition(null);
     setDisplayed(location);
-  }, [location, displayed]);
+  }, [location, displayed, motion]);
 
   useEffect(() => {
     if (transition?.phase === 'arriving') {
@@ -51,7 +54,7 @@ export function ArchiveReturn({ children }: { children: (location: Location) => 
       <div
         className="ns-return-stage"
         data-phase={transition?.phase ?? 'idle'}
-        style={{ '--module-accent': origin?.accent ?? '#8f5e34' } as CSSProperties}
+        style={origin ? { '--module-accent': origin.accent } as CSSProperties : undefined}
       >
         <div className="ns-return-content" {...(transition ? { inert: '' } : {})}>
           {children(transition ? displayed : location)}

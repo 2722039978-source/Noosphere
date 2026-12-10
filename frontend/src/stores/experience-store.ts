@@ -11,8 +11,16 @@ export const useExperienceStore = create<Preferences & { update: (value: Partial
   ...read(),
   update(value) {
     const current = get();
-    const next = normalizeExperiencePreferences({ graphics: value.graphics ?? current.graphics, boot: value.boot ?? current.boot });
+    const next = normalizeExperiencePreferences({ ...current, ...value });
     try { localStorage.setItem('noosphere-experience-v1', JSON.stringify(next)); } catch { /* Session preferences still work. */ }
     set(next);
   },
 }));
+
+function reflect(prefs: Preferences) {
+  document.documentElement.dataset.glass = prefs.glass;
+  document.documentElement.dataset.motion = prefs.motion;
+}
+reflect(useExperienceStore.getState());
+const unsubscribe = useExperienceStore.subscribe(reflect);
+if (import.meta.hot) import.meta.hot.dispose(unsubscribe);

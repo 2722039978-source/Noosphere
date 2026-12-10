@@ -1,3 +1,4 @@
+import { isTextSuite } from './reviewer-suites';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { modelEngineering } from '@/lib/model-engineering-client';
@@ -56,8 +57,9 @@ export function EvaluationReportPage() {
   };
   const report = data?.report, analysis = readComparison(report?.analysis);
   const baseline = analysis?.evaluation_mode === 'baseline' || evaluation?.manifest.evaluation_mode === 'baseline';
-  const customTasks = !!evaluation && !['local-text-v1', 'codetask-go-v1'].includes(evaluation.manifest.dataset.benchmark_id);
-  const textTasks = evaluation?.manifest.workflow_id === 'local.text.v1';
+  const dataset = evaluation?.manifest.dataset;
+  const textTasks = isTextSuite(dataset);
+  const customTasks = !!dataset && (dataset.kind === 'workspace_custom' || (!dataset.kind && !textTasks && dataset.benchmark_id !== 'codetask-go-v1'));
   const insights = useMemo(() => report ? buildReportInsights(report, analysis, evaluation) : null, [report, analysis, evaluation]);
   const cases = insights?.cases.filter(row => filter === 'all' || filter === 'issues' && row.change !== 'both_pass' || filter === 'different' && (row.change === 'improved' || row.change === 'regressed') || row.change === filter) || [];
   const chooseFilter = (value: string) => { setFilter(value); setCaseID(''); };
@@ -103,7 +105,7 @@ export function EvaluationReportPage() {
         {evaluation && <JsonView value={{ stable: evaluation.manifest.stable, candidate: evaluation.manifest.candidate, profile: evaluation.manifest.profile, environment: evaluation.manifest.environment }} title="冻结的模型身份、推理参数与环境" />}
         {evaluation && <section aria-label="冻结任务集与评分规则" className="ns-lab-record"><h3>冻结任务集与评分规则</h3><p>{evaluation.manifest.dataset.title || evaluation.manifest.dataset.benchmark_id} · {evaluation.manifest.dataset.version} · {evaluation.manifest.dataset.cases.length} 个独立案例</p><p>评分器：{evaluation.manifest.dataset.scorer_version} · {evaluation.manifest.dataset.scoring_rule === 'exact' || evaluation.manifest.dataset.scorer_version.startsWith('host-exact') ? '固定精确匹配；各例全部断言通过才记为通过' : '以冻结的评分器版本与案例证据为准'}。任务集后续修改或归档不会改写本报告。</p><p className="ns-lab-hash">冻结版本 {evaluation.manifest.dataset.id}<br />内容哈希 {evaluation.manifest.dataset.content_hash}{evaluation.manifest.dataset.source_revision_id && <><br />来源版本 {evaluation.manifest.dataset.source_revision_id}<br />来源内容哈希 {evaluation.manifest.dataset.source_content_hash}</>}</p><JsonView value={{ workflow_id: evaluation.manifest.workflow_id, dataset: evaluation.manifest.dataset }} title="核对冻结任务版本、规则与输入证据引用" /></section>}
         </details>
-        <div className="ns-first-use">{useModels.filter(item => item.model.gateway_model_id).map(item => <Link key={item.label} to={`/chat?model=${encodeURIComponent(item.model.gateway_model_id)}`}>{item.label} →</Link>)}<Link to="/model-hub">返回模型档案 →</Link></div>
+        <div className="ns-first-use">{useModels.filter(item => item.model.gateway_model_id).map(item => <Link key={item.label} to={`/chat?model=${encodeURIComponent(item.model.gateway_model_id)}`}>{item.label} →</Link>)}<Link to="/model-hub/config">返回模型档案 →</Link></div>
         {useModels.length > 0 && <p className="ns-lab-muted">“使用”会打开所选连接的新对话并校验当前模型，保留已有会话；不会设置工作区或全局默认。测评身份是冻结快照，日常对话使用连接当前提供的版本。</p>}
         {!!identityError && <><LabError error={identityError} /><p className="ns-lab-muted">报告仍可阅读；读取原测评身份失败，暂不提供模型使用快捷入口。</p><Button size="sm" variant="outline" onClick={() => setRefresh(value => value + 1)}>重读报告与模型身份</Button></>}
         <p className="ns-lab-notice">{analysis ? evidenceLabel(analysis.source) : '历史分析不可用 · 仅展示已保存的原始结果'}。离线证据不代表真实灰度或生产验证。</p>

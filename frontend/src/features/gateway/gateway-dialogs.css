@@ -4,10 +4,10 @@
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg-elevated);
+  background: var(--glass-float-bg);
   color: var(--text-1);
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--float-radius);
   align-content: start;
 }
 
@@ -17,19 +17,19 @@
 .ns-gateway-dialog .ns-model-form fieldset { min-width: 0; }
 .ns-gateway-dialog .ns-model-form fieldset > p { margin-top: 14px; color: var(--text-2); font-size: 12px; line-height: 1.8; }
 .ns-gateway-dialog .ns-model-fields > div { min-width: 0; }
-.ns-gateway-dialog .ns-model-form-actions { position: sticky; bottom: -24px; margin-inline: -2px; padding-bottom: 2px; background: var(--bg-elevated); }
+.ns-gateway-dialog .ns-model-form-actions { position: sticky; bottom: -24px; margin-inline: -2px; padding-bottom: 2px; background: var(--glass-float-bg); }
 
 .ns-gateway-drawer[data-slot=dialog-content] {
-  top: 0;
+  top: var(--ns-titlebar-h);
   left: auto;
   right: 0;
   width: min(680px, 100vw);
   max-width: min(680px, 100vw);
-  height: 100dvh;
-  max-height: 100dvh;
+  height: calc(100dvh - var(--ns-titlebar-h));
+  max-height: calc(100dvh - var(--ns-titlebar-h));
   translate: 0 0;
   transform: none;
-  border-radius: 4px 0 0 4px;
+  border-radius: var(--float-radius) 0 0 var(--float-radius);
 }
 
 .ns-gateway-confirm[data-slot=dialog-content] { width: min(480px, calc(100vw - 32px)); max-width: min(480px, calc(100vw - 32px)); }

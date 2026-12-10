@@ -554,3 +554,31 @@ func TestReasoningOnlyTruncatedStreamDoesNotSucceed(t *testing.T) {
 		t.Fatal("missing reasoning or explicit terminal failure", thought, terminal)
 	}
 }
+
+func TestLargeSSEEvent(t *testing.T) {
+	payload := strings.Repeat("x", 1<<20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: [DONE]\n\n", payload)
+	}))
+	defer server.Close()
+	p, _ := NewOpenAI(server.URL, "")
+	ch, err := p.ChatStream(t.Context(), "fixture", nil, ChatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var done bool
+	for event := range ch {
+		if event.Error != nil {
+			t.Fatal(event.Error)
+		}
+		if event.Done {
+			done = true
+			if event.Content != payload {
+				t.Fatal("truncated event")
+			}
+		}
+	}
+	if !done {
+		t.Fatal("missing terminal event")
+	}
+}

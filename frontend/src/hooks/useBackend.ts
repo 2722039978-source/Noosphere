@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -66,7 +67,7 @@ function useBackendController() {
         for (const [k, v] of Object.entries(d.modules || {})) {
           m[k] = { name: v.name, state: v.state ?? "unknown", error: v.error ?? undefined };
         }
-        setModules(m);
+        setModules(previous => JSON.stringify(previous) === JSON.stringify(m) ? previous : m);
         setRetryCount(0);
       } catch (error) {
         setHealth("offline");
@@ -83,7 +84,8 @@ function useBackendController() {
     if (statusInFlight.current) return statusInFlight.current;
     const request = (async () => {
       try {
-        setBackendStatus(await api.getBackendStatus());
+        const next = await api.getBackendStatus();
+        setBackendStatus(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
       } catch {
         /* 保留最近的原生启动错误与路径，连接失败由健康检查报告。 */
       }
@@ -299,7 +301,7 @@ function useBackendController() {
   const backendError = health === "online" ? null :
     startError || backendStatus.error?.trim() || connectionError;
 
-  return {
+  return useMemo(() => ({
     health, modules, models, modelsReady, modelsError, deepSeekOCRAvailable, sessions, metrics, backendStatus, retryCount,
     backendError, startingBackend, restartBackend,
     checkHealth, loadModels, addModel, deleteModel,
@@ -307,7 +309,15 @@ function useBackendController() {
     loadMetrics, diagnose, executeTool,
     loadGatewayStats, loadNebulaStats, listTools, getDevOpsStatus,
     chat, indexProject, searchCode, analyzeFile,
-  };
+  }), [
+    health, modules, models, modelsReady, modelsError, deepSeekOCRAvailable, sessions, metrics, backendStatus, retryCount,
+    backendError, startingBackend, restartBackend,
+    checkHealth, loadModels, addModel, deleteModel,
+    loadSessions, createSession, storeMemory, searchMemories,
+    loadMetrics, diagnose, executeTool,
+    loadGatewayStats, loadNebulaStats, listTools, getDevOpsStatus,
+    chat, indexProject, searchCode, analyzeFile,
+  ]);
 }
 
 export type BackendApi = ReturnType<typeof useBackendController>;

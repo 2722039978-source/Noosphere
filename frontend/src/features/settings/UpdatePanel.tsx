@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { errMessage } from "@/lib/api";
+import { useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Surface } from "@/components/ui/surface";
@@ -32,12 +33,16 @@ export function UpdatePanel() {
   const [prepared, setPrepared] = useState<DownloadedUpdate>();
   const [busy, setBusy] = useState<"check" | "download">();
   const [message, setMessage] = useState("");
+  const inFlight = useRef(false);
+  const [isError, setIsError] = useState(false);
   const ready = useChatPersistence(state => state.ready);
   const generating = useGenerationStore(state => !!state.active);
 
   if (!isTauri()) return null;
 
   async function check() {
+    if (inFlight.current) return;
+    inFlight.current = true; setIsError(false); setPrepared(undefined);
     setBusy("check");
     setMessage("");
     setInfo(undefined);
@@ -54,14 +59,15 @@ export function UpdatePanel() {
             ? `当前运行候选版 ${next.current_version}，暂无更高的正式版。`
             : "当前已是最新正式版。");
     } catch (error) {
-      setMessage(String(error));
+      setIsError(true); setMessage(errMessage(error));
     } finally {
-      setBusy(undefined);
+      inFlight.current = false; setBusy(undefined);
     }
   }
 
   async function download() {
-    if (!info?.available_version) return;
+    if (!info?.available_version || inFlight.current) return;
+    inFlight.current = true; setIsError(false);
     setBusy("download");
     setMessage("");
     try {
@@ -73,14 +79,14 @@ export function UpdatePanel() {
       setPrepared(update);
       setMessage(`${update.version} 更新包已通过 SHA-256 校验，会话备份已保存。${installInstructions[update.package_type ?? 'nsis'] ?? '请退出 Noosphere 后手动更新。'}`);
     } catch (error) {
-      setMessage(String(error));
+      setIsError(true); setMessage(errMessage(error));
     } finally {
-      setBusy(undefined);
+      inFlight.current = false; setBusy(undefined);
     }
   }
 
   return (
-    <Surface id="app-update" className="px-6 py-5">
+    <Surface id="app-update" className="scroll-mt-[calc(var(--ns-titlebar-h)+12px)] px-6 py-5">
       <h2 className="text-[15px] font-semibold text-text-1">软件更新</h2>
       <p className="mt-2 text-[13px] text-text-2">安装前请关闭 Noosphere。</p>
       <div className="mt-4 flex flex-wrap gap-3">
@@ -90,11 +96,11 @@ export function UpdatePanel() {
         )}
         {(prepared || info?.downloaded_version) && (
           <Button variant="outline" onClick={() => {
-            void invoke("update_show_folder").catch(error => setMessage(String(error)));
+            void invoke("update_show_folder").catch(error => { setIsError(true); setMessage(errMessage(error)); });
           }}>打开下载目录</Button>
         )}
       </div>
-      {message && <p role="status" className="mt-3 text-xs text-text-2">{message}</p>}
+      {message && <p role={isError ? "alert" : "status"} className="mt-3 text-xs text-text-2">{message}</p>}
       {prepared && <p className="mt-2 break-all text-xs text-text-3">{prepared.installer}</p>}
     </Surface>
   );

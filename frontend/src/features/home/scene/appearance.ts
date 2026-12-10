@@ -12,6 +12,19 @@ export class CardAppearance {
     this.palettes.set(name, { high, low });
   }
 
+  setTheme(dark: boolean) {
+    const shell = this.palettes.get("Frosted_Polymer");
+    if (shell) {
+      shell.high.color.set(dark ? "#cddffc" : "#f5faff");
+      shell.high.attenuationColor.set(dark ? "#8daee2" : "#dbeaff");
+      shell.low?.color.set(dark ? "#344360" : "#dce8f4");
+    }
+    const edge = this.palettes.get("Ivory_Edges");
+    edge?.high.color.set(dark ? "#b7dcff" : "#e9f4ff");
+    edge?.low?.color.set(dark ? "#738baa" : "#def0fb");
+    this.palettes.get("Optical_Diffuser")?.low?.color.set(dark ? "#263348" : "#94a7bb");
+  }
+
   disposePalettes() {
     this.palettes.forEach(({ high, low }) => { high.dispose(); low?.dispose(); });
     this.palettes.clear();
@@ -42,7 +55,7 @@ export class CardAppearance {
             "varying float vArchiveHeight;\n" + shader.fragmentShader;
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <color_fragment>",
-            "#include <color_fragment>\ndiffuseColor.rgb *= mix(mix(vec3(0.40, 0.30, 0.20), vec3(1.0, 0.98, 0.94), smoothstep(0.1, 1.0, vArchiveHeight)), vec3(1.0), archiveQuality);",
+            "#include <color_fragment>\ndiffuseColor.rgb *= mix(mix(vec3(0.23, 0.31, 0.41), vec3(0.96, 0.98, 1.0), smoothstep(0.1, 1.0, vArchiveHeight)), vec3(1.0), archiveQuality);",
           );
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <roughnessmap_fragment>",

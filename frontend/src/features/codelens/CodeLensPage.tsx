@@ -1,3 +1,4 @@
+import { SectionTitle } from './SectionTitle';
 import { useEffect, useRef, useState } from "react";
 import { Code2, FileCode2, FolderOpen, ListFilter, Search, Sparkles, X } from "lucide-react";
 import { useBackend } from "@/hooks/useBackend";
@@ -38,6 +39,7 @@ interface Entity {
 }
 
 interface AnalysisResult {
+  analyzedFile?: string;
   entities?: Entity[];
   error?: string;
 }
@@ -67,18 +69,28 @@ export function CodeLensPage() {
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const generation = useRef(0);
+  const indexScope = useRef<{ workspaceId: string; path: string } | null>(null);
+  const previousScope = useRef({ workspaceId, projectIdentity });
+  useEffect(() => () => { generation.current++; }, []);
   useEffect(() => {
+    const previous = previousScope.current;
+    previousScope.current = { workspaceId, projectIdentity };
+    // Saving the submitted path can replace it with its canonical backend spelling.
+    const indexing = indexScope.current;
+    if (previous.workspaceId === workspaceId && (previous.projectIdentity === projectIdentity ||
+      indexing?.workspaceId === workspaceId && previous.projectIdentity === indexing.path && projectIdentity === workspaceProjectPath)) return;
     generation.current++;
+    indexScope.current = null;
     setLoading(false); setIngested(false); setIndexResult(null);
     setSearchResults([]); setSearched(false); setSearching(false); setSearchError(''); setSearchPartial(false);
     setResultFilter('');
     setAnalysis(null); setAnalyzing(false);
-    return () => { generation.current++; };
-  }, [workspaceId, projectIdentity]);
+  }, [workspaceId, projectIdentity, workspaceProjectPath]);
 
   const handleIndex = async () => {
     if (loading || !projectPath.trim()) return;
     const epoch = generation.current;
+    indexScope.current = { workspaceId, path: projectIdentity };
     setLoading(true);
     setIngested(false);
     try {
@@ -123,7 +135,7 @@ export function CodeLensPage() {
     try {
       const r = (await analyzeFile(workspaceProjectPath, analyzeFileInput)) as AnalysisResult;
       if (generation.current !== epoch) return;
-      setAnalysis(r);
+      setAnalysis({ ...r, analyzedFile: analyzeFileInput.trim() });
     } catch (e) {
       if (generation.current === epoch) setAnalysis({ error: errMessage(e) });
     }
@@ -139,41 +151,41 @@ export function CodeLensPage() {
         <PageHeader
           icon={<Code2 size={20} />}
           accent="var(--acc-codelens)"
-          title="代码"
+          title="CodeLens"
         />
 
         <div className="ns-codelens-grid">
         {/* 项目索引 */}
         <Surface className="ns-codelens-stage" data-codelens-stage="index" role="region" aria-labelledby="codelens-index-title">
-          <SectionTitle id="codelens-index-title" description="选择项目目录。文件变更后可再次运行增量索引。" icon={<FolderOpen size={15} />} accent="text-acc-codelens">
+          <SectionTitle number="01" id="codelens-index-title" description="开始索引时会将此目录保存到工作区。代码搜索与文件分析使用已保存的目录。" icon={<FolderOpen aria-hidden="true" size={15} />} accent="text-acc-codelens">
             项目索引
           </SectionTitle>
           <form className="ns-codelens-form-row" onSubmit={event => { event.preventDefault(); void handleIndex(); }}>
             <div className="ns-codelens-input-wrap relative flex-1">
-              <FolderOpen size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-3" />
+              <FolderOpen aria-hidden="true" size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-3" />
               <Input
                 id="codelens-project-path"
                 value={projectPath}
                 aria-label="项目目录"
-                onChange={(e) => setProjectPath(e.target.value)}
+                onChange={(e) => { indexScope.current = null; setProjectPath(e.target.value); }}
                 placeholder="项目的绝对路径"
                 className="pl-9"
               />
             </div>
             <Button type="submit" disabled={loading || !projectPath.trim()} className="gap-1.5">
-              <Sparkles size={14} /> {loading ? "索引中…" : indexResult && !indexResult.error ? "更新索引" : "开始索引"}
+              <Sparkles aria-hidden="true" size={14} /> {loading ? "索引中…" : indexResult && !indexResult.error ? "更新索引" : "开始索引"}
             </Button>
           </form>
-          <div className="ns-codelens-quick-fill"><Button type="button" size="sm" variant="ghost" disabled={loading || !workspaceProjectPath} onClick={() => { setProjectPath(workspaceProjectPath); document.getElementById('codelens-project-path')?.focus(); }}><FolderOpen size={13} aria-hidden="true" />使用工作区目录</Button>{!workspaceProjectPath && <span>当前工作区尚未绑定目录</span>}</div>
+          <div className="ns-codelens-quick-fill"><Button type="button" size="sm" variant="ghost" disabled={loading || !workspaceProjectPath} onClick={() => { setProjectPath(workspaceProjectPath); document.getElementById('codelens-project-path')?.focus(); }}><FolderOpen aria-hidden="true" size={13} />使用工作区目录</Button>{!workspaceProjectPath && <span>当前工作区尚未绑定目录</span>}</div>
 
           {loading && <p role="status" className="mt-3 text-xs leading-6 text-text-2">索引任务在后台执行。可在项目侧栏的“任务”中查看进度或取消。</p>}
           {ingested && (
-            <p className="mt-3 flex items-center gap-2 text-[13px] text-ok">
-              <Sparkles size={13} /> 已更新项目索引，可用于对话检索。
+            <p role="status" className="mt-3 flex items-center gap-2 text-[13px] text-ok">
+              <Sparkles aria-hidden="true" size={13} /> 已更新项目索引，可用于对话检索。
             </p>
           )}
           {indexResult?.error && (
-            <p role="alert" className="mt-3 rounded-none bg-err/10 px-4 py-2.5 text-[13px] text-err">
+            <p role="alert" className="mt-3 rounded-lg bg-err/10 px-4 py-2.5 text-[13px] text-err">
               {indexResult.error}
             </p>
           )}
@@ -199,12 +211,12 @@ export function CodeLensPage() {
 
         {/* 代码搜索 */}
         <Surface className="ns-codelens-stage" data-codelens-stage="search" role="region" aria-labelledby="codelens-search-title">
-          <SectionTitle id="codelens-search-title" description="搜索函数名、类型或关键词。" icon={<Search size={15} />} accent="text-acc-codelens">
+          <SectionTitle number="02" id="codelens-search-title" description="搜索函数名、类型或关键词。" icon={<Search aria-hidden="true" size={15} />} accent="text-acc-codelens">
             代码搜索
           </SectionTitle>
           <form className="ns-codelens-form-row" onSubmit={event => { event.preventDefault(); void handleSearch(); }}>
             <div className="ns-codelens-input-wrap relative flex-1">
-              <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-3" />
+              <Search aria-hidden="true" size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-3" />
               <Input
                 value={searchQuery}
                 aria-label="代码检索"
@@ -225,7 +237,7 @@ export function CodeLensPage() {
             <div className="ns-enter mt-4 flex flex-col gap-2">
               <div className="ns-codelens-result-tools">
                 <div className="ns-codelens-input-wrap relative"><ListFilter size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-3" aria-hidden="true" /><Input aria-label="筛选当前搜索结果" placeholder="筛选文件名或代码片段…" value={resultFilter} onChange={event => setResultFilter(event.target.value)} className="pl-9" /></div>
-                <div className="ns-codelens-result-count"><span role="status" aria-live="polite">显示 {visibleResults.length} / {searchResults.length} 条</span>{resultFilter && <Button type="button" size="sm" variant="ghost" aria-label="清除搜索结果筛选" onClick={() => setResultFilter('')}><X size={13} aria-hidden="true" />清除</Button>}</div>
+                <div className="ns-codelens-result-count"><span role="status" aria-live="polite">显示 {visibleResults.length} / {searchResults.length} 条</span>{resultFilter && <Button type="button" size="sm" variant="ghost" aria-label="清除搜索结果筛选" onClick={() => setResultFilter('')}><X size={13} />清除</Button>}</div>
               </div>
               {!visibleResults.length && <p role="status" className="ns-result-status">当前筛选没有匹配结果；清除筛选可查看本次检索的全部记录。</p>}
               {visibleResults.map(({ hit: r, index }) => (
@@ -240,12 +252,12 @@ export function CodeLensPage() {
 
         {/* 文件分析 */}
         <Surface id="file-analysis" className="ns-codelens-stage" data-codelens-stage="analysis" role="region" aria-labelledby="codelens-analysis-title">
-          <SectionTitle id="codelens-analysis-title" description="输入文件的相对路径。" icon={<FileCode2 size={15} />} accent="text-acc-codelens">
+          <SectionTitle number="03" id="codelens-analysis-title" description="输入文件的相对路径。" icon={<FileCode2 aria-hidden="true" size={15} />} accent="text-acc-codelens">
             文件分析（AST）
           </SectionTitle>
           <form className="ns-codelens-form-row" onSubmit={event => { event.preventDefault(); void handleAnalyze(); }}>
             <div className="ns-codelens-input-wrap relative flex-1">
-              <FileCode2 size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-3" />
+              <FileCode2 aria-hidden="true" size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-3" />
               <Input
                 value={analyzeFileInput}
                 id="analysis-path" aria-label="分析文件路径"
@@ -260,13 +272,13 @@ export function CodeLensPage() {
           </form>
           {analyzing && <p role="status" className="ns-result-status">正在读取文件结构…</p>}
           {analysis?.error && (
-            <p role="alert" className="mt-3 rounded-none bg-err/10 px-4 py-2.5 text-[13px] text-err">
+            <p role="alert" className="mt-3 rounded-lg bg-err/10 px-4 py-2.5 text-[13px] text-err">
               {analysis.error}
             </p>
           )}
           {analysis?.entities?.length === 0 && <p role="status" className="ns-result-status">此文件未返回可展示的函数或类型。</p>}
           {analysis?.entities && (
-            <div className="ns-enter mt-4 flex flex-col gap-2">
+            <div className="ns-enter mt-4 flex max-h-80 flex-col gap-2 overflow-y-auto">
               {analysis.entities.map((e, i) => (
                 <div key={i} className="flex items-center gap-2.5 text-[13px]">
                   <Badge
@@ -276,7 +288,7 @@ export function CodeLensPage() {
                     {e.type}
                   </Badge>
                   <span className="font-mono">{e.name}</span>
-                  <span className="text-xs text-text-3">第 {e.line} 行</span>
+                  <SourceEvidenceButton workspaceId={workspaceId} label={`第 ${e.line} 行`} location={{ file: analysis.analyzedFile!, start_line: e.line, end_line: e.line }} />
                 </div>
               ))}
             </div>
@@ -289,24 +301,6 @@ export function CodeLensPage() {
   );
 }
 
-function SectionTitle({
-  id, description,
-  icon,
-  accent,
-  children,
-}: {
-  id: string;
-  description: string;
-  icon: React.ReactNode;
-  accent?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="ns-section-heading">
-      <div><h2 id={id} className="flex items-center gap-2"><span className={accent}>{icon}</span>{children}</h2><p>{description}</p></div>
-    </div>
-  );
-}
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (

@@ -171,7 +171,7 @@ export function GatewayPage() {
               return (
                 <Surface key={m.id} className="ns-lift px-5 py-5">
                   <div className="flex items-start gap-3">
-                    <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-none bg-secondary", color)}>
+                    <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary", color)}>
                       <ModelIdentityIcon model={m}/>
                     </span>
                     <div className="min-w-0 flex-1">
@@ -216,7 +216,7 @@ export function GatewayPage() {
         )}
       </div>
       <Dialog open={showForm || Boolean(editing)} onOpenChange={open => { if (!open) closeForm(); }}>
-        <DialogContent className={cn('ns-gateway-dialog', editing && 'ns-gateway-drawer')} onCloseAutoFocus={restoreFocus}>
+        <DialogContent placement={editing ? 'right' : 'center'} className={cn('ns-gateway-dialog', editing && 'ns-gateway-drawer')} onCloseAutoFocus={restoreFocus}>
           <DialogTitle>{editing ? '编辑模型接入' : '添加模型'}</DialogTitle>
           <DialogDescription>{editing ? '更新此连接配置。密钥留空会保留本机已保存的密钥。' : '添加本地模型或 API 连接。保存后可验证连接，再选择用于当前会话。'}</DialogDescription>
           {(showForm || editing) && (() => {

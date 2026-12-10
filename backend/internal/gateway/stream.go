@@ -64,6 +64,10 @@ func streamLogStatus(err error) string {
 }
 
 func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
+	g.handleChatStream(w, r, 120*time.Second, 15*time.Second)
+}
+
+func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleBudget, heartbeatInterval time.Duration) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -112,11 +116,6 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	if body.AttachmentTurn.OCRPurpose == "" {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 120*time.Second)
-		defer cancel()
-	}
 	start := time.Now()
 	var full strings.Builder
 	var callErr error
@@ -153,11 +152,7 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 		if !prepare() {
 			return
 		}
-		// OCR has its own processing deadline. Keep the normal model budget
-		// after it finishes while both stages share the same cancellation.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 120*time.Second)
-		defer cancel()
+
 	}
 	if execution != nil && len(attachments.Citations) > 0 {
 		execution.Emit("attachments", "已准备附件引用", attachments)
@@ -178,21 +173,26 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	foregroundDone, err := g.beginInteractive(ctx)
+	// Share the queue budget between foreground admission and semaphore wait.
+	// Do not attach its deadline to the inference stream after admission.
+	queueCtx, stopQueue := context.WithTimeout(ctx, 60*time.Second)
+	defer stopQueue()
+	foregroundDone, err := g.beginInteractive(queueCtx)
 	if err != nil {
 		callErr = err
 		if r.Context().Err() == nil {
-			errors.WriteHTTP(w, r, errors.Wrap(err, errors.ErrUnavailable, errors.CatGateway, "stream admission failed"))
+			errors.WriteHTTP(w, r, errors.Wrap(err, errors.ErrUnavailable, errors.CatGateway, "等待前台推理资源失败，请稍后重试"))
 		}
 		return
 	}
 	defer foregroundDone()
-	if callErr = g.acquireCall(ctx); callErr != nil {
+	if callErr = g.acquireCall(queueCtx); callErr != nil {
 		if r.Context().Err() == nil {
-			errors.WriteHTTP(w, r, errors.Wrap(callErr, errors.ErrUnavailable, errors.CatGateway, "stream queue failed"))
+			errors.WriteHTTP(w, r, errors.Wrap(callErr, errors.ErrUnavailable, errors.CatGateway, "模型调用排队超时或已取消，请稍后重试"))
 		}
 		return
 	}
+	stopQueue()
 	defer func() { <-g.sem }()
 	if execution != nil {
 		execution.Emit("waiting", "正在连接模型", nil)
@@ -212,7 +212,12 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 		maxT = 768
 	}
 	finishInference := g.countInference(false)
-	streamCtx, stopStream := context.WithCancel(ctx)
+	streamCtx, cancelStream := context.WithCancelCause(ctx)
+	stopStream := func() { cancelStream(context.Canceled) }
+	// Bound the initial headers as well as error bodies, including a peer
+	// that flushes a non-success status and never finishes its explanation.
+	idle := time.AfterFunc(idleBudget, func() { cancelStream(context.DeadlineExceeded) })
+	defer idle.Stop()
 	opts := model.chatOptions(temp, maxT, body.SystemPrompt)
 	var ch <-chan providers.StreamChunk
 	if model.ProtocolOptions.Streaming != nil && !*model.ProtocolOptions.Streaming {
@@ -228,6 +233,7 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 		ch, err = provider.ChatStream(streamCtx, model.ModelName, pMsgs, opts)
 	}
 	if err != nil {
+		cause := context.Cause(streamCtx)
 		stopStream()
 		finishInference()
 		callErr = err
@@ -235,7 +241,14 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 			callErr = ctx.Err()
 		}
 		if r.Context().Err() == nil {
-			errors.WriteHTTP(w, r, errors.Wrap(callErr, errors.ErrUnavailable, errors.CatGateway, "stream setup failed"))
+			code := errors.ErrUnavailable
+			detail := "连接模型失败：" + previewText(providers.RedactCredential(callErr.Error(), model.APIKey))
+			if stderrors.Is(cause, context.DeadlineExceeded) || stderrors.Is(err, context.DeadlineExceeded) {
+				code = errors.ErrTimeout
+				callErr = context.DeadlineExceeded
+				detail = "等待模型响应超时，请检查模型服务后重试"
+			}
+			errors.WriteHTTP(w, r, errors.Wrap(callErr, code, errors.CatGateway, detail))
 		}
 		return
 	}
@@ -250,21 +263,26 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	controller := http.NewResponseController(w)
-	writeEvent := func(event any) error {
-		// Bound a slow/disconnected client's write, so it cannot hold an upstream slot forever.
+	// Scope the deadline to a single frame. In HTTP/2 an expired write
+	// deadline cannot be extended while waiting for the next token/heartbeat.
+	writeFrame := func(line string) error {
 		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		defer controller.SetWriteDeadline(time.Time{})
+		if line != "" {
+			if _, err := io.WriteString(w, line); err != nil {
+				return err
+			}
+		}
+		return controller.Flush()
+	}
+	writeEvent := func(event any) error {
 		data, err := json.Marshal(event)
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-			return err
-		}
-		return controller.Flush()
+		return writeFrame("data: " + string(data) + "\n\n")
 	}
-	defer controller.SetWriteDeadline(time.Time{})
-	_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if err := controller.Flush(); err != nil {
+	if err := writeFrame(""); err != nil {
 		callErr = err
 		return
 	}
@@ -284,18 +302,28 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 			if stderrors.Is(callErr, context.Canceled) {
 				status = "cancelled"
 			}
-			_ = writeEvent(map[string]string{"type": "error", "error": callErr.Error(), "status": status})
+			detail := previewText(providers.RedactCredential(callErr.Error(), model.APIKey))
+			if stderrors.Is(callErr, context.DeadlineExceeded) {
+				detail = "模型长时间没有输出，请检查服务后重试"
+			}
+			_ = writeEvent(map[string]string{"type": "error", "error": detail, "status": status})
 		}
 	}
+	heartbeat := time.NewTicker(heartbeatInterval)
+	defer heartbeat.Stop()
 	firstToken := true
 	for {
 		select {
-		case <-ctx.Done():
-			fail(ctx.Err())
+		case <-heartbeat.C:
+			if callErr = writeFrame(": keepalive\n\n"); callErr != nil {
+				return
+			}
+		case <-streamCtx.Done():
+			fail(context.Cause(streamCtx))
 			return
 		case chunk, ok := <-ch:
-			if ctx.Err() != nil {
-				fail(ctx.Err())
+			if streamCtx.Err() != nil {
+				fail(context.Cause(streamCtx))
 				return
 			}
 			if !ok {
@@ -305,6 +333,9 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 			if chunk.Error != nil {
 				fail(chunk.Error)
 				return
+			}
+			if chunk.Token != "" || chunk.ReasoningContent != "" {
+				idle.Reset(idleBudget)
 			}
 			if firstToken && (chunk.Token != "" || chunk.ReasoningContent != "") {
 				if execution != nil {
@@ -349,7 +380,11 @@ func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 							callErr = fmt.Errorf("%s", committed.Error)
 							status = "failed"
 						}
-						_ = writeEvent(map[string]string{"type": "error", "error": callErr.Error(), "status": status})
+						detail := previewText(providers.RedactCredential(callErr.Error(), model.APIKey))
+						if stderrors.Is(callErr, context.DeadlineExceeded) {
+							detail = "模型长时间没有输出，请检查服务后重试"
+						}
+						_ = writeEvent(map[string]string{"type": "error", "error": detail, "status": status})
 						return
 					}
 				}
