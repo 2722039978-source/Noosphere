@@ -256,7 +256,7 @@ func (g *Gateway) saveConfig() error {
 	if err = file.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(name, g.configPath); err != nil {
+	if err := replaceModelConfigFile(name, g.configPath); err != nil {
 		return err
 	}
 	for i, m := range encrypted.Models {

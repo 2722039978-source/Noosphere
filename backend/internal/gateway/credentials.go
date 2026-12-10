@@ -3,8 +3,12 @@ package gateway
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	apperrors "github.com/noosphere/backend/internal/errors"
@@ -14,6 +18,28 @@ import (
 // Unprefixed values from Windows releases are legacy AES-GCM ciphertext.
 // Only an authenticated decrypt can promote a value into an API key.
 const credentialPrefix = "enc:v1:"
+
+// Windows readers can briefly hold the old file without delete sharing.
+// Retry only its atomic replacement; never truncate or remove the saved file.
+func replaceModelConfigFile(source, destination string) error {
+	err := os.Rename(source, destination)
+	if runtime.GOOS != "windows" {
+		return err
+	}
+	// Win32 ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+	for delay := 10 * time.Millisecond; delay <= 160*time.Millisecond; delay *= 2 {
+		if !(errors.Is(err, syscall.Errno(5)) || errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33))) {
+			break
+		}
+		time.Sleep(delay)
+		err = os.Rename(source, destination)
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		log.Printf("[gateway] cannot replace model configuration (Windows error %d)", uint32(errno))
+	}
+	return err
+}
 
 type persistedModelConfig struct {
 	ModelConfig     `yaml:",inline"`
