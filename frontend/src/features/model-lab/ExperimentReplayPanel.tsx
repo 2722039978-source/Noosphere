@@ -13,12 +13,12 @@ import { PREPARATION_LIFETIME } from './preparation';
 async function localInventory(workspace: string) {
   const modelPages = async () => {
     const models: ModelEngineeringResponses['list_models']['models'] = []; let cursor = ''; const seen = new Set<string>();
-    do { const page = await modelEngineering({ operation: 'list_models', cursor: cursor || undefined, limit: 100 }); models.push(...page.models); cursor = page.next_cursor; if (cursor && (seen.has(cursor) || seen.size >= 20)) throw new Error('模型目录分页未完成，请在 Model Hub 检查后重试。'); seen.add(cursor); } while (cursor);
+    do { const page = await modelEngineering({ operation: 'list_models', cursor: cursor || undefined, limit: 100 }); models.push(...page.models); cursor = page.next_cursor; if (cursor && (seen.has(cursor) || seen.size >= 20)) throw new Error('未能读完模型版本，请在本地模型版本列表核对。'); seen.add(cursor); } while (cursor);
     return models;
   };
   const profilePages = async () => {
     const profiles: ModelEngineeringResponses['list_profiles']['profiles'] = []; let cursor = ''; const seen = new Set<string>();
-    do { const page = await modelEngineering({ operation: 'list_profiles', cursor: cursor || undefined, limit: 100 }); profiles.push(...page.profiles); cursor = page.next_cursor; if (cursor && (seen.has(cursor) || seen.size >= 20)) throw new Error('配置目录分页未完成，请在 Model Lab 检查后重试。'); seen.add(cursor); } while (cursor);
+    do { const page = await modelEngineering({ operation: 'list_profiles', cursor: cursor || undefined, limit: 100 }); profiles.push(...page.profiles); cursor = page.next_cursor; if (cursor && (seen.has(cursor) || seen.size >= 20)) throw new Error('未能读完推理配置，请在实验页核对。'); seen.add(cursor); } while (cursor);
     return profiles;
   };
   const [models, profiles, { datasets }] = await Promise.all([modelPages(), profilePages(), modelEngineering({ operation: 'list_datasets', workspace_id: workspace })]);
@@ -77,14 +77,14 @@ export function ExperimentReplayPanel({ workspace }: { workspace: string }) {
       <label className="ns-lab-field">只读比较源包两边输出<select aria-label="只读比较源包两边输出" value={caseID} onChange={event => setCaseID(event.target.value)}><option value="">选择案例查看已保存证据</option>{insights.cases.map(c => <option key={c.id} value={c.id}>{c.id} · {c.category}</option>)}</select></label>
       {evidence && <section aria-label="导入案例只读证据"><p>{evidence.task}</p>{evidence.issue && <p className="ns-lab-notice">{evidence.issue}</p>}<div className="ns-report-pair">{(['stable', 'candidate'] as const).map(key => <article key={key} className="ns-report-output"><h4>{insights.arms[key].label} · {evidence[key].verdictText || '未知'}</h4><p>{evidence[key].notice}</p><pre>{evidence[key].output || '无可读取输出'}</pre>{evidence[key].score && <details><summary>评分证据</summary><pre>{evidence[key].score}</pre></details>}</article>)}</div></section>}
       {!started && insights.baseline && <Button variant="outline" disabled={busy} onClick={() => void prepare()}>校验并准备本机复跑</Button>}
-      {plan && <section aria-label="本机复跑条件核对" className="ns-lab-record"><h3>本机复跑条件核对</h3>{plan.reasons.length > 0 && <><p className="ns-lab-notice">当前不能完整复跑；上方仍可只读比较源包证据。</p><ul>{plan.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul><p><Link to="/model-hub/config">注册模型 →</Link> · <Link to="/model-lab">核对并保存推理配置 →</Link></p></>}
+      {plan && <section aria-label="本机复跑条件核对" className="ns-lab-record"><h3>本机复跑条件核对</h3>{plan.reasons.length > 0 && <><p className="ns-lab-notice">当前不能完整复跑；上方仍可只读比较源包证据。</p><ul>{plan.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul><p><Link to="/models/api#model-versions">注册本地模型版本</Link> · <Link to="/models/lab">核对并保存推理配置 →</Link></p></>}
         {plan.ready && <><p>将使用本机 {plan.stable?.model_name} / {plan.candidate?.model_name}，执行 {plan.dataset?.cases.length} 个独立任务、两轮共 {(plan.dataset?.cases.length || 0) * 2} 次正式推理。</p><JsonView value={{ stable: plan.stable, candidate: plan.candidate, profile: plan.profile, dataset_id: plan.dataset?.id, source_content_hash: plan.dataset?.content_hash, workflow: plan.workflow }} title="核对实际使用的本机版本与完整参数" /></>}
         <ul className="ns-lab-muted">{plan.notices.map(notice => <li key={notice}>{notice}</li>)}</ul>
         {preparation && <><p role="status">{preparation.ready ? '服务端准备检查通过' : '服务端准备检查未通过'}</p><ul>{preparation.checks.map(c => <li key={c.id}>{c.ready ? '✓' : '待处理'} {c.label}：{c.detail}</li>)}</ul></>}
         {!!expires && !started && <label className="ns-replay-confirm"><input type="checkbox" checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} /> 已核对本机模型、参数和任务集</label>}
         {plan.ready && !started && <><Button disabled={busy || !checked || !expires} onClick={() => void start()}>确认开始本机复跑</Button>{!expires && preparation?.ready && <p role="status" className="ns-lab-muted">准备结果已过期，请重新校验；每次检查有效两分钟。</p>}</>}
       </section>}
-      {started && <p role="status" className="ns-lab-notice">已创建本机复跑，后台任务继续运行。<Link to={`/model-lab?evaluation=${encodeURIComponent(started)}`}>查看复跑进度与新报告 →</Link> 源实验包保持独立。</p>}
+      {started && <p role="status" className="ns-lab-notice">已创建本机复跑，后台任务继续运行。<Link to={`/models/lab?evaluation=${encodeURIComponent(started)}`}>查看复跑进度与新报告 →</Link> 源实验包保持独立。</p>}
     </>}
   </details></Surface>;
 }

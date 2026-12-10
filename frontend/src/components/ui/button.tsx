@@ -5,20 +5,20 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "ns-button inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] text-sm font-medium transition-[background-color,border-color,color,transform,box-shadow] duration-150 disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-2",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control text-ui font-medium disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        destructive: "bg-destructive text-white hover:bg-destructive/90",
-        outline: "border border-border-soft bg-bg-elevated/70 hover:bg-secondary hover:border-border-strong",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        ghost: "hover:bg-secondary hover:text-secondary-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+        default: "bg-primary text-primary-foreground hover:bg-primary/85",
+        destructive: "bg-signal-fill text-signal-on hover:bg-signal-fill-hover",
+        outline: "border border-border-soft bg-bg-panel text-text-1 hover:border-border-strong hover:bg-secondary",
+        secondary: "bg-secondary text-text-1 hover:bg-bg-elevated",
+        ghost: "text-text-1 hover:bg-secondary aria-pressed:bg-secondary aria-pressed:underline",
+        link: "text-text-1 underline underline-offset-4 hover:decoration-2",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",
-        sm: "h-8 gap-1.5 px-3 has-[>svg]:px-2.5 text-[13px]",
+        sm: "h-8 px-3 has-[>svg]:px-2",
         lg: "h-11 px-6 has-[>svg]:px-4",
         icon: "size-9",
         "icon-sm": "size-8",

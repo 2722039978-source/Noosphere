@@ -61,7 +61,9 @@ func (e *Engine) vectorCache(model string) map[string]cachedVector {
 	}
 	dim := 0
 	for _, cached := range snapshot.Entries {
-		if len(cached.Vector) == 0 || (dim != 0 && len(cached.Vector) != dim) { return nil }
+		if len(cached.Vector) == 0 || (dim != 0 && len(cached.Vector) != dim) {
+			return nil
+		}
 		dim = len(cached.Vector)
 	}
 	return snapshot.Entries

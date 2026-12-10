@@ -153,6 +153,53 @@ test('foreign retrieval evidence is excluded and produces a visible warning',asy
   request[2].onmessage({done:true,content:'safe answer'});
 });
 
+test('explicit project references are version checked, supplied with their own cite IDs, and preserved for regenerate', async()=>{
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const sessionId=runtime.useChatStore.getState().newSession();
+  const selected=[
+    {file:'cmd/main.go',start_line:42,end_line:43,source_hash:'a'.repeat(64)},
+    {file:'old.go',start_line:1,end_line:1,source_hash:'b'.repeat(64)},
+  ];
+  const lookedUp=[];
+  const reset=globalThis.__workspaceChatApi.codelensSource;
+  globalThis.__workspaceChatApi.codelensSource=async (workspaceId, location)=>{
+    lookedUp.push({workspaceId,file:location.file});
+    return {...location,matches_version:location.file==='cmd/main.go',excerpt:location.file==='cmd/main.go'?'func main() {}':'OBSOLETE EXCERPT'};
+  };
+  const completeSearch=()=>resolveSearch({
+    workspace_id:'alpha',project_id:'project-alpha',context:'',mode:'lexical',citations:[],warnings:[],
+  });
+  const sent=requests.length;
+  try {
+    assert.equal(runtime.sendChat(sessionId,'Check @cmd/main.go:42', {sources:selected}), true);
+    runtime.useWorkspaceStore.getState().select('beta');
+    completeSearch();
+    await tick();
+    assert.equal(requests.length,sent+1);
+    assert.equal(requests[sent][4],'alpha');
+    assert.deepEqual(lookedUp, [{workspaceId:'alpha',file:'cmd/main.go'},{workspaceId:'alpha',file:'old.go'}]);
+    const prompt=requests[sent][1].at(-1).content;
+    assert.match(prompt,/\[S1\] code cmd\/main\.go:42–43\nfunc main\(\) \{\}/u);
+    assert.doesNotMatch(prompt,/OBSOLETE EXCERPT/);
+    const reply=runtime.useChatStore.getState().sessions.find(session=>session.id===sessionId).messages.at(-1);
+    assert.deepEqual(reply.citations.map(({id,file,workspace_id})=>({id,file,workspace_id})), [{id:'S1',file:'cmd/main.go',workspace_id:'alpha'}]);
+    assert.match(reply.contextWarnings.join(), /无法核对/);
+    requests[sent][2].onmessage({done:true,content:'See [S1].'});
+
+    runtime.useWorkspaceStore.getState().select('alpha');
+    runtime.useChatStore.getState().setActive(sessionId);
+    assert.equal(runtime.sendChat(sessionId,'',{regenerateFrom:reply.id}),true);
+    completeSearch();
+    await tick();
+    assert.equal(requests.length,sent+2);
+    assert.match(requests[sent+1][1].at(-1).content,/\[S1\] code cmd\/main\.go/);
+    assert.deepEqual(lookedUp.at(-1),{workspaceId:'alpha',file:'cmd/main.go'});
+    requests[sent+1][2].onmessage({done:true,content:'Regenerated [S1].'});
+  } finally {
+    globalThis.__workspaceChatApi.codelensSource=reset;
+    await runtime.cancelGeneration();
+  }
+});
 
 test('image-only sends use a brief default instruction and explicit OCR applies to this send only', async () => {
   runtime.useWorkspaceStore.getState().select('alpha');

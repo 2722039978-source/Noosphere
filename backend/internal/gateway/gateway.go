@@ -337,14 +337,18 @@ func (g *Gateway) HandleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	previous := g.config
-	next := *previous
-	g.config = &next
-	filtered := make([]ModelConfig, 0)
-	for _, m := range g.config.Models {
+	filtered := make([]ModelConfig, 0, len(previous.Models))
+	for _, m := range previous.Models {
 		if m.ID != modelID {
 			filtered = append(filtered, m)
 		}
 	}
+	if len(filtered) == len(previous.Models) {
+		json.NewEncoder(w).Encode(map[string]interface{}{"deleted": modelID})
+		return
+	}
+	next := *previous
+	g.config = &next
 	g.config.Models = filtered
 	if g.config.DefaultModel == modelID {
 		g.config.DefaultModel = ""
@@ -394,8 +398,15 @@ func (g *Gateway) HandleAddModel(w http.ResponseWriter, r *http.Request) {
 		errors.WriteHTTP(w, r, errors.InvalidInput(errors.CatGateway, "模型协议参数无效，请检查 top_p、令牌预算字段或工具协议"))
 		return
 	}
+	body.ID = strings.TrimSpace(body.ID)
 	if body.ID == "" {
-		body.ID = body.Name
+		body.ID = strings.TrimSpace(body.Name)
+	}
+	body.Provider = strings.TrimSpace(body.Provider)
+	body.ModelName = strings.TrimSpace(body.ModelName)
+	if body.ID == "" || body.Provider == "" || body.ModelName == "" {
+		errors.WriteHTTP(w, r, errors.InvalidInput(errors.CatGateway, "model id, provider and model_name are required"))
+		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

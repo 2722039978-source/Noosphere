@@ -1,16 +1,25 @@
 import type { ReactNode } from 'react';
+import { NavLink } from 'react-router-dom';
+import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
+import { ModelSpacePage } from '@/components/workbench/ModelSpacePage';
 import { asModelEngineeringError } from '@/lib/model-engineering-client';
 import { Button } from '@/components/ui/button';
+import './model-engineering.css';
 
-export function LabShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
-  return <div className="ns-model-archive-scroll flex-1 min-h-0 overflow-y-auto" data-model-archive-page={title}>
-    <div className="ns-page-wrap ns-model-lab ns-model-archive-page">
-      <header className="ns-model-archive-heading ns-hub-heading" data-model-archive-heading>
-        <h1>{title}</h1><p>{subtitle}</p>
-      </header>
-      {children}
-    </div>
-  </div>;
+export function LabShell({ title, subtitle, experimentNav, actions, children }: {
+  title: string; subtitle?: string; experimentNav?: boolean; actions?: ReactNode; children: ReactNode;
+}) {
+  return <ModelSpacePage title={title} description={subtitle} actions={actions}>
+    {experimentNav && <nav aria-label="实验与数据集" className="flex gap-2 border-b border-border-soft pb-2">
+      <Button asChild variant="ghost" size="sm" className="aria-[current=page]:bg-secondary aria-[current=page]:underline">
+        <NavLink end to={NOTEBOOK_ROUTES.experiments}>实验</NavLink>
+      </Button>
+      <Button asChild variant="ghost" size="sm" className="aria-[current=page]:bg-secondary aria-[current=page]:underline">
+        <NavLink end to={NOTEBOOK_ROUTES.datasets}>数据集</NavLink>
+      </Button>
+    </nav>}
+    <div className="ns-model-engineering min-w-0 space-y-6">{children}</div>
+  </ModelSpacePage>;
 }
 export function LabError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   if (!error) return null;

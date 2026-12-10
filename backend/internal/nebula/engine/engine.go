@@ -102,7 +102,12 @@ func Open(opts *Options) (*Engine, error) {
 }
 
 func (e *Engine) SetEmbedder(emb embed.Embedder) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	return e.SetEmbedderContext(context.Background(), emb)
+}
+
+// SetEmbedderContext rebuilds the vector index until startup is cancelled or the engine closes.
+func (e *Engine) SetEmbedderContext(parent context.Context, emb embed.Embedder) error {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	go func() {
 		select {

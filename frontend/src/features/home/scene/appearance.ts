@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { ProjectLook } from './project-look';
 
 type Surface = THREE.MeshPhysicalMaterial;
 type Palette = { high: Surface; low?: Surface };
@@ -12,17 +13,18 @@ export class CardAppearance {
     this.palettes.set(name, { high, low });
   }
 
-  setTheme(dark: boolean) {
-    const shell = this.palettes.get("Frosted_Polymer");
-    if (shell) {
-      shell.high.color.set(dark ? "#cddffc" : "#f5faff");
-      shell.high.attenuationColor.set(dark ? "#8daee2" : "#dbeaff");
-      shell.low?.color.set(dark ? "#344360" : "#dce8f4");
+  applyProjectLook(look: ProjectLook) {
+    for (const [name, { high, low }] of this.palettes) {
+      const colors = look.materials[name];
+      if (colors) {
+        high.color.set(colors[0]);
+        low?.color.set(colors[1] ?? colors[0]);
+      }
+      if (name === 'Frosted_Polymer') {
+        high.attenuationColor.set(look.dark ? '#8a8a88' : '#eeeeec');
+        low?.attenuationColor.set(look.dark ? '#656563' : '#dededc');
+      }
     }
-    const edge = this.palettes.get("Ivory_Edges");
-    edge?.high.color.set(dark ? "#b7dcff" : "#e9f4ff");
-    edge?.low?.color.set(dark ? "#738baa" : "#def0fb");
-    this.palettes.get("Optical_Diffuser")?.low?.color.set(dark ? "#263348" : "#94a7bb");
   }
 
   disposePalettes() {
@@ -55,7 +57,7 @@ export class CardAppearance {
             "varying float vArchiveHeight;\n" + shader.fragmentShader;
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <color_fragment>",
-            "#include <color_fragment>\ndiffuseColor.rgb *= mix(mix(vec3(0.23, 0.31, 0.41), vec3(0.96, 0.98, 1.0), smoothstep(0.1, 1.0, vArchiveHeight)), vec3(1.0), archiveQuality);",
+            "#include <color_fragment>\ndiffuseColor.rgb *= mix(mix(vec3(0.46), vec3(1.0), smoothstep(0.1, 1.0, vArchiveHeight)), vec3(1.0), archiveQuality);",
           );
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <roughnessmap_fragment>",
@@ -79,15 +81,14 @@ export class CardAppearance {
     for (const child of group.children) {
       const mesh = child as THREE.Mesh;
       const palette = this.palettes.get(mesh.userData.surface);
-      if (!palette) {
-        // The printed canvas belongs to this file, including returning copies.
-        (mesh.material as THREE.MeshBasicMaterial).opacity = value;
-        continue;
-      }
+      if (!palette) continue;
       mesh.userData.appearance.value = value;
       const { high, low } = palette;
-      if (!low) continue;
       const mat = mesh.material as Surface;
+      if (!low) {
+        mat.color.copy(high.color);
+        continue;
+      }
       mat.color.copy(low.color).lerp(high.color, value);
       if (
         mat.attenuationColor &&
@@ -126,12 +127,4 @@ export class CardAppearance {
     }
   }
 
-  dispose(group: THREE.Group) {
-    for (const child of group.children) {
-      const mesh = child as THREE.Mesh;
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      if (!mesh.userData.surface) mat.map?.dispose();
-      mat.dispose();
-    }
-  }
 }

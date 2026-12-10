@@ -1,201 +1,510 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { FolderOpen } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Code2, Focus, Layers, MessageSquare, Search, Settings2, X, Activity, type LucideIcon } from 'lucide-react';
-import { WORKSPACE_MODULES, nextModuleIndex, searchModules, type WorkspaceModule } from '@/app/modules';
-import { describeRouteHandoff } from '@/app/handoff-meta';
-import { useBackend } from '@/hooks/useBackend';
-import { useExperienceStore } from '@/stores/experience-store';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import StatusBar from '@/components/StatusBar';
-import { BootOverlay } from './BootOverlay';
-import { preloadWorkspace } from '@/app/workspace-loaders';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useBackend } from '@/hooks/useBackend';
+import { api, errMessage, type ModelConfig, type Workspace } from '@/lib/api';
+import { useExperienceStore } from '@/stores/experience-store';
+import { useWorkspaceStore } from '@/stores/workspace-store';
+import { workspaceApprovalQuery } from '@/features/chat/approval-query';
+import { chooseWorkspaceSession, sortRecentWorkspaces } from '@/features/chat/workspace-recency';
+import { workspaceRunQuery } from '@/features/chat/workspace-run-query';
+import { useChatPersistence, useChatStore } from '@/features/chat/chat-store';
+import { isLocalModel } from '@/features/gateway/local-model-match';
 import { useArchiveReturn } from '@/app/ArchiveReturn';
-import './archive.css';
-const ArchiveCanvas = lazy(() => import('./ArchiveCanvas'));
-let bootSeen = false;
-let lastSelected = 0;
+import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
+import { stageWorkspaceHandoff } from '@/app/WorkspaceHandoff';
+import { preloadWorkspace } from '@/app/workspace-loaders';
+import { ArchiveFallback } from './ArchiveFallback';
+import { projectOpenedAt, rememberProjectOpened } from './project-open-history';
+import { ARCHIVE_MOTION, ARCHIVE_VISIBLE_PROJECTS, type ProjectArchiveCard, type ProjectArchiveTransition } from './scene/project-archive';
 
-const featureCopy: Record<WorkspaceModule['id'], { title: string; description: string; action: string; Icon: LucideIcon }> = {
-  assistant: { title: '对话与任务', description: '向模型提问、添加文件，或把当前对话转为任务，随时查看执行进度。', action: '开始对话', Icon: MessageSquare },
-  codelens: { title: '代码分析', description: '在项目中查找代码和符号，打开回答所引用的源码。', action: '打开代码分析', Icon: Code2 },
-  nebula: { title: '项目记忆', description: '保存对话里的偏好和约定，查看来源并确认 AI 提出的修改。', action: '打开记忆', Icon: BookOpen },
-  devops: { title: '系统诊断', description: '查看本机资源和服务状态，诊断运行中的问题。', action: '打开系统诊断', Icon: Activity },
-  gateway: { title: '本地模型', description: '发现本机的推理引擎和模型，直接在 Noosphere 内启动和连接。', action: '管理模型', Icon: Layers },
-};
+function UnavailableArchive({ onFailure }: { onFailure: () => void }) {
+  useEffect(onFailure, [onFailure]);
+  return <></>;
+}
+
+const ArchiveCanvas = lazy(() => import('./ArchiveCanvas').catch(() => ({ default: UnavailableArchive })));
+const ModelConnectionWizard = lazy(() => import('@/features/gateway/ModelConnectionWizard')
+  .then(module => ({ default: module.ModelConnectionWizard })));
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const OPEN_TRANSFER_MS = ARCHIVE_MOTION.transferMs;
+const OPEN_TOTAL_MS = OPEN_TRANSFER_MS + 200;
+const TASK_LIST_LIMIT = 100;
+
+interface CardFacts {
+  path: string;
+  taskCount?: number;
+  memoryCount?: number;
+  pendingApprovalCount?: number;
+  running?: boolean;
+}
+
+interface OpeningProject {
+  id: string;
+  kind: 'printing' | 'opening';
+  startedAt: number;
+  requestedAt: string;
+  newlyCreated: boolean;
+}
+
+function useMedia(query: string) {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const media = matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [query]);
+  return matches;
+}
+
+function RecentProject({ workspace, title, chatReady, openedAt, selected, onWall, reportFacts, onSelect, onOpen, onMove, onHover, onFocus }: {
+  workspace: Workspace;
+  title: string | undefined;
+  chatReady: boolean;
+  openedAt: string | undefined;
+  selected: boolean;
+  onWall: boolean;
+  reportFacts: (id: string, facts: CardFacts) => void;
+  onSelect: () => void;
+  onOpen: () => void;
+  onMove: (key: string) => void;
+  onHover: (id?: string) => void;
+  onFocus: (id?: string) => void;
+}) {
+  const row = useRef<HTMLLIElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!row.current || visible) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setVisible(true);
+    });
+    observer.observe(row.current);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  const enabled = visible || onWall;
+  const memory = useQuery({
+    queryKey: ['notebook-memory-count', workspace.id, workspace.project_path],
+    queryFn: async () => {
+      const { memories } = await api.listKnowledge(workspace.id);
+      if (!Array.isArray(memories)) return null;
+      return memories.filter(memory => memory.workspace_id === workspace.id &&
+        (memory.source?.project_path ?? '') === workspace.project_path).length;
+    },
+    enabled,
+    retry: false,
+  });
+  const approvals = useQuery({
+    ...workspaceApprovalQuery(workspace.id, workspace.project_path),
+    enabled,
+    refetchInterval: onWall ? 8000 : false,
+  });
+  const tasks = useQuery({
+    ...workspaceRunQuery(workspace.id),
+    enabled,
+    retry: false,
+    refetchInterval: onWall ? 6500 : false,
+  });
+  const path = workspace.project_path;
+  const pending = approvals.isError ? undefined : approvals.data?.length;
+  const memoryCount = memory.data ?? undefined;
+  const scopedRuns = tasks.data?.filter(run => run.project?.path === path);
+  const taskCount = tasks.data && tasks.data.length < TASK_LIST_LIMIT &&
+    tasks.data.every(run => run.project) ? scopedRuns?.length : undefined;
+  const running = scopedRuns?.some(run => run.status === 'running');
+
+  useEffect(() => {
+    reportFacts(workspace.id, { path, taskCount, memoryCount, pendingApprovalCount: pending, running });
+  }, [workspace.id, path, taskCount, memoryCount, pending, running, reportFacts]);
+
+  return (
+    <li ref={row} className="border-b border-border-soft py-1">
+      <Button variant="ghost" type="button" data-project-row={workspace.id} title={workspace.name}
+        aria-pressed={selected} onClick={onSelect} onDoubleClick={onOpen}
+        onPointerEnter={() => onHover(workspace.id)} onPointerLeave={() => onHover()}
+        onFocus={() => onFocus(workspace.id)} onBlur={() => onFocus()}
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            onOpen();
+          } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            onMove(event.key);
+          }
+        }}
+        className="grid h-auto w-full min-w-0 justify-stretch gap-1 px-3 py-2 text-left font-normal whitespace-normal aria-pressed:no-underline">
+        <span className={selected ? 'truncate font-semibold' : 'truncate font-medium'}>{workspace.name}</span>
+        <span className="truncate font-mono text-meta text-text-3" title={workspace.project_path}>{workspace.project_path}</span>
+        <span className="truncate text-label text-text-2" title={title}>{title ? '上次对话 · ' + title : chatReady ? '暂无对话' : '上次对话 · —'}</span>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-3">
+          {pending != null && pending > 0 ? <Badge variant="pending" className="px-1 py-0">{pending} 待审批任务</Badge> : <span>待审批 {pending ?? '—'}</span>}
+          <span>记忆 {memoryCount ?? '—'}</span>
+          {openedAt ? <time className="font-mono" dateTime={openedAt} aria-label={'最后打开 ' + dateFormat.format(new Date(openedAt))}>{dateFormat.format(new Date(openedAt))}</time> : <span>最后打开 —</span>}
+        </span>
+      </Button>
+    </li>
+  );
+}
+
+
+function FirstProjectSteps({ model, apiModels, checkingModel, modelError, onRetry, onUse }: {
+  model: ModelConfig | undefined;
+  apiModels: ModelConfig[];
+  checkingModel: boolean;
+  modelError: string | null;
+  onRetry: () => void;
+  onUse: (model: ModelConfig) => Promise<void>;
+}) {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const choosingApi = useMutation({ mutationFn: onUse });
+  return (
+    <ol className="flex flex-col gap-4 text-ui" aria-label="首次使用">
+      <li className="flex flex-col gap-2 border-b border-border-soft pb-4">
+        <h2 className="font-semibold">1. 选择或启动模型</h2>
+        {model ? <p className="text-text-2">已选择 {model.name || model.model_name}</p> : (
+          <>
+            {modelError ? <p role="alert" className="text-label text-signal">{modelError}</p>
+              : <p className="text-text-2">{checkingModel ? '正在读取模型…' : '选择本机模型，或配置 API 连接。'}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+                <DialogTrigger asChild><Button variant="outline" size="sm" type="button" disabled={choosingApi.isPending}>选择本机模型</Button></DialogTrigger>
+                <DialogContent className="max-w-3xl">
+                  <DialogTitle>选择本机模型</DialogTitle>
+                  <DialogDescription>选择要用于新项目的默认模型。</DialogDescription>
+                  <Suspense fallback={<p role="status" className="text-text-2">正在查找本机模型…</p>}>
+                    <ModelConnectionWizard onUse={async choice => {
+                      await onUse(choice);
+                      setDialogOpen(false);
+                    }} />
+                  </Suspense>
+                </DialogContent>
+              </Dialog>
+              <Button variant="link" size="sm" asChild><Link to={NOTEBOOK_ROUTES.apiConnections}>配置 API</Link></Button>
+              {modelError && <Button variant="ghost" size="sm" type="button" onClick={onRetry}>重试读取模型</Button>}
+            </div>
+            {apiModels.length > 0 && (
+              <Select value="" disabled={choosingApi.isPending} onValueChange={id => {
+                const choice = apiModels.find(item => item.id === id);
+                if (choice) choosingApi.mutate(choice);
+              }}>
+                <SelectTrigger aria-label="选择已配置的 API 模型" className="max-w-full">
+                  <SelectValue placeholder={choosingApi.isPending ? '正在选择 API 模型…' : '选择已配置的 API 模型'} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {apiModels.map(choice => <SelectItem key={choice.id} value={choice.id}>{choice.name || choice.model_name}</SelectItem>)}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
+            {choosingApi.isError && <p role="alert" className="text-label text-signal">{errMessage(choosingApi.error)}</p>}
+          </>
+        )}
+      </li>
+      <li className="flex flex-col gap-2">
+        <h2 className="font-semibold">2. 打开目录</h2>
+        <p className="text-text-2">{model ? '选一个本机目录，开始记录项目对话。' : '选好模型后，打开要处理的本机目录。'}</p>
+      </li>
+    </ol>
+  );
+}
 
 export function HomePage() {
   const navigate = useNavigate();
-  const backend = useBackend();
-  const { graphics, boot, motion = 'full' } = useExperienceStore();
-  const archiveReturn = useArchiveReturn();
-  const returningOnMount = useRef(Boolean(archiveReturn.sourcePath));
-  const [selected, setSelected] = useState(() => {
-    const source = WORKSPACE_MODULES.findIndex(item => archiveReturn.sourcePath?.startsWith(item.to));
-    return source >= 0 ? source : lastSelected;
-  });
-  const [departing, setDeparting] = useState<string | null>(null);
-  const departure = useRef<ReturnType<typeof setTimeout>>();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [inspecting, setInspecting] = useState(false);
-  const [sceneFailed, setSceneFailed] = useState(false);
+  const returning = useArchiveReturn();
+  const { health, models, modelsReady, modelsError, loadModels } = useBackend();
+  const workspaces = useWorkspaceStore(state => state.workspaces);
+  const activeId = useWorkspaceStore(state => state.activeId);
+  const recentIds = useWorkspaceStore(state => state.recentProjectIds);
+  const lastChats = useWorkspaceStore(state => state.lastChatByWorkspace);
+  const hydrated = useWorkspaceStore(state => state.hydrated);
+  const sessions = useChatStore(state => state.sessions);
+  const chatReady = useChatPersistence(state => state.ready);
+  const graphics = useExperienceStore(state => state.graphics);
+  const wide = useMedia('(min-width: 64rem)');
+  const reduced = useMedia('(prefers-reduced-motion: reduce)');
+  const [allowCanvas, setAllowCanvas] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [autoLow, setAutoLow] = useState(false);
-  const [sceneAllowed, setSceneAllowed] = useState(false);
-  const [bootVisible, setBootVisible] = useState(() => boot && motion === 'full' && !bootSeen && !returningOnMount.current && !matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const finishBoot = useCallback(() => { bootSeen = true; setBootVisible(false); }, []);
+  const [pickedId, setPickedId] = useState<string>();
+  const [hoveredId, setHoveredId] = useState<string>();
+  const [focusedId, setFocusedId] = useState<string>();
+  const [pickedModel, setPickedModel] = useState<ModelConfig>();
+  const [openedAt] = useState(projectOpenedAt);
+  const [cardFacts, setCardFacts] = useState<Record<string, CardFacts>>({});
+  const [openStep, setOpenStep] = useState<OpeningProject>();
+  const [returnPlayback, setReturnPlayback] = useState<{ key: string; startedAt: number }>();
+  const [returnedKey, setReturnedKey] = useState<string>();
+  const projectList = useRef<HTMLUListElement>(null);
+  const openingLock = useRef(false);
+  const lastFrame = useRef<string>();
+  const focusedReturn = useRef<string>();
+
   useEffect(() => {
-    const media = matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => { if (media.matches || motion !== 'full') finishBoot(); };
-    sync(); media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, [finishBoot, motion]);
-  const failScene = useCallback(() => setSceneFailed(true), []);
-  const lowerQuality = useCallback(() => setAutoLow(true), []);
-  const choose = useCallback((index: number) => { setSelected(index); setInspecting(false); }, []);
-  const module = WORKSPACE_MODULES[selected];
-  const feature = featureCopy[module.id];
-  const matches = searchModules(query);
-  const searchTerm = query.trim().toLocaleLowerCase();
-  const results = WORKSPACE_MODULES.filter(item => matches.includes(item)
-    || (featureCopy[item.id].title + featureCopy[item.id].description).toLocaleLowerCase().includes(searchTerm));
-  useEffect(() => { lastSelected = selected; }, [selected]);
-  useEffect(() => {
-    if (!returningOnMount.current) return;
-    bootSeen = true;
-    if (archiveReturn.phase === 'idle') document.getElementById('archive-content')?.focus({ preventScroll: true });
-  }, [archiveReturn.phase]);
-  useEffect(() => {
-    if (archiveReturn.phase !== 'loading') return;
-    const media = matchMedia('(min-width: 900px) and (prefers-reduced-motion: no-preference)');
-    const readyIfStatic = () => { if (!media.matches || graphics === 'off' || motion === 'off' || sceneFailed) archiveReturn.ready(); };
-    readyIfStatic();
-    media.addEventListener('change', readyIfStatic);
-    return () => media.removeEventListener('change', readyIfStatic);
-  }, [archiveReturn.phase, archiveReturn.ready, graphics, motion, sceneFailed]);
-  useEffect(() => () => clearTimeout(departure.current), []);
-  const enter = useCallback((path: string) => {
-    if (departure.current) return;
-    void preloadWorkspace(path);
-    if (motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches) { setSearchOpen(false); navigate(path); return; }
-    const index = WORKSPACE_MODULES.findIndex(item => item.to === path);
-    if (index >= 0) setSelected(index);
-    const handoff = describeRouteHandoff(path);
-    setSearchOpen(false); setInspecting(true); setDeparting(path);
-    departure.current = setTimeout(() => {
-      departure.current = undefined;
-      navigate(path, { state: { archiveHandoff: handoff } });
-    }, motion === 'simple' ? 160 : 450);
-  }, [navigate, motion]);
-  const followLink = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
-    const path = link?.getAttribute('href')?.replace(/^#/, '');
-    if (path && (path === '/settings' || WORKSPACE_MODULES.some(item => item.to === path))) { event.preventDefault(); event.stopPropagation(); enter(path); }
-  };
-  useEffect(() => {
-    const media = matchMedia('(min-width: 900px) and (prefers-reduced-motion: no-preference)');
-    const update = () => setSceneAllowed(media.matches && !bootVisible);
-    // Let the lightweight boot finish before WebGL initialization can occupy the main thread.
-    const timer = setTimeout(update, 80); media.addEventListener('change', update);
-    return () => { clearTimeout(timer); media.removeEventListener('change', update); };
-  }, [bootVisible]);
-  useEffect(() => {
-    const keyboard = (event: KeyboardEvent) => {
-      if (archiveReturn.phase !== 'idle' || searchOpen || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (bootVisible) { if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); finishBoot(); } return; }
-      if ((event.target as HTMLElement)?.closest('input, textarea, select, [contenteditable=true], [role=dialog]')) return;
-      if (event.key === '/') { event.preventDefault(); setSearchOpen(true); }
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setSelected((n) => nextModuleIndex(n, event.key === 'ArrowRight' ? 1 : -1)); setInspecting(false); }
-      if (event.key === 'Escape') setInspecting(false);
-      if (event.key === 'Enter' && !(event.target as HTMLElement)?.closest('button,a')) enter(module.to);
+    if (!wide || graphics === 'off') {
+      setAllowCanvas(false);
+      setSceneReady(false);
+      return;
+    }
+    // Queue the scene only after the HTML list can receive pointer and keyboard input.
+    const timer = window.setTimeout(() => setAllowCanvas(true), 80);
+    return () => window.clearTimeout(timer);
+  }, [wide, graphics]);
+
+  const workspaceRead = useQuery({
+    queryKey: ['launch-workspaces'],
+    queryFn: async () => {
+      await useWorkspaceStore.getState().refresh();
+      return true;
+    },
+    enabled: health === 'online' && !hydrated,
+    retry: false,
+  });
+  const detectedDirectory = useQuery({
+    queryKey: ['launch-directory'],
+    queryFn: api.projectLaunchCandidate,
+    enabled: hydrated && health === 'online',
+    staleTime: Infinity,
+    retry: false,
+  });
+  const projects = useMemo(() => {
+    const recent = sortRecentWorkspaces(workspaces.filter(workspace => workspace.project_path.trim()), sessions, activeId, recentIds);
+    return recent.sort((left, right) => {
+      if (openStep?.newlyCreated && left.id !== right.id) {
+        if (left.id === openStep.id) return -1;
+        if (right.id === openStep.id) return 1;
+      }
+      return (Date.parse(openedAt[right.id] ?? '') || 0) - (Date.parse(openedAt[left.id] ?? '') || 0);
+    });
+  }, [workspaces, sessions, activeId, recentIds, openedAt, openStep?.id, openStep?.newlyCreated]);
+  const selected = projects.find(workspace => workspace.id === (pickedId ?? returning?.projectId)) ?? projects[0];
+  const model = pickedModel ?? models.find(item => item.is_default && item.enabled !== false);
+  const firstProject = hydrated && !projects.length;
+  const highQuality = graphics === 'high' || graphics === 'auto' && !autoLow;
+  const mountCanvas = wide && allowCanvas && hydrated && graphics !== 'off' && !failed;
+  const canTravel = mountCanvas && sceneReady && highQuality && !reduced && !document.hidden;
+  const currentWallProjects = projects.slice(0, ARCHIVE_VISIBLE_PROJECTS);
+  const returnToWall = !openStep && returning && returning.key !== returnedKey && wide &&
+    highQuality && !reduced && !failed && selected?.id === returning.projectId &&
+    currentWallProjects.some(workspace => workspace.id === returning.projectId) ? returning : undefined;
+
+  const threadCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const session of sessions) {
+      if (!session.messages.length) continue;
+      const id = session.workspaceId ?? 'local';
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }, [sessions]);
+  const wallProjects = useMemo(() => projects.slice(0, ARCHIVE_VISIBLE_PROJECTS).map((workspace): ProjectArchiveCard => {
+    const facts = cardFacts[workspace.id]?.path === workspace.project_path ? cardFacts[workspace.id] : undefined;
+    return {
+      id: workspace.id,
+      name: workspace.name,
+      path: workspace.project_path,
+      threadCount: chatReady ? threadCounts.get(workspace.id) ?? 0 : undefined,
+      taskCount: facts?.taskCount,
+      memoryCount: facts?.memoryCount,
+      pendingApprovalCount: facts?.pendingApprovalCount,
+      running: facts?.running,
+      lastOpenedAt: openStep?.id === workspace.id ? openStep.requestedAt : openedAt[workspace.id],
     };
-    window.addEventListener('keydown', keyboard);
-    return () => window.removeEventListener('keydown', keyboard);
-  }, [searchOpen, module.to, enter, bootVisible, finishBoot, archiveReturn.phase]);
-  const renderScene = sceneAllowed && motion !== 'off' && graphics !== 'off' && !sceneFailed;
-  const departingHandoff = departing ? describeRouteHandoff(departing) : null;
-  return <>
-    <div onClickCapture={followLink} {...(bootVisible || departing ? { inert: '' } : {})}
-      style={{ '--module-accent': departingHandoff?.accent ?? module.accent } as CSSProperties}
-      className={`ns-archive-app ${renderScene ? 'has-scene' : 'is-static'} ${inspecting ? 'is-inspecting' : ''} ${departing ? 'is-departing' : ''}`}>
-      {departingHandoff && (
-        <div className="ns-dossier-handoff is-departing" style={{ '--module-accent': departingHandoff.accent } as CSSProperties} aria-hidden="true">
-          <span className="ns-handoff-kicker"><b>{departingHandoff.number}</b><span>{departingHandoff.english}</span></span>
-          <strong>{departingHandoff.title}</strong>
-          <i className="ns-handoff-rule" />
-        </div>
-      )}
-      <a className="ns-skip-link" href="#archive-content" onClick={event => { event.preventDefault(); document.getElementById('archive-content')?.focus(); }}>跳到主要内容</a>
-      <div className="ns-archive-visual" aria-hidden="true">
-        {renderScene ? <Suspense fallback={<span className="ns-scene-loading">正在载入三维场景…</span>}>
-          <ArchiveCanvas selected={selected} onSelect={choose} highQuality={graphics === 'high' || (graphics === 'auto' && !autoLow)}
-            inspecting={inspecting} simpleMotion={motion === 'simple'} adaptive={graphics === 'auto'} onFailure={failScene} onAutoQuality={lowerQuality} onReady={archiveReturn.ready} />
-        </Suspense> : <div className="ns-static-orbits"><i /><i /><i /><b /></div>}
-      </div>
-      <header className="ns-archive-masthead">
-        <div>
-          <h1>功能介绍</h1>
-          <p>连接本地模型，在对话中处理文件、代码和任务。</p>
-        </div>
-        <nav aria-label="介绍页操作">
-          <Link className="ns-intro-back" to="/chat"><ArrowLeft size={15} aria-hidden="true" />返回对话</Link>
-          <Button className="ns-intro-search" variant="outline" size="sm" onClick={() => setSearchOpen(true)}><Search aria-hidden="true" />搜索功能</Button>
-          <Button asChild variant="ghost" size="icon-sm"><Link to="/settings" aria-label="设置"><Settings2 aria-hidden="true" /></Link></Button>
-        </nav>
-      </header>
-      <main id="archive-content" tabIndex={-1} className="ns-archive-content">
-        <section className="ns-file-callout" aria-labelledby="intro-feature-title">
-          <div className="ns-file-title" aria-live="polite" aria-atomic="true">
-            <div className="ns-feature-copy" key={module.id}>
-              <div className="ns-feature-top-row">
-                <span className="ns-feature-icon"><feature.Icon size={21} aria-hidden="true" /></span>
-                <span className="ns-feature-kicker"><b>{module.number}</b><span>{module.english}</span></span>
-              </div>
-              <h2 id="intro-feature-title">{feature.title}</h2>
-              <p>{feature.description}</p>
+  }), [projects, cardFacts, openedAt, openStep, chatReady, threadCounts]);
+
+  const reportFacts = useCallback((id: string, next: CardFacts) => setCardFacts(current => {
+    const old = current[id];
+    if (old?.path === next.path && old.taskCount === next.taskCount && old.memoryCount === next.memoryCount &&
+      old.pendingApprovalCount === next.pendingApprovalCount && old.running === next.running) return current;
+    return { ...current, [id]: next };
+  }), []);
+
+  const focusProject = useCallback((id: string) => {
+    const row = [...(projectList.current?.querySelectorAll<HTMLButtonElement>('[data-project-row]') ?? [])]
+      .find(element => element.dataset.projectRow === id);
+    row?.focus();
+    return Boolean(row);
+  }, []);
+
+  useEffect(() => {
+    if (returning && focusedReturn.current !== returning.key && focusProject(returning.projectId)) {
+      focusedReturn.current = returning.key;
+    }
+  }, [returning, projects, focusProject]);
+
+  useEffect(() => {
+    if (!returnToWall || !canTravel || returnPlayback?.key === returnToWall.key) return;
+    setReturnPlayback({ key: returnToWall.key, startedAt: performance.now() / 1000 });
+  }, [canTravel, returnToWall, returnPlayback?.key]);
+
+  useEffect(() => {
+    if (!returnPlayback) return;
+    const timer = window.setTimeout(() => setReturnedKey(returnPlayback.key), ARCHIVE_MOTION.returnMs);
+    return () => window.clearTimeout(timer);
+  }, [returnPlayback]);
+
+  const completeOpen = useCallback((id: string, frame?: string, deadline?: number) => {
+    const store = useWorkspaceStore.getState();
+    if (!store.workspaces.some(workspace => workspace.id === id && workspace.project_path)) {
+      openingLock.current = false;
+      setOpenStep(undefined);
+      return;
+    }
+    store.select(id);
+    rememberProjectOpened(id);
+    useChatStore.getState().restoreWorkspaceSession(id);
+    navigate(NOTEBOOK_ROUTES.chat, { state: { archiveHandoff: stageWorkspaceHandoff(frame, deadline) } });
+  }, [navigate]);
+
+  function enterWorkspace(id: string, newlyCreated = false) {
+    if (openingLock.current) return;
+    openingLock.current = true;
+    lastFrame.current = undefined;
+    setPickedId(id);
+    void preloadWorkspace().catch(() => undefined);
+    if (!canTravel || !newlyCreated && !wallProjects.some(card => card.id === id)) {
+      completeOpen(id);
+      return;
+    }
+    setOpenStep({
+      id,
+      kind: newlyCreated ? 'printing' : 'opening',
+      startedAt: performance.now() / 1000,
+      requestedAt: new Date().toISOString(),
+      newlyCreated,
+    });
+  }
+
+  useEffect(() => {
+    if (!openStep) return;
+    if (!canTravel) {
+      completeOpen(openStep.id);
+      return;
+    }
+    const duration = openStep.kind === 'printing' ? ARCHIVE_MOTION.printMs : OPEN_TRANSFER_MS;
+    const remaining = Math.max(0, openStep.startedAt * 1000 + duration - performance.now());
+    const timer = window.setTimeout(() => {
+      if (openStep.kind === 'printing') {
+        setOpenStep({ ...openStep, kind: 'opening', startedAt: performance.now() / 1000 });
+      } else completeOpen(openStep.id, lastFrame.current, openStep.startedAt * 1000 + OPEN_TOTAL_MS);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [openStep, canTravel, completeOpen]);
+
+  const opening = useMutation({
+    mutationFn: async (detectedPath?: string) => {
+      const folder = detectedPath ?? await api.pickProjectFolder();
+      if (!folder) return null;
+      const known = new Set(useWorkspaceStore.getState().workspaces.filter(workspace => workspace.project_path).map(item => item.id));
+      const workspace = await useWorkspaceStore.getState().openProject(folder);
+      return { workspace, newlyCreated: !known.has(workspace.id) };
+    },
+  });
+
+  function openDirectory(path?: string) {
+    opening.mutate(path, { onSuccess: result => { if (result) enterWorkspace(result.workspace.id, result.newlyCreated); } });
+  }
+
+  async function chooseModel(next: ModelConfig) {
+    await api.selectModel({ scope: 'global', workspace_id: useWorkspaceStore.getState().activeId, session_id: '', model_id: next.id });
+    setPickedModel(next);
+    await loadModels();
+  }
+
+  function selectProject(id: string, focus = false) {
+    if (openingLock.current) return;
+    setPickedId(id);
+    if (focus) focusProject(id);
+  }
+
+  function moveSelection(index: number, key: string) {
+    const nextIndex = key === 'Home' ? 0 : key === 'End' ? projects.length - 1 :
+      Math.min(Math.max(0, index + (key === 'ArrowUp' ? -1 : 1)), projects.length - 1);
+    const next = projects[nextIndex];
+    if (next) selectProject(next.id, true);
+  }
+
+  const transition: ProjectArchiveTransition | undefined = openStep ? {
+    kind: openStep.kind, id: openStep.id, startedAt: openStep.startedAt,
+  } : returnToWall ? {
+    kind: 'returning', id: returnToWall.projectId,
+    startedAt: returnPlayback?.key === returnToWall.key ? returnPlayback.startedAt : undefined,
+  } : undefined;
+  const wallState = failed || graphics === 'off' ? 'fallback' : mountCanvas && sceneReady ? 'ready' : 'pending';
+  const candidate = typeof detectedDirectory.data === 'string' && detectedDirectory.data.trim()
+    && !projects.some(workspace => workspace.project_path === detectedDirectory.data) ? detectedDirectory.data : undefined;
+  const openDisabled = !hydrated || opening.isPending || !!openStep || firstProject && !model;
+
+  return (
+    <main aria-labelledby="startup-projects-heading" data-archive-transition={transition?.kind ?? 'idle'}
+      className="ns-project-board grid min-h-0 flex-1 bg-bg-app text-text-1">
+      <section className="flex min-h-0 min-w-0 flex-col bg-bg-panel lg:border-r lg:border-border-soft">
+        <header className="px-6 pt-6 pb-4">
+          <h1 id="startup-projects-heading" className="text-launch font-semibold">项目</h1>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
+          {!hydrated && (workspaceRead.isError && !workspaceRead.isFetching ? (
+            <div className="flex flex-col items-start gap-2">
+              <p role="alert" className="text-label text-signal">{errMessage(workspaceRead.error)}</p>
+              <Button variant="outline" size="sm" type="button" onClick={() => { void workspaceRead.refetch(); }}>重试读取项目</Button>
             </div>
-          </div>
-          <div className="ns-file-actions">
-            <Link to={module.to} className="ns-access-file">{feature.action}<ArrowRight size={17} aria-hidden="true" /></Link>
-            {renderScene && <Button variant="ghost" size="sm" aria-label={inspecting ? '收回三维预览' : '展开三维预览'} aria-pressed={inspecting}
-              onClick={() => setInspecting(value => !value)}>{inspecting ? <X aria-hidden="true" /> : <Focus aria-hidden="true" />}{inspecting ? '收回预览' : '预览'}</Button>}
-          </div>
-        </section>
-        <div className="ns-archive-bottom">
-          <nav className="ns-archive-module-nav" aria-label="功能列表">
-            {WORKSPACE_MODULES.map((item, index) => {
-              const { title, Icon } = featureCopy[item.id];
-              return <button key={item.id} type="button" style={{ '--module-accent': item.accent } as CSSProperties} onClick={() => choose(index)} aria-label={`选择${title}`} aria-pressed={index === selected}><Icon size={18} aria-hidden="true" /><span>{title}</span></button>;
-            })}
-          </nav>
-          <div className="ns-archive-step">
-            <Button variant="ghost" size="icon-sm" aria-label="上一个功能" onClick={() => choose(nextModuleIndex(selected, -1))}><ArrowLeft aria-hidden="true" /></Button>
-            <Button variant="ghost" size="icon-sm" aria-label="下一个功能" onClick={() => choose(nextModuleIndex(selected, 1))}><ArrowRight aria-hidden="true" /></Button>
-          </div>
+          ) : <p role="status" className="text-text-2">{health === 'offline' || health === 'error' ? '暂时无法读取本机项目。' : '正在读取本机项目…'}</p>)}
+          {firstProject && <FirstProjectSteps model={model} apiModels={models.filter(item => item.enabled !== false && !isLocalModel(item))}
+            checkingModel={health === 'checking' || health === 'online' && !modelsReady}
+            modelError={modelsError} onRetry={() => { void loadModels(); }} onUse={chooseModel} />}
+          {projects.length > 0 && (
+            <ul ref={projectList} aria-label="最近项目" className="border-t border-border-soft">
+              {projects.map((workspace, index) => (
+                <RecentProject key={workspace.id} workspace={workspace} chatReady={chatReady}
+                  openedAt={openStep?.id === workspace.id ? openStep.requestedAt : openedAt[workspace.id]}
+                  title={chatReady ? chooseWorkspaceSession(sessions, workspace.id, lastChats[workspace.id] ?? null, null)?.title : undefined}
+                  selected={selected?.id === workspace.id} onWall={mountCanvas && sceneReady && index < ARCHIVE_VISIBLE_PROJECTS}
+                  reportFacts={reportFacts} onSelect={() => selectProject(workspace.id)}
+                  onOpen={() => enterWorkspace(workspace.id)} onMove={key => moveSelection(index, key)}
+                  onHover={setHoveredId} onFocus={setFocusedId} />
+              ))}
+            </ul>
+          )}
         </div>
-        {sceneFailed && <p className="ns-archive-meta" role="status">三维预览暂不可用，功能仍可打开。</p>}
-      </main>
-      <StatusBar backend={backend} />
-      <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-        <DialogContent className="ns-module-search">
-          <DialogTitle>搜索功能</DialogTitle>
-          <DialogDescription>输入功能名称，选择后直接打开。</DialogDescription>
-          <Input autoFocus aria-label="搜索功能" placeholder="搜索对话、代码、记忆…" value={query} onChange={event => setQuery(event.target.value)} />
-          <div className="ns-module-results">
-            {results.map(item => {
-              const result = featureCopy[item.id];
-              return <Link key={item.id} to={item.to} onClick={event => {
-                if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                event.preventDefault(); enter(item.to);
-              }}><result.Icon size={17} aria-hidden="true" /><div><strong>{result.title}</strong><small>{result.description}</small></div><ArrowUpRight size={16} aria-hidden="true" /></Link>;
-            })}
-            {!results.length && <p role="status">没有找到匹配的功能。</p>}
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
-    {bootVisible && <BootOverlay onFinish={finishBoot} />}
-  </>;
+        <footer className="flex shrink-0 flex-col gap-3 border-t border-border-soft px-6 py-4">
+          {opening.isError && <p role="alert" className="text-label text-signal">{errMessage(opening.error)}</p>}
+          <Button type="button" onClick={() => openDirectory()} disabled={openDisabled} className="w-full">
+            <FolderOpen aria-hidden="true" />{opening.isPending ? '正在打开目录…' : '打开目录'}
+          </Button>
+          {candidate && <Button variant="outline" type="button" disabled={openDisabled} onClick={() => openDirectory(candidate)}
+            className="h-auto w-full flex-col items-start gap-1 px-3 py-2 text-left">
+            <span>打开检测到的目录</span><span className="w-full truncate font-mono text-meta text-text-3" title={candidate}>{candidate}</span>
+          </Button>}
+          {selected && <Button variant="outline" type="button" disabled={!!openStep} onClick={() => enterWorkspace(selected.id)}>打开所选项目</Button>}
+          <nav className="flex flex-wrap gap-2" aria-label="应用入口">
+            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.localModels}>模型</Link></Button>
+            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.settings}>设置</Link></Button>
+          </nav>
+        </footer>
+      </section>
+      <div className="ns-project-wall relative hidden min-h-0 min-w-0 bg-bg-app lg:block"
+        aria-hidden="true" data-project-wall="" data-state={wallState}>
+        {wide && wallState === 'fallback' && <ArchiveFallback />}
+        {mountCanvas && <Suspense fallback={null}>
+          <ArchiveCanvas projects={wallProjects} selectedId={selected?.id} hoveredId={hoveredId ?? focusedId}
+            transition={transition} adaptive={graphics === 'auto'} highQuality={highQuality}
+            onSelect={id => selectProject(id, true)} onHover={id => setHoveredId(id ?? undefined)} onOpen={enterWorkspace}
+            onFailure={() => { setSceneReady(false); setFailed(true); }} onAutoQuality={() => setAutoLow(true)}
+            onReady={() => setSceneReady(true)} onOpeningFrame={frame => { lastFrame.current = frame; }} />
+        </Suspense>}
+      </div>
+    </main>
+  );
 }

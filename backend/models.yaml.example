@@ -12,7 +12,7 @@ default_model: ""
 providers:
     - id: deepseek
       name: DeepSeek
-      type: openai_compatible
+      type: deepseek
       base_url: https://api.deepseek.com/v1
       api_key: ""  # set via Settings UI (encrypted) — leave empty here
       model: deepseek-chat

@@ -28,3 +28,5 @@ func tryLock(f *os.File) (bool, error) {
 }
 
 func syncDirectory(f *os.File) error { return f.Sync() }
+
+func retryDraftRename(error) bool { return false }

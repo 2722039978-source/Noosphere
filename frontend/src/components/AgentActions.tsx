@@ -1,60 +1,128 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import { ApprovalCard, type ApprovalDecision } from '@/components/workbench/ApprovalCard';
+import { useChatStore } from '@/features/chat/chat-store';
 import { api, errMessage, type AgentAction } from '@/lib/api';
-import { Button } from './ui/button';
+import { useWorkspaceStore } from '@/stores/workspace-store';
 
-const labels: Record<string, string> = {
-  pending: '待确认', applying: '写入中', running: '执行中', applied: '已执行',
-  completed: '测试命令已完成', failed: '执行失败', rejected: '已拒绝', cancelled: '已取消',
-  rolled_back: '已恢复', interrupted: '执行中断，需核查', rolling_back: '恢复中', historical: '历史记录', obsolete: '文件版本已变化',
-};
-
-function statusLabel(action: AgentAction) {
-  const status = action.restored_status || action.status;
-  return labels[status] || status;
+function checkScope(action: AgentAction, workspaceId: string, runId: string, projectPath?: string) {
+  const current = useWorkspaceStore.getState();
+  const currentWorkspace = current.workspaces.find(workspace => workspace.id === workspaceId);
+  if (!current.hydrated || current.activeId !== workspaceId || action.workspace_id !== workspaceId ||
+      action.run_id !== runId || (projectPath !== undefined && action.project_path !== projectPath) ||
+      !currentWorkspace || currentWorkspace.project_path !== action.project_path) {
+    throw new Error('当前项目与原提案不一致，请打开原项目后再处理。');
+  }
+  if (action.restored_history) throw new Error('备份中的历史操作仅供查看，请生成新的提案。');
 }
 
-export function AgentActions({workspaceId,runId,taskActive=false}:{workspaceId:string;runId:string;taskActive?:boolean}) {
- const [actions,setActions]=useState<AgentAction[]>([]);
- const [error,setError]=useState('');
- const [revision,setRevision]=useState(0);
- useEffect(()=>{
-  let disposed=false;let timer:ReturnType<typeof setTimeout>;
-  const poll=async()=>{try{
-   const response=await api.listAgentActions(workspaceId,runId);if(disposed)return;
-   if(!Array.isArray(response.actions)||response.actions.some(a=>a.workspace_id!==workspaceId||a.run_id!==runId))throw new Error('操作记录归属不匹配');
-   setActions(response.actions);setError('');
-   if(taskActive||response.actions.some(a=>!a.restored_history&&['running','applying','rolling_back'].includes(a.status)))timer=setTimeout(()=>void poll(),1500);
-  }catch(e){if(!disposed)setError(errMessage(e))}};
-  void poll();return()=>{disposed=true;clearTimeout(timer)};
- },[workspaceId,runId,taskActive,revision]);
- if(!actions.length&&!error)return null;
- const edits = actions.filter(action => action.kind === 'file');
- return <section className="mt-4 space-y-3 border-t border-border-subtle pt-3" aria-label="Agent 操作审批">
-  <h4 className="text-sm font-semibold text-brand">操作预览与执行</h4>
-  <p className="text-xs text-text-3">提案不会自动执行。展开核对内容后确认；文件变更和服务状态可按记录恢复。</p>
-  {error&&<p role="alert" className="text-xs text-err">{error}<Button variant="outline" onClick={()=>setRevision(x=>x+1)}>重新读取操作</Button></p>}
-  {actions.map(a=><ActionCard key={a.id} action={a} edits={edits} refresh={()=>setRevision(x=>x+1)} />)}
- </section>;
-}
-function ActionCard({action:a,edits,refresh}:{action:AgentAction;edits:AgentAction[];refresh:()=>void}) {
- const [busy,setBusy]=useState(false),[error,setError]=useState('');
- const decide=async(decision:string)=>{if(busy)return;setBusy(true);setError('');try{await api.decideAgentAction(a.workspace_id,a.id,decision);refresh()}catch(e){setError(errMessage(e));refresh()}finally{setBusy(false)}};
- return <details className="ns-record-detail">
-  <summary>{a.kind==='file'?'文件修改':a.kind==='test'?'项目测试':'服务操作'} · {a.path||a.service} · {statusLabel(a)}{a.restored_history ? ' · 历史记录' : ''}</summary>
-  <div className="ns-detail-body space-y-3 text-xs">
-   <p>{a.reason}</p><p className="break-all">项目：{a.project_path}</p>
-   {a.kind==='file'?<><p>{a.existed?'替换现有文件中的匹配文本':'创建新文件'} · 执行与恢复均检查文件版本</p><div className="grid gap-3 lg:grid-cols-2"><div><h5>修改前</h5><pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap border-l-2 border-err/50 p-2">{a.existed?a.before:'（文件不存在）'}</pre></div><div><h5>修改后</h5><pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap border-l-2 border-ok/50 p-2">{a.after||'（空文件）'}</pre></div></div></>:<><pre className="overflow-auto whitespace-pre-wrap">{a.command}</pre>{a.kind==='test'?<p>测试会执行项目代码，可能产生文件或网络副作用。仅对可信项目确认；停止会终止测试进程，测试副作用不能自动回滚。</p>:<p>原状态：{a.previous} → 目标：{a.target}。可能影响依赖此服务的应用；权限不足会报错，不自动提权。</p>}</>}
-   {a.kind === 'test' && edits.length > 0 && <div><p>验证前需完成本任务的文件修改</p><ul className="ml-4 list-disc">{edits.map(edit => <li key={edit.id} className="break-all">{edit.path} · {statusLabel(edit)}</li>)}</ul></div>}
-   {a.exit_code != null && <p>退出码 {a.exit_code}</p>}
-   {(a.output||a.error)&&<pre className="max-h-64 overflow-auto whitespace-pre-wrap">{a.output}{a.error?`\n${a.error}`:''}</pre>}
-   {a.restored_history && <p>此操作来自备份。需要执行时，请生成新的提案。</p>}
-   {a.blocked_reason && <p role="status">{a.blocked_reason}</p>}
-   {error&&<p role="alert" className="text-err">{error}</p>}
-   {!a.restored_history && <div className="flex flex-wrap gap-2">
-    {a.status==='pending'&&<><Button disabled={busy || Boolean(a.blocked_reason)} onClick={()=>void decide('approve')}>确认执行此操作</Button><Button variant="outline" disabled={busy} onClick={()=>void decide('reject')}>拒绝此操作</Button></>}
-    {a.status==='running'&&<Button variant="outline" disabled={busy} onClick={()=>void decide('cancel')}>停止执行</Button>}
-    {['applied','interrupted'].includes(a.status)&&a.kind!=='test'&&<Button variant="outline" disabled={busy} onClick={()=>void decide('rollback')}>{a.kind==='file'?'恢复原文件':'恢复原服务状态'}</Button>}
-   </div>}
-  </div>
- </details>;
+export function AgentActions({ workspaceId, runId, taskActive = false, projectPath }: {
+  workspaceId: string;
+  runId: string;
+  taskActive?: boolean;
+  projectPath?: string;
+}) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const workspaceReady = useWorkspaceStore(state => state.hydrated);
+  const activeId = useWorkspaceStore(state => state.activeId);
+  const activePath = useWorkspaceStore(state => state.workspaces.find(workspace => workspace.id === state.activeId)?.project_path);
+  const activeWorkspace = workspaceReady && activeId === workspaceId;
+  const queryKey = ['workspace-run-actions', workspaceId, runId] as const;
+  const countKey = ['workspace-approval-count', workspaceId] as const;
+  const seenPending = useRef<{ identity: string; signature: string }>();
+  const response = useQuery({
+    queryKey,
+    queryFn: async () => {
+      const { actions } = await api.listAgentActions(workspaceId, runId);
+      if (!Array.isArray(actions) || actions.some(action => action.workspace_id !== workspaceId || action.run_id !== runId)) {
+        throw new Error('操作记录归属不匹配。');
+      }
+      return actions;
+    },
+    enabled: activeWorkspace,
+    staleTime: 1200,
+    retry: false,
+    refetchInterval: query => taskActive || query.state.data?.some(action =>
+      !action.restored_history && ['running', 'applying', 'rolling_back'].includes(action.status)) ? 1500 : false,
+  });
+
+  useEffect(() => {
+    if (!activeWorkspace || !response.data) return;
+    const identity = JSON.stringify([workspaceId, runId, activePath]);
+    const signature = JSON.stringify(response.data.filter(action => action.project_path === activePath && !action.restored_history && action.status === 'pending')
+      .map(action => action.id).sort());
+    if (seenPending.current?.identity === identity && seenPending.current.signature !== signature) {
+      void queryClient.invalidateQueries({ queryKey: ['workspace-approval-count', workspaceId] });
+    }
+    seenPending.current = { identity, signature };
+  }, [activePath, activeWorkspace, queryClient, response.data, runId, workspaceId]);
+
+  function reviewedProposal(action: AgentAction) {
+    checkScope(action, workspaceId, runId, projectPath);
+    const current = queryClient.getQueryData<AgentAction[]>(queryKey)?.find(item => item.id === action.id);
+    const reviewFields = [
+      'status', 'kind', 'reason', 'path', 'command', 'service', 'previous', 'target',
+      'existed', 'before', 'after', 'before_hash', 'after_hash', 'blocked_reason',
+    ] as const;
+    if (!current || reviewFields.some(field => current[field] !== action[field])) {
+      throw new Error('提案内容已变化，请重新核对再操作。');
+    }
+    checkScope(current, workspaceId, runId, projectPath);
+    return current;
+  }
+
+  async function decide(action: AgentAction, decision: ApprovalDecision) {
+    const current = reviewedProposal(action);
+    if (decision === 'approve' && current.blocked_reason) throw new Error(current.blocked_reason);
+    try {
+      const result = await api.decideAgentAction(workspaceId, action.id, decision);
+      if (result.workspace_id !== workspaceId || result.run_id !== runId || result.id !== action.id || result.project_path !== action.project_path) {
+        throw new Error('操作结果归属不匹配，请重新读取。');
+      }
+      queryClient.setQueryData<AgentAction[]>(queryKey, previous => previous?.map(item => item.id === result.id ? result : item));
+    } finally {
+      void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: countKey });
+    }
+  }
+
+  function prepareRevision(action: AgentAction, adjustment: string) {
+    const current = reviewedProposal(action);
+    if (current.status !== 'pending' || !adjustment.trim()) throw new Error('原提案已变化，请重新核对。');
+    const id = useChatStore.getState().newSession();
+    if (!id) throw new Error('对话还在读取，请稍后重试。');
+    const taskGoal = [
+      '请根据下面的调整要求重新提出操作方案。',
+      action.reason ? '原提案意图：' + action.reason : '',
+      action.path && action.kind === 'file' ? '原提案文件：' + action.path : '',
+      action.path && action.kind === 'test' ? '原提案执行目录：' + action.path : '',
+      action.service ? '原提案服务：' + action.service : '',
+      action.command ? '原提案命令：' + action.command : '',
+      '调整要求：' + adjustment,
+    ].filter(Boolean).join('\n');
+    navigate('/chat/tasks?task=new', { state: { taskGoal, taskSessionId: id } });
+  }
+
+  if (!activeWorkspace) return null;
+  const actions = (response.data ?? []).filter(action => projectPath === undefined || action.project_path === projectPath);
+  if (!actions.length && !response.isError) return null;
+  const edits = actions.filter(action => action.kind === 'file' && !action.restored_history && action.path);
+
+  return <section className="grid gap-3" aria-label="Agent 操作审批">
+    <h3 className="text-ui font-semibold">审批</h3>
+    {response.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-label text-signal">
+      {errMessage(response.error)}
+      <Button size="sm" type="button" variant="outline" onClick={() => void response.refetch()}>重新读取操作</Button>
+    </div>}
+    {actions.map(action => (
+      <ApprovalCard key={action.id} action={action}
+        edits={edits.filter(edit => edit.project_path === action.project_path)}
+        inScope={activePath === action.project_path}
+        onDecision={decision => decide(action, decision)}
+        onModify={adjustment => prepareRevision(action, adjustment)} />
+    ))}
+  </section>;
 }

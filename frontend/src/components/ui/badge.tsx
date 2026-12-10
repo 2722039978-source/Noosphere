@@ -5,18 +5,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center justify-center rounded-full border px-2.5 py-1 text-xs leading-4 font-medium w-fit whitespace-nowrap shrink-0 [&>svg]:size-3 gap-1 [&>svg]:pointer-events-none transition-colors",
+  "inline-flex w-fit shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control border px-2 py-1 text-meta font-medium [&>svg]:pointer-events-none [&>svg]:size-4 [&>svg]:stroke-[1.5]",
   {
     variants: {
       variant: {
         default: "border-transparent bg-primary text-primary-foreground",
         secondary: "border-transparent bg-secondary text-secondary-foreground",
-        destructive: "border-transparent bg-destructive text-white",
+        destructive: "border-transparent bg-signal-fill text-signal-on",
         outline: "text-foreground border-border",
-        ok: "border-transparent bg-[color:var(--ok)]/15 text-[color:var(--ok)]",
-        warn: "border-transparent bg-[color:var(--warn)]/15 text-[color:var(--warn)]",
-        err: "border-transparent bg-[color:var(--err)]/15 text-[color:var(--err)]",
-        info: "border-transparent bg-[color:var(--info)]/15 text-[color:var(--info)]",
+        ok: "border-border-soft text-ok",
+        warn: "border-border-soft text-warn",
+        err: "border-transparent bg-signal-tint text-signal-tint-ink",
+        info: "border-transparent bg-secondary text-text-2",
+        pending: "border-transparent bg-signal-tint text-signal-tint-ink",
       },
     },
     defaultVariants: {

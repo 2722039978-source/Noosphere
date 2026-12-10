@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -94,8 +96,19 @@ func Load(path string) (*AppConfig, error) {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
 
+	// Resolve an omitted model after reading the provider. An OpenAI default
+	// must not be passed to a locally configured Ollama instance.
+	cfg.Modules.Nebula.Embedding.Model = ""
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	if emb := &cfg.Modules.Nebula.Embedding; emb.Model == "" {
+		switch strings.ToLower(strings.TrimSpace(emb.Provider)) {
+		case "openai":
+			emb.Model = "text-embedding-3-small"
+		case "ollama":
+			emb.Model = "nomic-embed-text"
+		}
 	}
 	if cfg.SchemaVersion != 1 {
 		return nil, fmt.Errorf("config_version %d is not supported; supported version is 1", cfg.SchemaVersion)
@@ -129,7 +142,7 @@ func defaults() *AppConfig {
 				Embedding: EmbeddingConfig{
 					Provider: "openai",
 					Model:    "text-embedding-3-small",
-					Dim:      1536,
+					Dim:      128,
 				},
 			},
 			DevOps:   DevOpsConfig{Enabled: true},
@@ -144,4 +157,22 @@ func defaults() *AppConfig {
 			MaxMB: 10,
 		},
 	}
+}
+
+// LockWorkspaceData keeps the backend and offline backup from reading or
+// writing store files at the same time. The OS releases the lock on exit.
+// Leave the lock file in place so two processes cannot lock different files.
+func LockWorkspaceData(dir string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, ".noosphere-data.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockDataFile(lock); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("cannot lock project data directory %s; close other Noosphere instances or check file access: %w", dir, err)
+	}
+	return lock, nil
 }

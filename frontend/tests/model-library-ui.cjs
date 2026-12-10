@@ -66,7 +66,9 @@ async function main() {
       };
     });
     const page = await context.newPage();
-    await page.goto((process.env.QA_URL || 'http://127.0.0.1:1420/') + '#/model-hub');
+    const base = process.env.QA_URL || 'http://127.0.0.1:1420/';
+    await page.goto(base + '#/model-hub');
+    await page.waitForURL(base + '#/models/local');
     const button = (name) => page.getByRole('button', { name, exact: true });
     await button('导入 GGUF').click();
     await page.getByText('请选择或安装运行时。', { exact: false }).waitFor();
@@ -116,7 +118,7 @@ async function main() {
     await page.getByText('模型高级设置', { exact: true }).waitFor();
     await page.getByLabel('本地模型列表').getByRole('button', { name: /alpha/ }).waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => window.qa.authorized.length), 1);
-    await page.getByRole('navigation', { name: '模型导航' }).getByRole('link', { name: '高级管理' }).click();
+    await page.getByRole('navigation', { name: '模型导航' }).getByRole('link', { name: 'API 连接', exact: true }).click();
     await button('手动配置').click();
     const form = page.getByRole('form', { name: '新增模型接入' });
     await form.getByLabel('模型 ID', { exact: true }).fill('remote-model');

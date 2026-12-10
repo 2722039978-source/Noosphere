@@ -37,17 +37,17 @@ export function RuntimeManager({ library, required, busy, run, change }: Control
   const [installing, setInstalling] = useState(false);
   const open = required || actionsOpen;
   return <section aria-label="推理运行时" className="ns-library-runtime">
-    <Button size="sm" variant="ghost" aria-expanded={open} disabled={busy || required} title={required ? "此模型需要先配置运行时" : undefined} onClick={() => setActionsOpen(!actionsOpen)}><Cpu />推理运行时</Button>
-    {open && <div className="grid min-w-0 gap-2.5">
+    <Button size="sm" variant="ghost" aria-expanded={open} disabled={required} onClick={() => setActionsOpen(!actionsOpen)}><Cpu aria-hidden="true" />推理运行时</Button>
+    {open && <div className="grid min-w-0 gap-2">
       {library?.runtimes.map(runtime => <div key={runtime.id} className="ns-runtime-row">
-        <div><strong>{runtime.version || 'llama-server'}</strong><p className="min-w-0 break-all">{runtime.path}</p><small>{runtime.status === 'ready' ? runtime.devices.join(' · ') || '未报告加速设备' : runtime.status === 'changed' ? '程序已变化' : '程序缺失'}</small></div>
+        <div><strong>{runtime.version || 'llama-server'}</strong><p className="font-mono text-meta">{runtime.path}</p><small>{runtime.status === 'ready' ? runtime.devices.join(' · ') || '未报告加速设备' : runtime.status === 'changed' ? '程序已变化' : '程序缺失'}</small></div>
         {runtime.status === 'ready' && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
           await change({ action: 'diagnose_runtime', id: runtime.id });
         })}>检测设备</Button>}
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => { await change({ action: 'forget_runtime', id: runtime.id }); })}>撤销授权</Button>
       </div>)}
       {library?.candidates.filter(path => !library.runtimes.some(runtime => runtime.path === path && runtime.status === 'ready')).map(path =>
-        <div key={path} className="ns-runtime-row"><span className="min-w-0 break-all">{path}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => { await change({ action: 'authorize_runtime', path }); })}>授权此运行时</Button></div>)}
+        <div key={path} className="ns-runtime-row"><span className="font-mono text-meta">{path}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => { await change({ action: 'authorize_runtime', path }); })}>授权此运行时</Button></div>)}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(async () => {
           const [path] = await api.pickModelLibraryFiles('runtime');
@@ -58,8 +58,8 @@ export function RuntimeManager({ library, required, busy, run, change }: Control
           try { await change({ action: 'install_runtime', backend: backend || undefined }); } finally { setInstalling(false); }
         })}>{installing ? '正在安装…' : '安装官方运行时'}</Button>
       </div>
-      {!!library?.install_options?.length && <details className="ns-record-detail"><summary>安装选项</summary><div className="ns-detail-body">
-        <label className="ns-model-field">运行时构建<select className="ns-workspace-select" value={backend} disabled={busy} onChange={event => setBackend(event.target.value)}>
+      {!!library?.install_options?.length && <details className="ns-model-details"><summary>安装选项</summary><div className="px-3 pb-3">
+        <label className="ns-model-field">运行时构建<select className="ns-model-select" value={backend} disabled={busy} onChange={event => setBackend(event.target.value)}>
           <option value="">平台默认</option>{library.install_options.map(option => <option key={option.backend} value={option.backend}>
             {option.backend.toUpperCase()} · {(option.size / 1024 / 1024).toFixed(0)} MiB
           </option>)}
@@ -92,7 +92,6 @@ export function LibraryModelDetails({ model, library, busy, run, change, onForge
   });
   function save(event: FormEvent) {
     event.preventDefault();
-    if (!name.trim()) return;
     void run(async () => {
       await change({ action: 'configure', id: model.id, name: name.trim(), runtime_id: runtimeId || null,
         context: context ? Number(context) : null, gpu_layers: layers ? Number(layers) : null, device: device || null, projector: projector || null });
@@ -102,18 +101,18 @@ export function LibraryModelDetails({ model, library, busy, run, change, onForge
     <p className="text-xs text-text-2">{hardwareCapacity(model.size)} · {model.architecture || '架构未知'} · {libraryStatus[model.status]}</p>
     {model.fit && <p role="status" className="text-xs text-text-2">{model.fit === 'likely' ? '容量初估可容纳此模型，启动后验证。' : model.fit === 'tight' ? '容量可能不足，建议缩短上下文或选择更小的量化。' : '可用容量未知，启动后验证。'}</p>}
     {model.status.startsWith('file_') && <Button className="justify-self-start" size="sm" variant="outline" disabled={busy} onClick={() => void locate()}>重新定位…</Button>}
-    <details className="ns-record-detail" open={model.status === 'projector_missing' || undefined}><summary>模型高级设置</summary>
-      <div className="ns-detail-body grid gap-3">
+    <details className="ns-model-details" open={model.status === 'projector_missing' || undefined}><summary>模型高级设置</summary>
+      <div className="grid min-w-0 gap-3 px-3 pb-3">
         <p className="break-all text-xs text-text-3">{model.path}</p>
         <p className="text-xs text-text-2">建议上下文 {model.suggested_context.toLocaleString()} tokens{model.trained_context ? ' · 模型上限 ' + model.trained_context.toLocaleString() : ''}。{fit}</p>
         {host && <p className="text-xs text-text-2">{[host.os, host.arch, host.cpu, ram && '内存 ' + hardwareCapacity(ram), ...host.hardware?.gpus.map(gpu => gpu.model + (gpu.total_vram_bytes ? ' · ' + hardwareCapacity(gpu.total_vram_bytes) : '')) ?? []].filter(Boolean).join(' · ')}</p>}
         {environment.isError && <p className="text-xs text-text-2">{errMessage(environment.error)}</p>}
         <form className="grid gap-3" onSubmit={save}><fieldset disabled={busy} className="grid gap-3">
           <label className="ns-model-field">模型名称<Input required value={name} onChange={e => setName(e.target.value)} /></label>
-          <label className="ns-model-field">运行时<select className="ns-workspace-select" value={runtimeId} onChange={e => { setRuntimeId(e.target.value); setDevice(''); }}>
+          <label className="ns-model-field">运行时<select className="ns-model-select" value={runtimeId} onChange={e => { setRuntimeId(e.target.value); setDevice(''); }}>
             <option value="">自动选择已授权运行时</option>{library.runtimes.map(runtime => <option key={runtime.id} value={runtime.id}>{runtime.path}</option>)}
           </select></label>
-          <label className="ns-model-field">计算设备<select className="ns-workspace-select" value={device} onChange={e => setDevice(e.target.value)}>
+          <label className="ns-model-field">计算设备<select className="ns-model-select" value={device} onChange={e => setDevice(e.target.value)}>
             <option value="">运行时默认</option>{Array.from(new Set([...(runtime?.devices ?? []), ...(device ? [device] : [])])).map(id => <option key={id} value={id}>{id}</option>)}
           </select></label>
           {runtime?.device_details?.length ? <ul className="text-xs text-text-2">{runtime.device_details.map(info =>
@@ -128,7 +127,7 @@ export function LibraryModelDetails({ model, library, busy, run, change, onForge
             })}>选择投影器…</Button>
             {projector && <Button type="button" size="sm" variant="ghost" onClick={() => setProjector('')}>移除关联</Button>}</div>
           </div>
-          <Button size="sm" type="submit" disabled={!name.trim()} className="justify-self-end">保存模型设置</Button>
+          <Button size="sm" type="submit" className="justify-self-end">保存模型设置</Button>
         </fieldset></form>
         <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void locate()}>重新定位文件…</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setForget(!forget)}>移除模型记录</Button></div>

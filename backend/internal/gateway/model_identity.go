@@ -69,7 +69,7 @@ func (g *Gateway) syncDiscoveredModelMetadata(snapshot *ModelConfig, discovery p
 		}
 		features = ReportedFeatures{Vision: state("vision"), Tools: state("tools"), Reasoning: state("thinking")}
 	}
-	if family == "" && parameterSize == "" && quantization == "" && features == (ReportedFeatures{}) && snapshot.Metadata == nil {
+	if family == "" && parameterSize == "" && quantization == "" && features == (ReportedFeatures{}) && (g.config.Models[index].Metadata == nil || g.config.Models[index].Metadata.Features == (ReportedFeatures{})) {
 		return nil
 	}
 

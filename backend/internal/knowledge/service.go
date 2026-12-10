@@ -90,6 +90,9 @@ func New(m *workspaces.Manager, e *engine.Engine) *Service { return &Service{man
 func prefix(ws string) string                              { return "knowledge-" + ws + ":" }
 func (s *Service) records(ws string) map[string]Memory {
 	result := map[string]Memory{}
+	if s.eng == nil {
+		return result
+	}
 	for _, raw := range s.eng.Records(prefix(ws)) {
 		var m Memory
 		if json.Unmarshal(raw, &m) == nil && m.WorkspaceID == ws {

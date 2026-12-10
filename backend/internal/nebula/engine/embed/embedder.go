@@ -96,7 +96,9 @@ func (o *OpenAIEmbedder) EmbedContext(ctx context.Context, text string) ([]float
 	jsonBody, _ := json.Marshal(body)
 	url := o.baseURL + "/embeddings"
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(jsonBody))
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+o.apiKey)
 	resp, err := o.client.Do(req)
@@ -122,4 +124,72 @@ func (o *OpenAIEmbedder) Dim() int { return 1536 }
 
 func (o *OpenAIEmbedder) Identity() string {
 	return "openai:" + strings.TrimRight(o.baseURL, "/") + ":" + o.model
+}
+
+type OllamaEmbedder struct {
+	baseURL string
+	model   string
+	client  *http.Client
+}
+
+func NewOllamaEmbedder(baseURL, model string) *OllamaEmbedder {
+	if baseURL == "" {
+		baseURL = "http://localhost:11434/api"
+	}
+	if model == "" {
+		model = "nomic-embed-text"
+	}
+	return &OllamaEmbedder{
+		baseURL: baseURL,
+		model:   model,
+		client:  &http.Client{Timeout: 60 * time.Second},
+	}
+}
+
+func (o *OllamaEmbedder) Embed(text string) ([]float32, error) {
+	return o.EmbedContext(context.Background(), text)
+}
+
+func (o *OllamaEmbedder) Identity() string {
+	return "ollama:" + strings.TrimRight(o.baseURL, "/") + ":" + o.model
+}
+
+func (o *OllamaEmbedder) EmbedContext(ctx context.Context, text string) ([]float32, error) {
+	body := map[string]interface{}{
+		"model":  o.model,
+		"prompt": text,
+	}
+	jsonBody, _ := json.Marshal(body)
+	url := strings.TrimRight(o.baseURL, "/") + "/embeddings"
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(jsonBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := o.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("ollama embed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("ollama embed: HTTP %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Embedding []float32 `json:"embedding"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("ollama parse: %w", err)
+	}
+
+	if len(result.Embedding) == 0 {
+		return nil, fmt.Errorf("ollama: empty embedding")
+	}
+
+	return result.Embedding, nil
+}
+
+func (o *OllamaEmbedder) Dim() int {
+	return 768 // nomic-embed-text default dimension
 }

@@ -12,7 +12,7 @@ async function main() {
   await vite.listen();
   try {
     const { port } = vite.httpServer.address();
-    for (const script of ['tests/model-selection-ui.cjs', 'tests/local-model-switch-ui.cjs', 'tests/model-library-ui.cjs', 'tests/model-check-ui.cjs', 'tests/project-knowledge.cjs', '../scripts/agent-delivery-ui.cjs',
+    for (const script of ['tests/notebook-tasks-ui.cjs', 'tests/notebook-runtime-status.cjs', 'tests/notebook-model-space.cjs', 'tests/notebook-archive.cjs', 'tests/model-selection-ui.cjs', 'tests/local-model-switch-ui.cjs', 'tests/model-library-ui.cjs', 'tests/model-check-ui.cjs', 'tests/project-knowledge.cjs', '../scripts/agent-delivery-ui.cjs',
       'tests/chat-glass-ui.cjs', 'tests/refinement-ui.cjs', 'tests/modelops-navigation.cjs', 'tests/glass-contrast.cjs',
       'tests/window-drawers.cjs', 'tests/workbench-preferences.cjs', 'tests/archive-theme-ui.cjs',
       'tests/feature-intro.cjs', 'tests/archive-return.cjs', 'tests/workspace-handoff.cjs',

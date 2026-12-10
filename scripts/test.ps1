@@ -28,6 +28,9 @@ try {
   Invoke-NoosphereCommand $Go @('vet', './...') $Backend
   Invoke-NoosphereCommand $Go @('build', './...') $Backend
   Invoke-NoosphereCommand $Python @('-B', (Join-Path $PSScriptRoot 'verify-grammars.py')) $PythonSource
+  if (Get-ChildItem -LiteralPath $PythonSource -File -Filter 'test_*.py' | Select-Object -First 1) {
+    Invoke-NoosphereCommand $Python @('-m', 'unittest', 'discover', '-s', '.', '-p', 'test_*.py') $PythonSource
+  }
   if ($Browser) { Invoke-NoosphereCommand $Node @((Join-Path $PSScriptRoot 'verify-browser.cjs')) $Frontend }
   if ($Rust) {
     $env:NOOSPHERE_TEST_GO = $Go

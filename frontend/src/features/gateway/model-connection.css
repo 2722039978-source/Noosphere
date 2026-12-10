@@ -1,68 +1,45 @@
-.ns-model-connection { display: grid; gap: 14px; }
-.ns-model-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ns-model-list-heading h3 { color: var(--text-2); font-size: 13px; font-weight: 600; }
-.ns-model-list-heading > :only-child { margin-left: auto; }
-.ns-local-model-list { display: grid; gap: 8px; max-height: min(400px, 42vh); overflow: auto; overscroll-behavior: contain; padding: 2px; }
-.ns-local-model-list button {
+.ns-model-connection {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 11px;
-  min-height: 50px;
-  padding: 10px 14px;
-  border: 1px solid var(--border-soft);
-  border-radius: 10px;
-  background: var(--bg-app);
-  color: var(--text-1);
-  font-size: 14px;
-  text-align: left;
-  transition: background-color 160ms var(--ns-ease-out), border-color 160ms var(--ns-ease-out), transform 130ms var(--ns-ease-out), box-shadow 180ms var(--ns-ease-out);
-}
-.ns-local-model-list button > span { overflow-wrap: anywhere; font-weight: 500; }
-.ns-local-model-list button > svg { color: var(--module-accent, var(--brand)); }
-.ns-local-model-list button:hover:not(:disabled) {
-  background: var(--bg-elevated);
-  border-color: var(--border-strong);
-  box-shadow: var(--ns-shadow-soft);
-}
-.ns-local-model-list button[aria-pressed="true"] {
-  border-color: var(--module-accent, var(--brand));
-  background: color-mix(in srgb, var(--module-accent, var(--brand)) 11%, var(--bg-elevated));
-  box-shadow: inset 3px 0 0 var(--module-accent, var(--brand));
-}
-.ns-local-model-list button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.ns-local-model-list button:disabled { opacity: .65; }
-.ns-local-model-list small {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted-readable);
-  font-size: 12px;
-}
-.ns-local-model-list small::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--border-strong);
-}
-.ns-local-model-list small[data-online="true"] { color: var(--ok); font-weight: 550; }
-.ns-local-model-list small[data-online="true"]::before { background: var(--ok); }
-.ns-model-use { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--border-subtle); color: var(--text-2); font-size: 13px; }
-.ns-model-use-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 16px; }
-.ns-model-use-actions label { display: inline-flex; align-items: center; gap: 7px; margin-right: auto; font-size: 12.5px; }
-.ns-model-use-actions input[type="checkbox"] { accent-color: var(--brand); }
-.ns-model-field { display: grid; gap: 5px; color: var(--text-2); font-size: 12px; }
-.ns-model-connection-dialog { width: min(560px, calc(100vw - 28px)); max-width: min(560px, calc(100vw - 28px)); max-height: calc(100dvh - 48px); overflow-y: auto; }
-.ns-local-model-page { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; }
-.ns-local-model-wrap { max-width: 860px; }
-.ns-local-model-surface { padding: 24px 26px; }
-@media (max-width: 639px) {
-  .ns-local-model-surface { padding: 18px; }
+  min-width: 0;
+  gap: 16px;
 }
 
-.ns-library-runtime { display: grid; justify-items: start; gap: .5rem; }
+.ns-local-model-list {
+  display: grid;
+  max-height: min(400px, 42vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  border-block: 1px solid var(--border-soft);
+}
+.ns-local-model-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-ui);
+  text-align: left;
+}
+.ns-local-model-list button + button { border-top: 1px solid var(--border-soft); }
+.ns-local-model-list button > span { overflow-wrap: anywhere; }
+.ns-local-model-list button:hover:not(:disabled), .ns-local-model-list button[aria-pressed="true"] { background: var(--secondary); }
+.ns-local-model-list button[aria-pressed="true"] > span { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.ns-local-model-list button:disabled { opacity: .65; }
+.ns-local-model-list small { color: var(--text-3); font-size: var(--text-meta); }
+.ns-local-model-list small[data-online="true"] { color: var(--ok); }
+
+.ns-model-use { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border-soft); color: var(--text-2); font-size: var(--text-label); }
+.ns-model-use-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
+.ns-model-use-actions label { display: inline-flex; align-items: center; gap: 8px; margin-inline-end: auto; }
+.ns-model-field { display: grid; min-width: 0; gap: 4px; color: var(--text-2); font-size: var(--text-label); }
+.ns-model-select { width: 100%; min-width: 0; max-width: 100%; min-height: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg-input); padding: 4px 8px; color: var(--text-1); font-size: var(--text-ui); }
+.ns-model-details { min-width: 0; border: 1px solid var(--border-soft); border-radius: var(--radius-panel); background: var(--bg-panel); }
+.ns-model-details > summary { cursor: pointer; border-radius: var(--radius-control); padding: 8px 12px; font-size: var(--text-label); font-weight: 500; }
+.ns-model-connection-dialog { max-width: min(560px, calc(100vw - 32px)); }
+.ns-library-runtime { display: grid; min-width: 0; gap: 8px; justify-items: start; }
 .ns-library-runtime > div { width: 100%; }
-.ns-runtime-row { padding: 10px 12px; background: var(--bg-raised); border: 1px solid var(--border-soft); border-radius: 9px; font-size: 12px; overflow-wrap: anywhere; }
-.ns-runtime-row { display: flex; gap: .75rem; align-items: center; justify-content: space-between; }
+.ns-runtime-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: start; justify-content: space-between; overflow-wrap: anywhere; border-bottom: 1px solid var(--border-soft); padding-block: 8px; font-size: var(--text-label); }
 .ns-runtime-row p { color: var(--text-2); }

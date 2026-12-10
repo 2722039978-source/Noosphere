@@ -1,0 +1,120 @@
+@font-face {
+  font-family: MiSans;
+  src: url('/fonts/MiSans-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: MiSans;
+  src: url('/fonts/MiSans-Medium.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: MiSans;
+  src: url('/fonts/MiSans-Demibold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@layer base {
+  :root, .light, .dark {
+    color-scheme: var(--notebook-color-scheme);
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+    border-color: var(--border);
+  }
+
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+  }
+
+  html {
+    background: var(--bg-app);
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg-app);
+    color: var(--text-1);
+    font: var(--text-ui) / var(--text-ui--line-height) var(--font-sans);
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  small {
+    font-size: var(--text-meta);
+    line-height: var(--text-meta--line-height);
+  }
+
+  b, strong {
+    font-weight: 600;
+  }
+
+  svg.lucide {
+    width: 16px;
+    height: 16px;
+    stroke-width: 1.5;
+  }
+
+  button, a, input, textarea, select {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, [role='button'] {
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled), [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  input, textarea, [contenteditable='true'] {
+    user-select: text;
+  }
+
+  input:is([type='checkbox'], [type='radio'], [type='range']), progress {
+    accent-color: var(--text-1);
+  }
+
+  code, pre, kbd, samp {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+  }
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

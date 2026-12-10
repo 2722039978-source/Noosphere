@@ -1,14 +1,18 @@
-import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import Markdown from "react-markdown";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
-import "highlight.js/styles/github-dark.css";
 import { Check, Copy, Paperclip, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { CitationChip } from '@/components/workbench/CitationChip';
+import { splitProjectReferences } from './chat-backup';
 import { useChatStore, type ChatMessage } from "./chat-store";
 import { AgentTaskRecord } from '@/components/AgentTaskRecord';
-import { MessageEvidence } from './MessageEvidence';
+import { MessageEvidence, useOpenMessageCitation } from './MessageEvidence';
+import { addNotebookCitations, citationLabel, messageCitationIndex } from './message-citations';
+import './message-body.css';
 
 /** 从 ReactNode 提取纯文本 (代码复制用) */
 function nodeToText(node: ReactNode): string {
@@ -19,25 +23,21 @@ function nodeToText(node: ReactNode): string {
   return nodeToText(el?.props?.children);
 }
 
-function CopyText({ text, label }: { text: string; label: string }) {
-  const [feedback, setFeedback] = useState<'ok' | 'error'>();
-  const timer = useRef<ReturnType<typeof setTimeout>>();
-  const mounted = useRef(false);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(timer.current); }; }, []);
-  async function copy() {
-    let result: 'ok' | 'error' = 'ok';
-    try { await navigator.clipboard.writeText(text); } catch { result = 'error'; }
-    if (!mounted.current) return;
-    clearTimeout(timer.current);
-    setFeedback(result);
-    timer.current = setTimeout(() => setFeedback(undefined), 1800);
-  }
-  return <button type="button" aria-label={label} className="ns-message-action-btn" data-feedback={feedback} onClick={() => void copy()}>
-    {feedback === 'ok' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-    <span aria-live="polite">{feedback === 'ok' ? '已复制' : feedback === 'error' ? '复制失败，请手动复制' : label}</span>
-  </button>;
-}
-function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement>) {
+function CodeBlock({ children, node: _node, ...props }: ComponentProps<'pre'> & ExtraProps) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const resetCopy = useRef<ReturnType<typeof setTimeout>>();
+  const copy = useCallback(async () => {
+    clearTimeout(resetCopy.current);
+    try {
+      await navigator.clipboard.writeText(nodeToText(children));
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+    resetCopy.current = setTimeout(() => setCopyState('idle'), 1500);
+  }, [children]);
+  useEffect(() => () => clearTimeout(resetCopy.current), []);
+
   // children 是 <code className="hljs language-xxx">
   const codeEl = (Array.isArray(children) ? children[0] : children) as
     | { props?: { className?: string } }
@@ -45,65 +45,46 @@ function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement>)
   const lang = String(codeEl?.props?.className || "").match(/language-([\w-]+)/)?.[1] || "";
 
   return (
-    <div className="ns-chat-terminal group/code my-3.5 overflow-hidden">
-      <div className="flex items-center justify-between border-b border-border-subtle bg-bg-raised px-3.5 py-2">
-        <span className="font-mono text-[11px] tracking-[.08em] text-text-3 uppercase">
-          {lang || "code"}
-        </span>
-        <CopyText text={nodeToText(children)} label="复制代码" />
+    <div className="overflow-hidden rounded-panel border border-border-soft bg-bg-panel">
+      <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1">
+        {lang ? <span className="font-mono text-meta text-text-3">{lang}</span> : <span className="text-meta text-text-3">代码</span>}
+        <Button type="button" size="sm" variant="ghost" onClick={() => void copy()}
+          className={cn('text-label', copyState === 'failed' && 'text-signal')}>
+          {copyState === 'copied' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制'}
+        </Button>
       </div>
-      <pre {...props} className="overflow-x-auto p-4 text-[12.5px] leading-relaxed">
+      <pre {...props} className="overflow-x-auto p-4 font-mono text-ui text-text-1">
         {children}
       </pre>
     </div>
   );
 }
 
-function ExternalLink({ href, children }: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
-  const [error, setError] = useState('');
-  if (!href || !/^https?:\/\//i.test(href)) return <span>{children}</span>;
-  const open = async (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    if (event.type === 'auxclick' && event.button !== 1) return;
-    try {
-      const url = new URL(href);
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
-      if ('__TAURI_INTERNALS__' in window) {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('open_external_url', { url: url.href });
-      } else window.open(url.href, '_blank', 'noopener,noreferrer');
-    } catch { setError('无法打开此链接。'); }
-  };
-  return <><a href={href} target="_blank" rel="noopener noreferrer" onClick={open} onAuxClick={open} className="text-brand hover:underline">{children}</a>{error && <span role="status">{error}</span>}</>;
-}
-
-const markdownComponents = {
+const markdownComponents: Components = {
   pre: CodeBlock,
-  code: ({ className, children, ...props }: React.HTMLAttributes<HTMLElement> & { inline?: boolean }) => (
-    <code
-      className={cn(
-        !className?.includes("language-") &&
-          "rounded bg-secondary px-1.5 py-0.5 font-mono text-[0.85em] text-brand-bright",
-        className
-      )}
-      {...props}
-    >
+  code: ({ className, children, node: _node, ...props }) => (
+    <code className={cn("font-mono", className)} {...props}>
       {children}
     </code>
   ),
-  a: ExternalLink,
-  table: ({ children }: React.HTMLAttributes<HTMLTableElement>) => (
-    <div className="my-3 overflow-x-auto rounded-lg border border-border-subtle">
-      <table className="w-full text-sm">{children}</table>
+  a: ({ href, children, title }) => (
+    <a href={href} title={title} target="_blank" rel="noopener noreferrer" className="text-text-1 underline underline-offset-4">
+      {children}
+    </a>
+  ),
+  table: ({ children }) => (
+    <div className="overflow-x-auto rounded-panel border border-border-subtle">
+      <table className="w-full text-ui">{children}</table>
     </div>
   ),
-  th: ({ children }: React.ThHTMLAttributes<HTMLTableCellElement>) => (
-    <th className="border-b border-border-subtle bg-secondary/50 px-3 py-1.5 text-left font-medium">
+  th: ({ children, style }) => (
+    <th style={style} className="border-b border-border-subtle bg-secondary px-3 py-2 text-left font-medium">
       {children}
     </th>
   ),
-  td: ({ children }: React.TdHTMLAttributes<HTMLTableCellElement>) => (
-    <td className="border-b border-border-subtle px-3 py-1.5">{children}</td>
+  td: ({ children, style }) => (
+    <td style={style} className="border-b border-border-subtle px-3 py-2">{children}</td>
   ),
 };
 
@@ -136,6 +117,20 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
   const isUser = message.role === "user";
   const messageRef = useRef<HTMLDivElement>(null);
   const highlighted = highlightRequest !== undefined;
+  const settled = !message.streaming && message.status !== 'preparing' && message.status !== 'streaming';
+  const known = useMemo(() => messageCitationIndex(message.citations, workspaceId, message.evidenceSnapshotOnly),
+    [message.citations, workspaceId, message.evidenceSnapshotOnly]);
+  const openCitation = useOpenMessageCitation(message, workspaceId);
+  const citationEffects = useMemo(() => addNotebookCitations(known, settled), [known, settled]);
+  const components = useMemo<Components>(() => ({
+    ...markdownComponents,
+    button: ({ children, node }) => {
+      const id = node?.properties.dataCitationId;
+      const citation = typeof id === 'string' ? known.get(id) : undefined;
+      return citation ? <CitationChip label={citationLabel(citation)} title={citation.file || citation.title}
+        onOpen={trigger => openCitation(citation, trigger)} /> : <span>{children}</span>;
+    },
+  }), [known, openCitation]);
 
   // Runs after this lazy-loaded message is mounted; a new request also handles repeated clicks.
   useEffect(() => {
@@ -157,19 +152,21 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
     "data-search-match": highlighted ? "true" : undefined,
     "aria-label": highlighted ? "搜索命中的消息" : undefined,
   };
-  const highlightClass = highlighted && "bg-brand-dim ring-1 ring-inset ring-brand/40 outline-none";
+  const highlightClass = highlighted && "rounded-panel bg-secondary ring-1 ring-inset ring-border-strong";
 
   if (isUser) {
     return (
-      <div {...anchorProps} className={cn("ns-chat-message ns-chat-message-user", highlightClass)}>
-        <div className="ns-user-card">
-          <div className="ns-chat-message-label"><span>你的消息</span>{message.content && <CopyText text={message.content} label="复制消息" />}</div>
-          <div className="ns-message-body whitespace-pre-wrap text-text-1">
-            {message.content}
+      <div {...anchorProps} className={cn("min-w-0 py-2", highlightClass)}>
+        <div className="rounded-panel bg-secondary px-4 py-3">
+          <span className="sr-only">你的消息</span>
+          <div className="whitespace-pre-wrap text-answer text-text-1 wrap-anywhere">
+            {splitProjectReferences(message.content).map((part, index) => index % 2
+              ? <code key={index} className="inline rounded-control border border-border-soft bg-bg-panel px-1 font-mono text-label wrap-anywhere">{part.slice(2, -1)}</code>
+              : part)}
           </div>
-          {!!message.attachments?.length && <ul aria-label="消息附件" className="mt-2.5 flex flex-wrap gap-2 text-xs text-text-2">
-            {message.attachments.map(file => <li key={file.id} title={file.name} className="ns-msg-attachment-pill">
-              <Paperclip aria-hidden="true" className="size-3.5 shrink-0 text-brand" /><span className="truncate">{file.name}</span>
+          {!!message.attachments?.length && <ul aria-label="消息附件" className="mt-2 flex flex-wrap gap-2 text-label text-text-2">
+            {message.attachments.map(file => <li key={file.id} title={file.name} className="flex max-w-full items-center gap-1 rounded-control border border-border-soft bg-bg-panel px-2 py-1">
+              <Paperclip aria-hidden="true" className="size-4 shrink-0 stroke-[1.5]" /><span className="truncate">{file.name}</span>
             </li>)}
           </ul>}
         </div>
@@ -178,64 +175,50 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
   }
 
   return (
-    <div {...anchorProps} className={cn("group ns-chat-message ns-chat-message-assistant", message.streaming && "is-streaming", highlightClass)}>
-      <div className="min-w-0">
-        <div className="ns-chat-message-label">
-          <span className="ns-assistant-signature">
-            <i className="ns-assistant-dot" data-streaming={!!message.streaming} aria-hidden="true" />
-            Noosphere
-          </span>
-          {!!message.content && !message.streaming && <CopyText text={message.content} label="复制消息" />}
-          {!!message.contextCount && (
-            <Badge variant="info" className="text-[11px]">
-              {message.contextCount} 条参考依据
-            </Badge>
-          )}
+    <div {...anchorProps} className={cn("min-w-0 py-4", highlightClass)}>
+      <span className="sr-only">回答</span>
+      {message.reasoningContent && <details className="my-2 text-label text-text-2"><summary>思考过程{message.reasoningLastAt && message.reasoningStartedAt && <small> · 输出跨度 {Math.max(0, (message.reasoningLastAt - message.reasoningStartedAt) / 1000).toFixed(1)} 秒</small>}</summary><p className="whitespace-pre-wrap wrap-anywhere">{message.reasoningContent}</p></details>}
+      {(message.status === 'cancelled' || message.error) && (
+        <div className="mb-2 flex flex-wrap gap-2">
           {message.status === "cancelled" && <Badge variant="secondary">已停止</Badge>}
           {message.error && (
-            <Badge variant="err" className="text-[11px]">
+            <Badge variant="err" className="text-meta">
               {message.error}
             </Badge>
           )}
         </div>
+      )}
 
-        {message.reasoningContent && (
-          <details className="ns-chat-fold mb-3 text-xs text-text-2" data-live={message.streaming && !message.content}>
-            <summary className="cursor-pointer font-medium">思考过程{message.reasoningLastAt && message.reasoningStartedAt && <small>输出跨度 {Math.max(0, (message.reasoningLastAt - message.reasoningStartedAt) / 1000).toFixed(1)} 秒</small>}</summary>
-            <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words leading-relaxed">{message.reasoningContent}</div>
-          </details>
-        )}
-        <div className="ns-message-body text-text-1">
-          {message.content ? (
-            <MessageMarkdown text={message.content} streaming={!!message.streaming} />
-          ) : message.agentEngine === 2 && message.agentRunId ? null : (
-            <div className="ns-assistant-pending">
-              {message.streaming && <span className="ns-mini-orbit" aria-hidden="true"><i /><b /></span>}
-              <span>{message.streaming ? (message.agentProgress || (message.agentMode ? '正在准备 Agent 任务…' : '')) || (message.reasoningContent ? "正在思考…" : message.status === "preparing" ? "正在检索项目上下文…" : "等待首字输出…") : message.status === "cancelled" ? "已停止生成" : message.error ? "本次生成未完成，可重新尝试。" : "模型未返回内容。"}</span>
-            </div>
-          )}
+        {!message.content && !(message.agentEngine === 2 && message.agentRunId) && <p className="py-1 text-ui text-text-3">{message.streaming
+          ? (message.agentProgress || (message.agentMode ? '正在准备 Agent 任务…' : '')) || (message.status === 'preparing' ? '正在检索项目上下文…' : '等待首字输出…')
+          : message.status === 'cancelled' ? '已停止生成' : message.error ? '本次生成未完成，可重新尝试。' : '模型未返回内容。'}</p>}
+        {(message.content || (settled && known.size > 0)) && <div className="ns-answer-prose text-answer text-text-1">
+            {message.streaming ? <MessageMarkdown text={message.content} streaming /> : <Markdown
+              remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeHighlight, citationEffects]}
+              components={components}
+            >
+              {message.content}
+            </Markdown>}
           {message.streaming && message.content && (
-            <span className="ns-stream-caret" aria-hidden="true" />
+            <span className="inline-block h-4 w-0.5 bg-text-2 align-middle" aria-hidden="true" />
           )}
-        </div>
+        </div>}
 
-        {message.agentRunId && workspaceId && <AgentTaskRecord runId={message.agentRunId} workspaceId={workspaceId} expanded={message.agentEngine === 2} showAnswer={!message.content}
-          onAnswer={message.agentEngine === 2 && !message.content && sessionId ? answer => {
-            useChatStore.getState().updateMessage(sessionId, message.id, { content: answer, streaming: false, status: 'completed', error: undefined });
-          } : undefined} />}
+        {message.agentRunId && workspaceId && !message.evidenceSnapshotOnly && (
+          <AgentTaskRecord key={message.agentRunId} runId={message.agentRunId} workspaceId={workspaceId} showAnswer={!message.content} expanded={message.agentEngine === 2}
+            onAnswer={message.agentEngine === 2 && !message.content && sessionId ? answer => useChatStore.getState().updateMessage(sessionId, message.id, { content: answer, streaming: false, status: 'completed', error: undefined }) : undefined}
+            conversation={{ sessionId, sourceProjectPath: message.sourceProjectPath, observing: Boolean(message.streaming) }} />
+        )}
         <MessageEvidence message={message} workspaceId={workspaceId} sessionId={sessionId} />
         {!message.streaming && message.agentEngine !== 2 && onRegenerate && (
-          <div className="ns-message-actions mt-3 flex gap-1">
-            <button
-              onClick={onRegenerate}
-              className="ns-message-action-btn"
-            >
-              <RefreshCw size={12} aria-hidden="true" />
+          <div className="mt-2 flex gap-1">
+            <Button type="button" variant="ghost" size="sm" onClick={onRegenerate}>
+              <RefreshCw aria-hidden="true" />
               重新生成
-            </button>
+            </Button>
           </div>
         )}
-      </div>
     </div>
   );
 });

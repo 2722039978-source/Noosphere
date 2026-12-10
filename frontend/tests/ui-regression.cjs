@@ -95,9 +95,11 @@ if (require.main === module) (async () => {
     await check('stream survives route changes and final content replaces partial text', async () => {
       await send(page, '说明这个项目'); await page.waitForFunction(() => window.qa.runs.length === 1);
       await emit(page, 0, { token: '初始片段' }); await page.waitForTimeout(60);
-      await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: /工作台/ }).click();
+      const navigation = page.getByRole('navigation', { name: '主导航' });
+      await navigation.getByRole('link', { name: '资料', exact: true }).click();
+      await page.waitForURL(base + '#/chat/sources');
       await emit(page, 0, { token: '接着输出' }); await emit(page, 0, { done: true, status: 'completed', content: '最终完整回答，不重复。' });
-      await page.getByRole('link', { name: 'AI 对话', exact: true }).click();
+      await navigation.getByRole('link', { name: '对话', exact: true }).click();
       await waitStatus(page, 'completed'); assert.equal((await readStore(page))[0].messages.at(-1).content, '最终完整回答，不重复。');
     });
     await check('cancel flushes partial text and old callbacks cannot affect a new request', async () => {
@@ -112,7 +114,7 @@ if (require.main === module) (async () => {
     });
     await check('switching sessions keeps request ownership and source deletion cancels it', async () => {
       const source = (await readStore(page))[0]; await send(page, '跨会话生成'); await page.waitForFunction(() => window.qa.runs.length === 4);
-      await page.getByRole('button', { name: '新会话', exact: true }).click();
+      await page.getByRole('button', { name: '新建对话', exact: true }).click();
       await page.getByRole('button', { name: /返回生成中的会话/ }).waitFor();
       await page.getByRole('textbox', { name: '输入问题' }).fill('不应提交'); assert.ok(await page.getByRole('button', { name: '发送', exact: true }).isDisabled());
       await page.getByRole('button', { name: '删除会话 ' + source.title, exact: true }).click();
@@ -134,53 +136,95 @@ if (require.main === module) (async () => {
       await page.evaluate(async () => { const { useChatStore, flushChatPersistence } = await window.qa.store(); const store = useChatStore.getState(); store.appendMessage(store.activeId, { id: 'interrupted-fixture', role: 'assistant', content: '重启前的片段', streaming: true, createdAt: Date.now() }); await flushChatPersistence(); });
       await page.reload(); await waitStatus(page, 'interrupted'); assert.equal(await page.evaluate(() => window.qa.runs.length), 0);
     });
-    await check('desktop archive selection, keyboard controls, and real module links', async () => {
-      await page.goto(base + '#/home'); await page.locator('.ns-full-scene[data-loaded="true"]').waitFor();
-      await page.locator('.ns-boot').waitFor({ state: 'hidden' });
-      await page.locator('.ns-return-stage[data-phase="idle"]').waitFor();
-      await page.getByRole('button', { name: '下一个档案' }).focus(); await page.keyboard.press('Enter');
-      await page.locator('.ns-file-title h1').filter({ hasText: 'CodeLens' }).waitFor();
-      assert.equal(await page.locator('.ns-archive-module-nav button').count(), 5);
-      await page.getByRole('button', { name: '上一个档案' }).click();
-      await page.getByRole('heading', {name:'AI 对话',exact:true}).waitFor();
-      await page.getByRole('button', { name: '选择CodeLens', exact:true }).click();
-      await page.screenshot({ path: path.join(output, 'rhine-home-desktop.png'), animations: 'disabled' });
-      await page.getByRole('link', {name:/进入CodeLens/}).click(); await page.waitForURL('**/#/codelens'); await page.getByRole('heading', { name: 'CodeLens', exact: true }).waitFor(); assert.equal(await page.locator('canvas').count(), 0);
+    await check('desktop project selection opens a workspace and reaches Sources by keyboard', async () => {
+      const startup = await createContext(browser, { width: 1440, height: 960 });
+      try {
+        await startup.addInitScript(() => {
+          window.qa.workspaces.push({ ...window.qa.workspaces[0], id: 'archive-second', name: '第二项目', project_path: 'fixture-second' });
+        });
+        const board = await startup.newPage();
+        await board.goto(base + '#/home');
+        const projects = board.getByRole('list', { name: '最近项目', exact: true });
+        const first = projects.getByRole('button', { name: /^本地工作区/ });
+        const second = projects.getByRole('button', { name: /^第二项目/ });
+        await first.focus();
+        await first.press('ArrowDown');
+        assert.equal(await second.getAttribute('aria-pressed'), 'true');
+        assert.equal(await second.evaluate(element => element === document.activeElement), true);
+        await board.screenshot({ path: path.join(output, 'rhine-home-desktop.png'), animations: 'disabled' });
+        await second.press('Enter');
+        await board.waitForURL(base + '#/chat');
+        await board.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();
+        const sidebar = board.getByRole('complementary', { name: '项目与会话', exact: true });
+        await sidebar.getByRole('button', { name: '切换项目：第二项目', exact: true }).waitFor();
+        await sidebar.getByRole('link', { name: '资料', exact: true }).press('Enter');
+        await board.waitForURL(base + '#/chat/sources');
+        await board.locator('main h1').waitFor();
+        assert.equal(await board.locator('canvas').count(), 0);
+        await board.keyboard.press('Control+Shift+O');
+        await board.waitForURL(base + '#/home');
+        await projects.waitFor();
+      } finally { await startup.close(); }
     });
-    const phoneContext = await createContext(browser, { width: 390, height: 844 }); const phone = await phoneContext.newPage();
-    await check('seven routes fit both desktop and phone without document overflow', async () => {
-      for (const route of ['home', 'chat', 'codelens', 'nebula', 'devops', 'gateway', 'settings']) {
+    const phoneContext = await createContext(browser, { width: 390, height: 844 });
+    await phoneContext.addInitScript(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = async (command, payload) => {
+        if (command === 'model_engineering' && payload.request.operation === 'list_models') return { models: [], next_cursor: '' };
+        if (command === 'model_engineering' && payload.request.operation === 'environment') return { environment: null };
+        return invoke(command, payload);
+      };
+    });
+    const phone = await phoneContext.newPage();
+    await check('project and application routes fit desktop and phone without document overflow', async () => {
+      for (const route of ['home', 'chat', 'chat/tasks', 'chat/sources', 'chat/memory', 'models/status', 'models/local', 'settings']) {
         for (const target of [page, phone]) {
           await target.goto(base + '#/' + route); await target.locator('main h1').waitFor();
           assert.ok(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${route} document overflow`);
           assert.equal(await target.locator('vite-error-overlay').count(), 0);
         }
       }
-      await phone.goto(base + '#/home'); await phone.locator('.ns-static-orbits').waitFor(); assert.equal(await phone.locator('canvas').count(), 0);
+      await phone.goto(base + '#/home'); await phone.getByRole('list', { name: '最近项目' }).waitFor(); assert.equal(await phone.locator('canvas').count(), 0);
       await phone.screenshot({ path: path.join(output, 'rhine-home-mobile.png'), animations: 'disabled' });
       await phone.goto(base + '#/chat'); await phone.getByRole('textbox', { name: '输入问题' }).waitFor();
       await phone.screenshot({ path: path.join(output, 'rhine-chat-mobile.png'), animations: 'disabled' });
     });
     await check('mobile menus, default model picker, and compose remain usable', async () => {
-      await phone.getByRole('button', { name: '打开主导航' }).click(); const dialog = phone.getByRole('dialog', { name: '主导航' });
-      await dialog.getByRole('link', { name: /Gateway/ }).click(); await dialog.waitFor({ state: 'hidden' });
-      await phone.getByRole('button', { name: '添加模型', exact: true }).click(); await phone.getByPlaceholder('显示名称', { exact: true }).fill('仅界面检查');
+      const openProjectMenu = phone.getByRole('button', { name: '打开项目与会话', exact: true });
+      const projectMenu = phone.getByRole('dialog', { name: '项目与会话', exact: true });
+      await openProjectMenu.click();
+      await projectMenu.getByRole('link', { name: '模型', exact: true }).click();
+      await projectMenu.waitFor({ state: 'hidden' });
+      await phone.getByRole('button', { name: '打开模型导航', exact: true }).click();
+      const modelMenu = phone.getByRole('dialog', { name: '模型导航', exact: true });
+      await modelMenu.getByRole('link', { name: 'API 连接', exact: true }).click();
+      await modelMenu.waitFor({ state: 'hidden' });
+      await phone.waitForURL(base + '#/models/api');
+      await phone.getByRole('button', { name: '手动配置', exact: true }).click();
+      await phone.getByLabel('显示名称', { exact: true }).fill('仅界面检查');
       assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await phone.goto(base + '#/chat'); await phone.getByRole('combobox').click(); await phone.getByRole('option', { name: '测试模型', exact: true }).click();
-      await phone.getByRole('button', { name: '打开会话历史' }).click(); await phone.getByRole('dialog', { name: '会话历史' }).getByRole('button', { name: '新会话', exact: true }).click();
-      await phone.getByRole('dialog').waitFor({ state: 'hidden' }); await send(phone, '手机停止检查'); await phone.getByRole('button', { name: '停止生成' }).click(); await waitStatus(phone, 'cancelled');
+      await phone.goto(base + '#/chat'); await phone.getByRole('combobox', { name: '选择对话模型' }).click(); await phone.getByRole('option', { name: /^测试模型/ }).click();
+      await openProjectMenu.click(); await projectMenu.getByRole('button', { name: '新建对话', exact: true }).click();
+      await projectMenu.waitFor({ state: 'hidden' }); await send(phone, '手机停止检查'); await phone.getByRole('button', { name: '停止生成' }).click(); await waitStatus(phone, 'cancelled');
     });
-    await check('reduced-motion desktop uses the static archive', async () => {
-      const reduced = await createContext(browser, { width: 1440, height: 960 }, true, 'reduce'); const rp = await reduced.newPage(); await rp.goto(base + '#/home'); await rp.locator('.ns-static-orbits').waitFor(); assert.equal(await rp.locator('canvas').count(), 0); await reduced.close();
+    await check('reduced-motion desktop can open a project without waiting for the archive scene', async () => {
+      const reduced = await createContext(browser, { width: 1440, height: 960 }, true, 'reduce');
+      try {
+        const rp = await reduced.newPage(); await rp.goto(base + '#/home');
+        await rp.getByRole('list', { name: '最近项目' }).getByRole('button', { name: /^本地工作区/ }).press('Enter');
+        await rp.waitForURL(base + '#/chat');
+        await rp.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();
+        assert.equal(await rp.locator('canvas').count(), 0);
+      } finally { await reduced.close(); }
     });
     await check('dark theme persists and the native minimum viewport remains usable', async () => {
-      await page.goto(base + '#/settings'); await page.getByRole('button', { name: '深色模式', exact: true }).click();
+      await page.goto(base + '#/settings'); await page.getByRole('button', { name: '切换深色', exact: true }).click();
       await page.reload(); assert.ok(await page.locator('html').evaluate(el => el.classList.contains('dark')));
       await page.setViewportSize({ width: 900, height: 600 }); await page.goto(base + '#/chat'); await page.getByRole('textbox', { name: '输入问题' }).waitFor();
       const box = await page.getByRole('textbox', { name: '输入问题' }).boundingBox(); assert.ok(box.y + box.height < 600);
       await page.screenshot({ path: path.join(output, 'rhine-chat-dark.png'), animations: 'disabled' });
     });
-    await check('backup export and validated import merge into durable conversations', async () => {
+    await check('backup export and validated import preserve durable conversations in an isolated workspace', async () => {
       await page.goto(base + '#/settings');
       const downloadPromise = page.waitForEvent('download');
       await page.getByRole('button', {name:'导出会话',exact:true}).click();
@@ -188,19 +232,26 @@ if (require.main === module) (async () => {
       assert.equal(exported.format, 'noosphere-chat-backup'); assert.ok(exported.state.sessions.length);
       const imported = {format:'noosphere-chat-backup',version:1,state:{sessions:[{id:'import-fixture',title:'导入会话夹具',modelId:'',createdAt:1,updatedAt:1,messages:[]}],activeId:'import-fixture'}};
       await page.getByLabel('选择会话备份').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))});
-      await page.getByText('会话已合并并保存。',{exact:true}).waitFor();
+      await page.getByText('会话已保存到 1 个导入工作区。请重新绑定项目目录和默认模型。',{exact:true}).waitFor();
       await page.reload();
       await page.waitForFunction(async () => (await window.qa.store()).useChatStore.getState().sessions.some(s=>s.id==='import-fixture'));
+      const restored = (await readStore(page)).find(session => session.id === 'import-fixture');
+      assert.ok(restored.workspaceId && restored.workspaceId !== 'local');
       await page.screenshot({path:path.join(output,'hardening-backup.png'),animations:'disabled'});
     });
     await check('diagnostic Agent renders tool trace from desktop bridge result', async () => {
-      await page.goto(base + '#/devops');
+      await page.goto(base + '#/models/status');
+      await page.getByRole('link', { name: '诊断工具', exact: true }).click();
       await page.getByLabel('诊断问题').fill('检查 Spooler 服务');
       await page.getByRole('button',{name:'开始诊断',exact:true}).click();
       await page.getByText('夹具诊断：Spooler 运行正常。',{exact:true}).waitFor();
       await page.locator('summary').filter({hasText:'service_status'}).click();
       await page.getByText('RUNNING',{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,'hardening-diagnostic.png'),animations:'disabled'});
+      await page.getByRole('link', {name:'查看任务记录', exact:true}).press('Enter');
+      await page.waitForURL('**/#/chat/tasks?task=*');
+      const timeline = page.getByRole('region', {name:'任务时间线'});
+      await timeline.getByText('夹具诊断：Spooler 运行正常。', {exact:true}).waitFor();
     });
     await check('browser reports no runtime errors', async () => assert.deepEqual(errors, []));
     fs.writeFileSync(path.join(output, 'ui-regression-results.json'), JSON.stringify({ passed: passed.length, checks: passed, errors }, null, 2));

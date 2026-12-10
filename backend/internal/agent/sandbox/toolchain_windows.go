@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,8 +13,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -245,6 +248,86 @@ func toolchainEnv(group, target string) []string {
 	return nil
 }
 
+// A crash or external cleanup may leave an occupied generation without a
+// complete marker. Preserve it and try the next sibling. Never rename over a
+// published directory: another backend process may be executing from it.
+func cacheGeneration(ctx context.Context, base, key string) (path string, ready bool, err error) {
+	for i := 0; ; i++ {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		path = base
+		if i > 0 {
+			path += ".g" + strconv.Itoa(i)
+		}
+		st, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !st.IsDir() || st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			continue
+		}
+		marker := filepath.Join(path, ".ready")
+		st, err = os.Lstat(marker)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !st.Mode().IsRegular() || st.Size() != int64(len(key)) {
+			continue
+		}
+		data, err := os.ReadFile(marker)
+		if err != nil {
+			return "", false, err
+		}
+		if string(data) == key {
+			return path, true, nil
+		}
+	}
+}
+
+// MoveFile (without REPLACE_EXISTING) publishes the complete tree atomically.
+// If another process wins the same name, re-check its marker before reusing it.
+func publishCache(ctx context.Context, building, base, key string) (string, error) {
+	defer os.RemoveAll(building)
+	src, err := windows.UTF16PtrFromString(building)
+	if err != nil {
+		return "", err
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for delay := 10 * time.Millisecond; ; delay = min(delay*2, 160*time.Millisecond) {
+		dst, ready, err := cacheGeneration(ctx, base, key)
+		if err != nil || ready {
+			return dst, err
+		}
+		target, err := windows.UTF16PtrFromString(dst)
+		if err != nil {
+			return "", err
+		}
+		if err = windows.MoveFile(src, target); err == nil {
+			return dst, nil
+		}
+		if _, probe := os.Lstat(dst); probe == nil {
+			continue
+		} else if !errors.Is(probe, fs.ErrNotExist) {
+			return "", probe
+		}
+		if !(errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)) || time.Now().After(deadline) {
+			return "", fmt.Errorf("publish cache %s: %w", dst, err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
 // Copy only the executable distribution into a versioned read-only cache (or per-run
 // fallback if named capabilities are unavailable), never exposing host ACLs or user caches.
 func privateToolchain(ctx context.Context, name, exe, dir, cacheDir string, roSID *windows.SID) (string, []string, bool, error) {
@@ -272,14 +355,20 @@ func privateToolchain(ctx context.Context, name, exe, dir, cacheDir string, roSI
 			fp := fmt.Sprintf("%x", sha256.Sum256([]byte(keyInput)))[:24]
 			cacheBase := resolveCacheBase(cacheDir)
 			finalDir := filepath.Join(cacheBase, group+"-"+fp)
-			readyMarker := filepath.Join(finalDir, ".ready")
-			if _, e := os.Stat(readyMarker); e == nil {
-				return filepath.Join(finalDir, filepath.FromSlash(relative)), toolchainEnv(group, finalDir), true, nil
+			reusable := func(target string) (string, []string, bool, error) {
+				return filepath.Join(target, filepath.FromSlash(relative)), toolchainEnv(group, target), true, nil
+			}
+			if target, ready, e := cacheGeneration(ctx, finalDir, keyInput); e != nil {
+				return "", nil, false, e
+			} else if ready {
+				return reusable(target)
 			}
 			toolchainCacheMu.Lock()
 			defer toolchainCacheMu.Unlock()
-			if _, e := os.Stat(readyMarker); e == nil {
-				return filepath.Join(finalDir, filepath.FromSlash(relative)), toolchainEnv(group, finalDir), true, nil
+			if target, ready, e := cacheGeneration(ctx, finalDir, keyInput); e != nil {
+				return "", nil, false, e
+			} else if ready {
+				return reusable(target)
 			}
 			if e := os.MkdirAll(cacheBase, 0700); e != nil {
 				return "", nil, false, e
@@ -302,13 +391,11 @@ func privateToolchain(ctx context.Context, name, exe, dir, cacheDir string, roSI
 				_ = os.RemoveAll(building)
 				return "", nil, false, e
 			}
-			if e := os.Rename(building, finalDir); e != nil {
-				_ = os.RemoveAll(building)
-				if _, readyErr := os.Stat(readyMarker); readyErr != nil {
-					return "", nil, false, e
-				}
+			target, e := publishCache(ctx, building, finalDir, keyInput)
+			if e != nil {
+				return "", nil, false, e
 			}
-			return filepath.Join(finalDir, filepath.FromSlash(relative)), toolchainEnv(group, finalDir), true, nil
+			return reusable(target)
 		}
 	}
 	target := filepath.Join(dir, "tools")
@@ -517,14 +604,13 @@ func ensureCachedNodeModules(ctx context.Context, srcProjectDir, srcNM, cacheDir
 	fp := nodeModulesFingerprint(srcProjectDir, srcNM)
 	cacheBase := resolveCacheBase(cacheDir)
 	finalDir := filepath.Join(cacheBase, "nm-"+fp)
-	readyMarker := filepath.Join(finalDir, ".ready")
-	if _, e := os.Stat(readyMarker); e == nil {
-		return finalDir, nil
+	if target, ready, e := cacheGeneration(ctx, finalDir, fp); e != nil || ready {
+		return target, e
 	}
 	toolchainCacheMu.Lock()
 	defer toolchainCacheMu.Unlock()
-	if _, e := os.Stat(readyMarker); e == nil {
-		return finalDir, nil
+	if target, ready, e := cacheGeneration(ctx, finalDir, fp); e != nil || ready {
+		return target, e
 	}
 	if e := os.MkdirAll(cacheBase, 0700); e != nil {
 		return "", e
@@ -537,13 +623,19 @@ func ensureCachedNodeModules(ctx context.Context, srcProjectDir, srcNM, cacheDir
 	var totalFiles int
 	walkErr := filepath.WalkDir(srcNM, func(path string, entry fs.DirEntry, e error) error {
 		if e != nil {
-			return nil
+			return e
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		rel, e := filepath.Rel(srcNM, path)
 		if e != nil || rel == "." {
+			return e
+		}
+		if strings.EqualFold(rel, ".ready") {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
@@ -566,7 +658,7 @@ func ensureCachedNodeModules(ctx context.Context, srcProjectDir, srcNM, cacheDir
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			return nil
+			return infoErr
 		}
 		totalBytes += info.Size()
 		if totalBytes > 1<<30 {
@@ -574,12 +666,12 @@ func ensureCachedNodeModules(ctx context.Context, srcProjectDir, srcNM, cacheDir
 		}
 		in, openErr := os.Open(path)
 		if openErr != nil {
-			return nil
+			return openErr
 		}
 		defer in.Close()
 		out, createErr := os.OpenFile(filepath.Join(building, rel), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if createErr != nil {
-			return nil
+			return createErr
 		}
 		_, cpErr := io.Copy(out, in)
 		closeErr := out.Close()
@@ -600,11 +692,5 @@ func ensureCachedNodeModules(ctx context.Context, srcProjectDir, srcNM, cacheDir
 		_ = os.RemoveAll(building)
 		return "", e
 	}
-	if e := os.Rename(building, finalDir); e != nil {
-		_ = os.RemoveAll(building)
-		if _, readyErr := os.Stat(readyMarker); readyErr != nil {
-			return "", e
-		}
-	}
-	return finalDir, nil
+	return publishCache(ctx, building, finalDir, fp)
 }

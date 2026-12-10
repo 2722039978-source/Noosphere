@@ -10,6 +10,10 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  // The lazy runtime status view uses Progress before Vite sees it in the entry scan.
+  optimizeDeps: {
+    include: ["@radix-ui/react-progress"],
+  },
   clearScreen: false,
   server: {
     port: 1420,

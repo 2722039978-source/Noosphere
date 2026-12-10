@@ -70,32 +70,29 @@ func bootstrapWithParent(cfg *config.AppConfig, parent context.Context) *App {
 	gw := gateway.New(cfg.Gateway.ConfigPath)
 	lc.SetState("gateway", core.StateRunning)
 
-	// Nebula (memory engine)
-	eng := initNebula(cfg, lc, mux, gw)
-
-	// DevOps (system agent)
+	app := &App{Config: cfg, Lifecycle: lc, Gateway: gw, Mux: mux}
+	app.startupCtx, app.startupCancel = context.WithCancel(parent)
+	eng := initNebula(app)
+	app.Engine = eng
 	initDevOps(cfg, lc, mux, eng, gw)
 
-	// CodeLens (code analysis) — non-blocking, worker starts in background
-	app := &App{
-		Config:    cfg,
-		Lifecycle: lc,
-		Gateway:   gw,
-		Engine:    eng,
-		Mux:       mux,
+	dataDir, err := filepath.Abs(cfg.WorkspaceDataDir())
+	var manager *workspaces.Manager
+	if err == nil {
+		initCodeLens(cfg, lc, mux, &app.CodeLens, eng, app, dataDir)
+		manager, err = workspaces.Open(filepath.Join(dataDir, "workspace.sqlite"))
+	} else if cfg.Modules.CodeLens.Enabled {
+		lc.SetError("codelens", err)
+		registerUnavailable(mux, errors.CatCodeLens, "CodeLens data directory unavailable", "/api/v1/codelens/")
 	}
-	app.startupCtx, app.startupCancel = context.WithCancel(parent)
-	dataDir := cfg.WorkspaceDataDir()
-	initCodeLens(cfg, lc, mux, &app.CodeLens, eng, app, dataDir)
-	manager, err := workspaces.Open(filepath.Join(dataDir, "workspace.sqlite"))
 	if err != nil {
 		lc.SetError("workspaces", err)
-		unavailable := func(w http.ResponseWriter, r *http.Request) {
-			errors.WriteHTTP(w, r, errors.New(errors.ErrUnavailable, errors.CatSystem, "workspace storage unavailable"))
-		}
-		mux.HandleFunc("/api/workspaces", unavailable)
-		mux.HandleFunc("/api/workspaces/", unavailable)
-		mux.HandleFunc("/api/runs/", unavailable)
+		log.Printf("[workspaces] storage unavailable: %v", err)
+		registerUnavailable(mux, errors.CatSystem, "workspace storage unavailable",
+			"/api/workspaces", "/api/workspaces/", "/api/runs/", "/api/chat-attachments/",
+			"/api/model-lab/", "/api/model-ops/", "/api/agent/toolpack", "/api/agent/render-pack",
+			"/api/v1/codelens/trace", "/api/v1/codelens/source", "/api/v1/codelens/project-search",
+			"/api/v1/codelens/artifacts", "/api/v1/codelens/artifacts/")
 	} else {
 		app.Workspaces = manager
 		gw.SetWorkspaceManager(manager)
@@ -138,16 +135,30 @@ func bootstrapWithParent(cfg *config.AppConfig, parent context.Context) *App {
 	return app
 }
 
-func initNebula(cfg *config.AppConfig, lc *core.Lifecycle, mux *http.ServeMux, gw *gateway.Gateway) *engine.Engine {
+func registerUnavailable(mux *http.ServeMux, category errors.Category, message string, patterns ...string) {
+	for _, pattern := range patterns {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			errors.WriteHTTP(w, r, errors.New(errors.ErrUnavailable, category, message))
+		})
+	}
+}
+
+func initNebula(app *App) *engine.Engine {
+	cfg, lc, mux := app.Config, app.Lifecycle, app.Mux
 	if !cfg.Modules.Nebula.Enabled {
 		return nil
 	}
 
 	lc.SetState("nebula", core.StateStarting)
-	eng, err := engine.Open(engine.DefaultOptions(cfg.Modules.Nebula.DataDir))
+	opts := engine.DefaultOptions(cfg.Modules.Nebula.DataDir)
+	if dim := cfg.Modules.Nebula.Embedding.Dim; dim > 0 {
+		opts.EmbedDim = dim
+	}
+	eng, err := engine.Open(opts)
 	if err != nil {
 		log.Printf("[nebula] engine open error: %v", err)
 		lc.SetError("nebula", err)
+		registerUnavailable(mux, errors.CatNebula, "Nebula storage unavailable", "/api/v1/stats", "/api/v1/sessions", "/api/v1/sessions/")
 		return nil
 	}
 
@@ -155,19 +166,32 @@ func initNebula(cfg *config.AppConfig, lc *core.Lifecycle, mux *http.ServeMux, g
 	ns.RegisterRoutes(mux)
 	lc.SetState("nebula", core.StateRunning)
 
-	if cfg.Modules.Nebula.Embedding.Provider == "openai" {
+	switch provider := strings.ToLower(strings.TrimSpace(cfg.Modules.Nebula.Embedding.Provider)); provider {
+	case "mock", "":
+	case "ollama", "openai":
 		// The lexical engine is already usable; remote cache rebuild must not
 		// delay HTTP readiness past the desktop watchdog's startup deadline.
-		go initNebulaEmbedding(cfg, eng, gw)
+		app.startupWG.Add(1)
+		go func() {
+			defer app.startupWG.Done()
+			initNebulaEmbedding(app.startupCtx, cfg.Modules.Nebula.Embedding, provider, eng, app.Gateway)
+		}()
+	default:
+		log.Printf("[nebula] unknown embedding provider %q; using mock embedder", provider)
 	}
 
 	return eng
 }
 
-func initNebulaEmbedding(cfg *config.AppConfig, eng *engine.Engine, gw *gateway.Gateway) {
-	apiKey := cfg.Modules.Nebula.Embedding.APIKey
-	baseURL := cfg.Modules.Nebula.Embedding.BaseURL
-	model := cfg.Modules.Nebula.Embedding.Model
+func initNebulaEmbedding(ctx context.Context, cfg config.EmbeddingConfig, provider string, eng *engine.Engine, gw *gateway.Gateway) {
+	apiKey, baseURL, model := cfg.APIKey, cfg.BaseURL, cfg.Model
+	if provider == "ollama" {
+		emb := embed.NewOllamaEmbedder(baseURL, model)
+		if err := eng.SetEmbedderContext(ctx, emb); err != nil {
+			log.Printf("[nebula] Ollama embedding rebuild failed: %v", err)
+		}
+		return
+	}
 
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
@@ -192,7 +216,7 @@ func initNebulaEmbedding(cfg *config.AppConfig, eng *engine.Engine, gw *gateway.
 
 	if apiKey != "" {
 		emb := embed.NewOpenAIEmbedder(baseURL, apiKey, model)
-		if err := eng.SetEmbedder(emb); err != nil {
+		if err := eng.SetEmbedderContext(ctx, emb); err != nil {
 			log.Printf("[nebula] embedding rebuild failed; retaining lexical embedder: %v", err)
 			return
 		}
@@ -357,4 +381,76 @@ func superviseCodeLens(ctx context.Context, lc *core.Lifecycle, current *atomic.
 		lc.SetError("codelens", err)
 	}
 	return nil
+}
+
+// Resolve environments relative to installed resources, never the writable data
+// directory or the shell's working directory. Explicit user settings take priority.
+func resolveCodeLensPython(configured string, scripts []string) [][]string {
+	if configured != "" && configured != "python" {
+		return [][]string{{configured}}
+	}
+	if bundled := os.Getenv("NOOSPHERE_CODELENS_PYTHON"); filepath.IsAbs(bundled) {
+		return [][]string{{filepath.Clean(bundled)}}
+	}
+	var commands [][]string
+	seen := make(map[string]bool)
+	for _, script := range scripts {
+		root := filepath.Dir(filepath.Dir(script))
+		roots := []string{root, filepath.Dir(root)}
+		if filepath.Base(root) == "python" {
+			roots = append(roots, filepath.Dir(filepath.Dir(root)))
+		}
+		for _, root := range roots {
+			for _, env := range []string{".venv", filepath.Join(".local", "venv")} {
+				for _, binary := range []string{filepath.Join("Scripts", "python.exe"), filepath.Join("bin", "python")} {
+					candidate := filepath.Clean(filepath.Join(root, env, binary))
+					if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && !seen[candidate] {
+						commands = append(commands, []string{candidate})
+						seen[candidate] = true
+					}
+				}
+			}
+		}
+	}
+	return append(commands, []string{"python"}, []string{"python3"}, []string{"py", "-3"})
+}
+
+func resolveManagedCodeLensPython(bundled string) ([][]string, error) {
+	if !filepath.IsAbs(bundled) {
+		return nil, fmt.Errorf("bundled CodeLens runtime is missing; reinstall the complete application")
+	}
+	if info, err := os.Stat(bundled); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("bundled CodeLens runtime is not a readable file: %s", bundled)
+	}
+	return [][]string{{filepath.Clean(bundled)}}, nil
+}
+
+func resolveCodeLensScripts(explicit, workingDir, executable string) ([]string, error) {
+	if explicit != "" {
+		if !filepath.IsAbs(explicit) {
+			return nil, fmt.Errorf("NOOSPHERE_CODELENS_SCRIPT must be an absolute path")
+		}
+		if info, err := os.Stat(explicit); err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("CodeLens script is missing: %s", explicit)
+		}
+		return []string{filepath.Clean(explicit)}, nil
+	}
+	candidates := []string{
+		filepath.Join(workingDir, "codelens-python", "main.py"),
+		filepath.Join(workingDir, "python", "codelens", "main.py"),
+		filepath.Join(filepath.Dir(executable), "..", "codelens-python", "main.py"),
+	}
+	var scripts []string
+	seen := make(map[string]bool)
+	for _, candidate := range candidates {
+		candidate = filepath.Clean(candidate)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && !seen[candidate] {
+			scripts = append(scripts, candidate)
+			seen[candidate] = true
+		}
+	}
+	if len(scripts) == 0 {
+		return nil, fmt.Errorf("CodeLens resources are missing; reinstall the complete application")
+	}
+	return scripts, nil
 }

@@ -1,7 +1,35 @@
-import type { Release, ReleaseState } from '@/lib/model-engineering-types';
-import { STAGES } from './presentation';
-export function StageTimeline({ release }: { release:Release }) {
- const index=STAGES.indexOf((release.state==='PAUSED'?release.paused_from:release.state) as typeof STAGES[number]);
- return <><ol className="ns-release-stages" aria-label="模拟灰度阶段">{STAGES.map((state,i)=><li key={state} aria-current={release.state===state?'step':undefined} data-done={index>=i}><span>{i+1}</span><strong>{state}</strong><small>{state==='PROMOTED'?'100% 模拟分配':state.startsWith('CANARY_')?`${state.slice(7)}% 模拟分配`:state==='SHADOW'?'候选输出不服务用户':'准备与离线证据'}</small></li>)}</ol>
- {!STAGES.includes(release.state as ReleaseState & typeof STAGES[number])&&<p className="ns-lab-notice">当前状态：{release.state}{release.paused_from?` · 暂停前 ${release.paused_from}`:''}。{release.state==='ROLLED_BACK'?'候选新请求分配已关闭，保留原稳定基线与审计。':''}</p>}</>;
+import type { Release } from '@/lib/model-engineering-types';
+import { releaseStateLabel, STAGES } from './presentation';
+
+type Stage = typeof STAGES[number];
+
+const stageDetails: Record<Stage, string> = {
+  DRAFT: '准备发布与离线证据',
+  OFFLINE_EVAL: '核对已保存的评测',
+  SHADOW: '记录候选演练输出',
+  CANARY_5: '模拟分配 5%',
+  CANARY_25: '模拟分配 25%',
+  CANARY_50: '模拟分配 50%',
+  PROMOTED: '模拟分配 100%',
+};
+
+export function StageTimeline({ release }: { release: Release }) {
+  const position = (release.state === 'PAUSED' ? release.paused_from : release.state) as Stage;
+  const index = STAGES.indexOf(position);
+  return <div className="grid gap-2">
+    <ol aria-label="模拟灰度阶段" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+      {STAGES.map((state, stageIndex) => (
+        <li key={state} aria-current={release.state === state ? 'step' : undefined} data-done={index >= stageIndex}
+          className="grid min-w-0 gap-1 border-l border-border-soft pl-2 text-meta text-text-3 data-[done=true]:border-border-strong aria-[current=step]:bg-secondary">
+          <strong className="text-label font-medium text-text-1">{releaseStateLabel(state)}</strong>
+          <span>{stageDetails[state]}</span>
+        </li>
+      ))}
+    </ol>
+    {!STAGES.includes(release.state as Stage) && <p className="text-label text-text-2">
+      {releaseStateLabel(release.state)}
+      {release.paused_from && ' · 暂停前 ' + releaseStateLabel(release.paused_from)}
+      {release.state === 'ROLLED_BACK' && ' · 已恢复稳定版本，审计记录可查看。'}
+    </p>}
+  </div>;
 }

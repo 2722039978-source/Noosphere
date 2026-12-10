@@ -175,13 +175,39 @@ func Open(ctx context.Context, stateDir, runID, root, binding string) (*Draft, e
 	if err = staged.save(&journal{Schema: 1, Root: root, RootID: rid, Binding: binding, Status: "draft", Base: base}); err != nil {
 		return nil, err
 	}
-	if err = os.Rename(tmp, d.state); err != nil {
+	if err = publishNewDraft(ctx, tmp, d.state); err != nil {
 		return nil, err
 	}
 	if err = syncPath(stateDir); err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// On Windows a short-lived handle on the staging tree can prevent its rename
+// even after all of our handles are closed. Only retry a sharing/access error
+// while the destination is absent. Never merge into a partial or existing run.
+func publishNewDraft(ctx context.Context, staging, dest string) error {
+	deadline := time.Now().Add(2 * time.Second)
+	for delay := 10 * time.Millisecond; ; delay = min(delay*2, 160*time.Millisecond) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(dest); err == nil {
+			return fmt.Errorf("draft already exists: %w", fs.ErrExist)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		err := os.Rename(staging, dest)
+		if err == nil || !retryDraftRename(err) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }
 
 // All processes using the same application state take the same project lock.
@@ -513,5 +539,75 @@ func (d *Draft) Delete(ctx context.Context, name string) error {
 		}
 		defer p.Close()
 		return p.Remove(path.Base(name))
+	})
+}
+
+// Some real projects contain many gigabytes of explicitly ignored build and
+// distribution output. Read only literal directory rules from the root
+// .gitignore. File patterns never exclude untracked source or working edits.
+// Keep directories with a negation below them to avoid losing included files.
+func baselineFilters(ctx context.Context, root *os.Root) map[string]bool {
+	rules := map[string]bool{}
+	var keep []string
+	b := &byteRange{limit: 256 << 10}
+	v, err := inspect(ctx, root, ".gitignore", b)
+	if err != nil || v.Size > 256<<10 || v.Hash == "" {
+		return rules
+	}
+	for _, line := range strings.Split(string(b.data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if strings.HasPrefix(line, "!") {
+			keep = append(keep, strings.Trim(strings.TrimPrefix(line, "!"), "/"))
+			continue
+		}
+		if !strings.HasSuffix(line, "/") || strings.HasPrefix(line, "#") || strings.ContainsAny(line, "*?[\\") {
+			continue
+		}
+		p := strings.Trim(line, "/")
+		if fs.ValidPath(p) && p != "." && eligible(p) {
+			rules[p] = true
+		}
+	}
+	for p := range rules {
+		for _, n := range keep {
+			if n == p || strings.HasPrefix(n, p+"/") || strings.ContainsAny(n, "*?[") {
+				delete(rules, p)
+				break
+			}
+		}
+	}
+	return rules
+}
+
+// Move renames a verified file in the private draft. Draft tools hold the same
+// project lock and native commands must have exited before the next tool runs.
+func (d *Draft) Move(ctx context.Context, oldPath, newPath, expectedHash string) error {
+	if oldPath == newPath || !eligible(oldPath) || !eligible(newPath) || !digestRE.MatchString(expectedHash) {
+		return fmt.Errorf("invalid move")
+	}
+	return d.withDraft(ctx, true, func(r *os.Root) error {
+		src, err := inspect(ctx, r, oldPath, nil)
+		if err != nil {
+			return err
+		}
+		if src.Hash != expectedHash {
+			return fmt.Errorf("source revision changed: %s", oldPath)
+		}
+		dest, err := inspect(ctx, r, newPath, nil)
+		if err != nil {
+			return err
+		}
+		if dest.Hash != "" {
+			return fmt.Errorf("destination already exists: %s", newPath)
+		}
+		if err = makeParents(r, newPath); err != nil {
+			return err
+		}
+		p, err := parentAt(r, newPath)
+		if err != nil {
+			return err
+		}
+		p.Close()
+		return r.Rename(oldPath, newPath)
 	})
 }

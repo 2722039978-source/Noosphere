@@ -30,3 +30,7 @@ func tryLock(f *os.File) (bool, error) {
 }
 
 func syncDirectory(_ *os.File) error { return nil }
+
+func retryDraftRename(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}

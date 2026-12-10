@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/noosphere/backend/internal/agent/contract"
 	"github.com/noosphere/backend/internal/attachmentfile"
@@ -150,15 +151,25 @@ func terminal(s string) bool {
 	return s == "completed" || s == "failed" || s == "cancelled" || s == "interrupted"
 }
 func bounded(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
+	if n <= 0 {
+		return ""
 	}
-	return s
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func Open(path string) (*Manager, error) {
 	if path == "" {
 		return nil, fmt.Errorf("%w: database path required", ErrInvalid)
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace database: %w", err)
 	}
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return nil, e
@@ -559,37 +570,56 @@ func (m *Manager) FindReferencedRun(workspaceID, kind string, reference TaskRefe
 	return m.run(id)
 }
 func (m *Manager) Runs(id string) ([]Run, error) {
-	return m.runs(id, false)
+	out, _, err := m.runsPage(id, false, 100, "")
+	return out, err
 }
 
-func (m *Manager) runs(id string, tasksOnly bool) ([]Run, error) {
+func (m *Manager) runsPage(id string, tasksOnly bool, limit int, cursor string) ([]Run, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, ErrClosed
+		return nil, "", ErrClosed
 	}
 	if _, e := m.workspace(id); e != nil {
-		return nil, e
+		return nil, "", e
 	}
-	// Poll metadata only. Full results remain available through Run(id).
-	rows, e := m.db.Query(`SELECT json_remove(CAST(body AS TEXT),'$.result','$.goal') FROM runs WHERE workspace_id=? AND (?=0 OR json_extract(CAST(body AS TEXT),'$.kind')<>'chat') ORDER BY created_at DESC,rowid DESC LIMIT 100`, id, tasksOnly)
+	// Use the same timestamp and rowid ordering as the legacy list. Bind the cursor to its workspace and filter.
+	query := `SELECT json_remove(CAST(body AS TEXT),'$.result','$.goal') FROM runs WHERE workspace_id=? AND (?=0 OR json_extract(CAST(body AS TEXT),'$.kind')<>'chat')`
+	args := []any{id, tasksOnly}
+	if cursor != "" {
+		var stamp string
+		var row int64
+		err := m.db.QueryRow(`SELECT created_at,rowid FROM runs WHERE id=? AND workspace_id=? AND (?=0 OR json_extract(CAST(body AS TEXT),'$.kind')<>'chat')`, cursor, id, tasksOnly).Scan(&stamp, &row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, "", ErrInvalid
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		query += " AND (created_at,rowid)<(?,?)"
+		args = append(args, stamp, row)
+	}
+	rows, e := m.db.Query(query+" ORDER BY created_at DESC,rowid DESC LIMIT ?", append(args, limit+1)...)
 	if e != nil {
-		return nil, e
+		return nil, "", e
 	}
 	defer rows.Close()
 	out := []Run{}
 	for rows.Next() {
+		if len(out) == limit {
+			return out, out[len(out)-1].ID, nil
+		}
 		var b []byte
-		var r Run
+		var run Run
 		if e = rows.Scan(&b); e != nil {
-			return nil, e
+			return nil, "", e
 		}
-		if e = json.Unmarshal(b, &r); e != nil {
-			return nil, e
+		if e = json.Unmarshal(b, &run); e != nil {
+			return nil, "", e
 		}
-		out = append(out, r)
+		out = append(out, run)
 	}
-	return out, rows.Err()
+	return out, "", rows.Err()
 }
 func (m *Manager) Events(id string, after int64) ([]Event, error) {
 	m.mu.Lock()

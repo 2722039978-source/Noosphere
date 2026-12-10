@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/noosphere/backend/internal/devops/agent"
@@ -16,12 +17,12 @@ func NewHandler(a *agent.Agent) *Handler {
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/v1/devops/status", h.handleStatus)
-	mux.HandleFunc("/api/v1/devops/metrics", h.handleMetrics)
-	mux.HandleFunc("/api/v1/devops/diagnose", h.handleDiagnose)
-	mux.HandleFunc("/api/v1/devops/tools", h.handleTools)
-	mux.HandleFunc("/api/v1/devops/tools/execute", h.handleToolExecute)
-	mux.HandleFunc("/api/v1/devops/loop", h.handleLoop)
+	mux.HandleFunc("GET /api/v1/devops/status", h.handleStatus)
+	mux.HandleFunc("GET /api/v1/devops/metrics", h.handleMetrics)
+	mux.HandleFunc("POST /api/v1/devops/diagnose", h.handleDiagnose)
+	mux.HandleFunc("GET /api/v1/devops/tools", h.handleTools)
+	mux.HandleFunc("POST /api/v1/devops/tools/execute", h.handleToolExecute)
+	mux.HandleFunc("POST /api/v1/devops/loop", h.handleLoop)
 }
 
 func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -43,18 +44,18 @@ func (h *Handler) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleDiagnose(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
 	var req struct {
 		Issue string `json:"issue"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
 	if req.Issue == "" {
 		req.Issue = "general system check"
 	}
-	result := h.agent.Diagnose(req.Issue)
+	result := h.agent.DiagnoseContext(r.Context(), req.Issue)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -67,10 +68,6 @@ func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleToolExecute(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
 	var req struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
@@ -91,10 +88,6 @@ func (h *Handler) handleToolExecute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleLoop(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
 	var req struct {
 		Issue       string `json:"issue"`
 		MaxSteps    int    `json:"max_steps"`

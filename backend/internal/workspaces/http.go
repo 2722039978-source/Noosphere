@@ -87,12 +87,26 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
 		respond(w, http.StatusOK, item)
 	})
 	mux.HandleFunc("GET /api/workspaces/{id}/runs", func(w http.ResponseWriter, r *http.Request) {
-		items, e := m.runs(r.PathValue("id"), r.URL.Query().Get("tasks_only") == "true")
+		q := r.URL.Query()
+		limit := 100
+		if q.Has("limit") {
+			n, err := strconv.Atoi(q.Get("limit"))
+			if err != nil || n < 1 || n > 100 {
+				respondError(w, ErrInvalid)
+				return
+			}
+			limit = n
+		}
+		items, next, e := m.runsPage(r.PathValue("id"), q.Get("tasks_only") == "true", limit, q.Get("cursor"))
 		if e != nil {
 			respondError(w, e)
 			return
 		}
-		respond(w, 200, map[string]any{"runs": items})
+		reply := map[string]any{"runs": items}
+		if next != "" && (q.Has("limit") || q.Has("cursor")) {
+			reply["next_cursor"] = next
+		}
+		respond(w, 200, reply)
 	})
 	mux.HandleFunc("POST /api/workspaces/{id}/runs", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {

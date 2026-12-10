@@ -19,28 +19,112 @@ func registerModelEngineeringRoutes(mux *http.ServeMux, lab *modellab.Service, o
 	ops.RegisterRoutes(mux, manager)
 }
 
-// registerRoutes wires every API endpoint onto the mux.
-// Go 1.22+ method+path patterns give per-endpoint 404/405 semantics for free.
+// registerRoutes registers health and gateway handlers.
+// 路由总表（包括子模块注册的端点与 CodeLens 代理）。
 //
-// 路由总表 — 全项目端点唯一权威声明处:
-//
-//	GET    /health                          统一健康检查
-//	GET    /api/gateway/health              Gateway 健康
-//	POST   /api/gateway/reload              重载 models.yaml
-//	GET    /api/gateway/models              模型列表
-//	POST   /api/gateway/models              添加/更新模型
-//	DELETE /api/gateway/models/{id}         删除模型
-//	POST   /api/gateway/models/{id}/test    连通性测试
-//	POST   /api/gateway/chat                非流式对话
-//	POST   /api/gateway/chat/stream         流式对话 (SSE)
-//	GET    /api/gateway/stats               调用统计
-//	GET    /api/gateway/logs                调用日志
-//	GET    /api/v1/stats                    Nebula 统计
-//	GET    /api/v1/sessions                 会话列表
-//	POST   /api/v1/sessions                 创建会话
-//	*      /api/v1/sessions/{id}/...        会话内操作 (nebula)
-//	*      /api/v1/devops/*                 运维端点 (devops)
-//	*      /api/v1/codelens/*               代码分析 (代理至 Python)
+//	GET /api/agent/render-pack
+//	POST /api/agent/render-pack
+//	GET /api/agent/toolpack
+//	POST /api/agent/toolpack
+//	POST /api/chat-attachments/delete-session
+//	POST /api/chat-attachments/discard
+//	POST /api/chat-attachments/prepare
+//	POST /api/chat-attachments/stage
+//	POST /api/gateway/chat
+//	POST /api/gateway/chat/stream
+//	GET /api/gateway/health
+//	GET /api/gateway/logs
+//	GET /api/gateway/models
+//	POST /api/gateway/models
+//	POST /api/gateway/models/probe
+//	DELETE /api/gateway/models/{id}
+//	POST /api/gateway/models/{id}/test
+//	POST /api/gateway/reload
+//	GET /api/gateway/selection
+//	POST /api/gateway/selection
+//	GET /api/gateway/stats
+//	GET /api/model-lab/datasets
+//	POST /api/model-lab/discovery
+//	GET /api/model-lab/environment
+//	GET /api/model-lab/models
+//	POST /api/model-lab/models
+//	GET /api/model-lab/profiles
+//	POST /api/model-lab/profiles
+//	GET /api/model-ops/policies
+//	GET /api/runs/{id}
+//	POST /api/runs/{id}/cancel
+//	GET /api/runs/{id}/events
+//	POST /api/v1/codelens/analyze/file
+//	POST /api/v1/codelens/artifacts
+//	GET /api/v1/codelens/artifacts/{id}
+//	POST /api/v1/codelens/call-chain/{name...}
+//	POST /api/v1/codelens/graph
+//	GET /api/v1/codelens/health
+//	POST /api/v1/codelens/impact/{name...}
+//	POST /api/v1/codelens/index
+//	POST /api/v1/codelens/project-search
+//	POST /api/v1/codelens/search
+//	POST /api/v1/codelens/source
+//	POST /api/v1/codelens/trace
+//	POST /api/v1/devops/diagnose
+//	POST /api/v1/devops/loop
+//	GET /api/v1/devops/metrics
+//	GET /api/v1/devops/status
+//	GET /api/v1/devops/tools
+//	POST /api/v1/devops/tools/execute
+//	GET /api/v1/sessions
+//	POST /api/v1/sessions
+//	DELETE /api/v1/sessions/{id}
+//	POST /api/v1/sessions/{id}/memories
+//	DELETE /api/v1/sessions/{id}/memories/{memory}
+//	GET /api/v1/sessions/{id}/memories/{memory}
+//	POST /api/v1/sessions/{id}/search
+//	GET /api/v1/stats
+//	GET /api/workspaces
+//	POST /api/workspaces
+//	POST /api/workspaces/open
+//	POST /api/workspaces/{id}/context
+//	GET /api/workspaces/{id}/knowledge
+//	POST /api/workspaces/{id}/knowledge
+//	POST /api/workspaces/{id}/knowledge/{memory}/delete
+//	POST /api/workspaces/{id}/knowledge/{memory}/suggest
+//	GET /api/workspaces/{id}/runs
+//	POST /api/workspaces/{id}/runs
+//	POST /api/workspaces/{workspace}/actions/{id}
+//	GET /api/workspaces/{workspace}/agent-grant
+//	POST /api/workspaces/{workspace}/agent-grant
+//	GET /api/workspaces/{workspace}/runs/{run}/actions
+//	GET /api/workspaces/{workspace}/runs/{run}/artifacts/{artifact}
+//	POST /api/workspaces/{workspace}/runs/{run}/control
+//	GET /api/workspaces/{workspace}/runs/{run}/delivery
+//	GET /api/workspaces/{ws}/datasets
+//	POST /api/workspaces/{ws}/datasets
+//	GET /api/workspaces/{ws}/datasets/{id}
+//	POST /api/workspaces/{ws}/datasets/{id}/archive
+//	GET /api/workspaces/{ws}/evaluations
+//	POST /api/workspaces/{ws}/evaluations
+//	POST /api/workspaces/{ws}/evaluations/preparation
+//	GET /api/workspaces/{ws}/evaluations/{id}
+//	GET /api/workspaces/{ws}/evaluations/{id}/cases/{case}
+//	POST /api/workspaces/{ws}/evaluations/{id}/commands
+//	GET /api/workspaces/{ws}/live-canaries
+//	POST /api/workspaces/{ws}/live-canaries
+//	GET /api/workspaces/{ws}/live-canaries/{id}
+//	POST /api/workspaces/{ws}/live-canaries/{id}/commands
+//	GET /api/workspaces/{ws}/live-canaries/{id}/events
+//	POST /api/workspaces/{ws}/live-canaries/{id}/feedback
+//	GET /api/workspaces/{ws}/live-canaries/{id}/requests
+//	POST /api/workspaces/{ws}/live-canaries/{id}/requests
+//	GET /api/workspaces/{ws}/live-canaries/{id}/requests/{request}
+//	GET /api/workspaces/{ws}/releases
+//	POST /api/workspaces/{ws}/releases
+//	GET /api/workspaces/{ws}/releases/{id}
+//	POST /api/workspaces/{ws}/releases/{id}/commands
+//	GET /api/workspaces/{ws}/releases/{id}/events
+//	POST /api/workspaces/{ws}/releases/{id}/preview
+//	POST /api/workspaces/{ws}/releases/{id}/simulation
+//	GET /api/workspaces/{ws}/reports/{id}
+//	GET /health
 func registerRoutes(mux *http.ServeMux, lc *core.Lifecycle, gw *gateway.Gateway) {
 	// ---- health ----
 	mux.HandleFunc("GET /health", healthHandler(lc))

@@ -662,3 +662,27 @@ func TestReenableAndEvictModel(t *testing.T) {
 		t.Fatal("wrong provider eviction", rec.Code)
 	}
 }
+func TestPublicModelValidationAndIdempotentDelete(t *testing.T) {
+	g, _, _ := publicSelectionGateway(t)
+	for _, body := range []string{`{"id":"  ","name":" ","provider":"ollama","model_name":"m"}`, `{"id":"m","provider":" ","model_name":"m"}`, `{"id":"m","provider":"ollama","model_name":" "}`} {
+		w := httptest.NewRecorder()
+		g.HandleAddModel(w, httptest.NewRequest("POST", "/api/gateway/models", strings.NewReader(body)))
+		if w.Code != 400 {
+			t.Fatalf("invalid model accepted: %d %s", w.Code, w.Body.String())
+		}
+	}
+	w := httptest.NewRecorder()
+	g.HandleAddModel(w, httptest.NewRequest("POST", "/api/gateway/models", strings.NewReader(`{"id":"  ","name":"fallback","provider":"ollama","model_name":"m"}`)))
+	if w.Code != 201 || g.findModel("fallback") == nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	prev := g.config
+	g.configPath = filepath.Join(t.TempDir(), "missing", "models.yaml")
+	req := httptest.NewRequest("DELETE", "/api/gateway/models/absent", nil)
+	req.SetPathValue("id", "absent")
+	w = httptest.NewRecorder()
+	g.HandleDeleteModel(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deleted":"absent"`) || prev != g.config {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

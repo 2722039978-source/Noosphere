@@ -34,7 +34,7 @@ const DialogOverlay = React.forwardRef<
     ref={ref}
     data-slot="dialog-overlay"
     className={cn(
-      "fixed inset-x-0 bottom-0 top-[var(--ns-titlebar-h)] z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "fixed inset-0 z-50 bg-dialog-overlay",
       className
     )}
     {...props}
@@ -45,30 +45,25 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 function DialogContent({
   className,
   children,
-  placement = "center",
-  onInteractOutside,
+  container,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content> & { placement?: "center" | "right" }) {
+}: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  container?: React.ComponentProps<typeof DialogPrimitive.Portal>["container"];
+}) {
   return (
-    <DialogPortal data-slot="dialog-portal">
+    <DialogPortal container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
-        data-placement={placement}
-        onInteractOutside={event => {
-          if (event.target instanceof Element && event.target.closest(".ns-desktop-controls")) event.preventDefault();
-          onInteractOutside?.(event);
-        }}
         className={cn(
-          "bg-popover fixed z-50 grid gap-4 rounded-2xl p-6 shadow-pop",
-          placement === "center" && "top-[50%] left-[50%] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] duration-200 sm:max-w-lg data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-panel border border-border-soft bg-popover p-6 text-text-1 shadow-pop",
           className
         )}
         {...props}
       >
         {children}
-        <DialogPrimitive.Close className="ring-offset-background focus:ring-ring absolute top-2 right-2 inline-flex size-10 items-center justify-center rounded-[8px] opacity-60 transition-opacity hover:bg-secondary hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
-          <X />
+        <DialogPrimitive.Close className="absolute top-2 right-2 inline-flex size-8 items-center justify-center rounded-control text-text-2 hover:bg-secondary hover:text-text-1">
+          <X aria-hidden="true" className="size-4" strokeWidth={1.5} />
           <span className="sr-only">关闭</span>
         </DialogPrimitive.Close>
       </DialogPrimitive.Content>
@@ -80,7 +75,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2 text-center sm:text-left", className)}
+      className={cn("flex flex-col gap-2 pr-8", className)}
       {...props}
     />
   );
@@ -96,18 +91,17 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function DialogTitle({
-  className,
-  ...props
-}: React.ComponentProps<typeof DialogPrimitive.Title>) {
-  return (
-    <DialogPrimitive.Title
-      data-slot="dialog-title"
-      className={cn("text-lg leading-snug font-semibold", className)}
-      {...props}
-    />
-  );
-}
+const DialogTitle = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Title>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>>(
+  function DialogTitle({ className, ...props }, ref) {
+    return (
+      <DialogPrimitive.Title
+        ref={ref}
+        data-slot="dialog-title"
+        className={cn("text-view font-semibold", className)}
+        {...props}
+      />
+    );
+  });
 
 function DialogDescription({
   className,
@@ -116,7 +110,7 @@ function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn("text-ui text-text-2", className)}
       {...props}
     />
   );

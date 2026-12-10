@@ -50,7 +50,9 @@ func OpenLSM(dir string) (*LSM, error) {
 	}
 	if err := l.replayWAL(); err != nil {
 		l.wal.Close()
-		for _, sst := range l.sstables { sst.Close() }
+		for _, sst := range l.sstables {
+			sst.Close()
+		}
 		return nil, err
 	}
 	go l.periodicFlush()
@@ -200,7 +202,9 @@ func (l *LSM) flush() {
 	if len(l.sstables) > 5 {
 		go l.compact()
 	}
-	if err := l.truncateWAL(); err != nil { log.Printf("[lsm] WAL retirement error (SST retained): %v", err) }
+	if err := l.truncateWAL(); err != nil {
+		log.Printf("[lsm] WAL retirement error (SST retained): %v", err)
+	}
 }
 
 func (l *LSM) compact() {
@@ -335,8 +339,13 @@ func (l *LSM) replayWAL() error {
 	var offset int64
 	partial := false
 	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		if i := bytes.IndexByte(data, '\n'); i >= 0 { return i+1, data[:i], nil }
-		if atEOF && len(data) > 0 { partial = true; return len(data), nil, nil }
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			partial = true
+			return len(data), nil, nil
+		}
 		return 0, nil, nil
 	})
 	for scanner.Scan() {
@@ -361,14 +370,20 @@ func (l *LSM) replayWAL() error {
 		}
 		offset += int64(len(scanner.Bytes()) + 1)
 	}
-	if err := scanner.Err(); err != nil { return fmt.Errorf("read WAL: %w", err) }
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read WAL: %w", err)
+	}
 	if partial {
 		// Only complete newline-terminated records are acknowledged. Remove a
 		// torn, uncommitted suffix before any later append can be acknowledged.
 		f.Close()
 		l.wal.Close()
-		if err := os.Truncate(filepath.Join(l.dir, "nebula.wal"), offset); err != nil { return err }
-		if err := l.openWAL(); err != nil { return err }
+		if err := os.Truncate(filepath.Join(l.dir, "nebula.wal"), offset); err != nil {
+			return err
+		}
+		if err := l.openWAL(); err != nil {
+			return err
+		}
 		return l.wal.Sync()
 	}
 	return nil
@@ -379,9 +394,15 @@ func (l *LSM) truncateWAL() error {
 		l.wal.Close()
 	}
 	walPath := filepath.Join(l.dir, "nebula.wal")
-	if err := os.Truncate(walPath, 0); err != nil { return err }
-	if err := l.openWAL(); err != nil { return err }
-	if err := l.wal.Sync(); err != nil { return err }
+	if err := os.Truncate(walPath, 0); err != nil {
+		return err
+	}
+	if err := l.openWAL(); err != nil {
+		return err
+	}
+	if err := l.wal.Sync(); err != nil {
+		return err
+	}
 	l.stats.WalEntries = 0
 	return nil
 }

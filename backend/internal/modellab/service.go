@@ -457,8 +457,14 @@ func validateFrozen(d *Dataset, ref CaseRef, c FrozenContext) error {
 	if err != nil {
 		return err
 	}
+	if c.Public.CodeLensVersion == "0.8.0" {
+		var health codelens.HealthEvidence
+		if err := json.Unmarshal(c.HealthResponse, &health); err != nil || health.Version != c.Public.CodeLensVersion || health.Status != "ok" || health.Service != "codelens" || health.Parser != "tree-sitter" {
+			return identityError("INSUFFICIENT_EVIDENCE", "frozen CodeLens health differs from public evidence")
+		}
+	}
 	pub, _ := json.Marshal(c.Public)
-	if c.DatasetHash != d.Revision().ContentHash || c.CaseHash != e.CaseHash || c.ContextHash != digest(pub) || c.PromptHash != digest([]byte(c.Prompt)) || c.Prompt != buildPrompt(e, c.Public) || c.PromptTemplateHash != d.Revision().PromptTemplateHash || c.Public.HostFixtureHash != e.FixtureHash || c.AnalysisResponseHash != digest(c.AnalysisResponse) || c.HealthResponseHash != digest(c.HealthResponse) || c.Public.CodeLensVersion != "0.6.0" {
+	if c.DatasetHash != d.Revision().ContentHash || c.CaseHash != e.CaseHash || c.ContextHash != digest(pub) || c.PromptHash != digest([]byte(c.Prompt)) || c.Prompt != buildPrompt(e, c.Public) || c.PromptTemplateHash != d.Revision().PromptTemplateHash || c.Public.HostFixtureHash != e.FixtureHash || c.AnalysisResponseHash != digest(c.AnalysisResponse) || c.HealthResponseHash != digest(c.HealthResponse) || !supportedCodeLensVersion(c.Public.CodeLensVersion) {
 		return identityError("INSUFFICIENT_EVIDENCE", "frozen CodeLens or prompt evidence mismatch")
 	}
 	return nil

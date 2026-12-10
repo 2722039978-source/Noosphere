@@ -301,13 +301,21 @@ def exercise(exe, base, mock, withdraw=False, native=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--backend', required=True, type=Path)
-    exe = parser.parse_args().backend.resolve(strict=True)
+    parser.add_argument('--backend', type=Path, help='Use an existing backend binary (default: build the current checkout)')
+    backend = parser.parse_args().backend
     with ThreadingHTTPServer(('127.0.0.1', 0), ScriptedModel) as model, tempfile.TemporaryDirectory(prefix='noosphere-delivery-') as raw:
         model.calls, model.errors = 0, []
         threading.Thread(target=model.serve_forever, daemon=True).start()
         try:
             base = Path(raw).resolve()
+            if backend is None:
+                root = Path(__file__).resolve().parents[1]
+                local = root / '.local/tools/go/bin/go.exe'
+                go = str(local) if os.name == 'nt' and local.is_file() else 'go'
+                exe = base / ('server.exe' if os.name == 'nt' else 'server')
+                subprocess.run([go, 'build', '-o', str(exe), './cmd/server'], cwd=root / 'backend', check=True)
+            else:
+                exe = backend.resolve(strict=True)
             normal = base / 'successful'; normal.mkdir()
             exercise(exe, normal, model)
             if sys.platform.startswith(('win','linux')):

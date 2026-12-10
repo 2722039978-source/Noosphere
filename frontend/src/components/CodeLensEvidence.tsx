@@ -1,5 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, errMessage, type ArtifactRecord, type SourceExcerpt, type SourceLocation } from '@/lib/api';
+import { sourcePreviewLines, sourcePreviewWindow } from '@/components/workbench/source-preview';
+import '@/components/workbench/source-preview.css';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
@@ -12,7 +14,7 @@ function EvidenceDrawer({ label, title, description, children }: {
   const [open, setOpen] = useState(false);
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button variant="outline" size="sm" type="button" className="max-w-full whitespace-normal text-left">{label}</Button></DialogTrigger>
-    <DialogContent placement="right" className="ns-evidence-drawer content-start overflow-y-auto">
+    <DialogContent className="!left-auto !right-0 !top-0 !h-dvh !w-full !max-w-[min(100vw,44rem)] !translate-x-0 !translate-y-0 content-start !rounded-none overflow-y-auto border-l border-border-soft">
       <DialogTitle className="break-all pr-10">{title}</DialogTitle>
       <DialogDescription>{description}</DialogDescription>
       {open && children}
@@ -27,23 +29,68 @@ export function SourceEvidenceButton({ workspaceId, location, label }: { workspa
   </EvidenceDrawer>;
 }
 
-function SourceEvidence({ workspaceId, location }: { workspaceId: string; location: SourceLocation }) {
+export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel = '回答时保存的节选' }: {
+  workspaceId: string; location: SourceLocation; snapshot?: string; snapshotLabel?: string;
+}) {
   const { file, start_line, end_line, source_hash } = location;
   const [result, setResult] = useState<SourceExcerpt>();
   const [error, setError] = useState('');
+  const firstCited = useRef<HTMLSpanElement>(null);
+
   useEffect(() => {
     let active = true;
-    void api.codelensSource(workspaceId, { file, start_line, end_line, source_hash }).then(value => { if (active) setResult(value); }, cause => { if (active) setError(errMessage(cause)); });
+    setResult(undefined);
+    setError('');
+    async function load() {
+      const target = { file, start_line, end_line, source_hash };
+      let request = sourcePreviewWindow(target);
+      let value = await api.codelensSource(workspaceId, request);
+      if (!active) return;
+      if (value?.matches_version && request.start_line < start_line && typeof value.excerpt === 'string'
+        && sourcePreviewLines(value.excerpt, value.start_line, value.end_line).length <= start_line - request.start_line) {
+        // The server limits excerpt length. Context above a long line can consume it.
+        request = { ...target, end_line: Math.min(target.end_line, target.start_line + 199) };
+        value = await api.codelensSource(workspaceId, request);
+      }
+      if (!active) return;
+      if (!value || value.file !== file || value.start_line !== request.start_line ||
+        !Number.isSafeInteger(value.end_line) || value.end_line < request.start_line || value.end_line > request.end_line) {
+        setError('源码响应与请求位置不一致。');
+        return;
+      }
+      setResult(value);
+    }
+    void load().catch(cause => { if (active) setError(errMessage(cause)); });
     return () => { active = false; };
   }, [workspaceId, file, start_line, end_line, source_hash]);
-  if (error) return <p role="alert" className="text-err">{error}</p>;
-  if (!result) return <p role="status">正在核对源码版本…</p>;
-  return <>
-    {location.source_hash && <p className="break-all text-xs text-text-3">引用版本 {location.source_hash}</p>}
-    {result.source_hash && <p className="break-all text-xs text-text-3">当前版本 {result.source_hash}</p>}
-    {!result.matches_version ? <p role="status">文件内容已变化。可以更新索引并重新追踪。</p> :
-      <pre className="max-h-[72vh] overflow-auto whitespace-pre-wrap break-words border border-border-soft p-3 text-xs">{result.excerpt}</pre>}
-  </>;
+
+  const versionChanged = result && (!result.matches_version || Boolean(source_hash && result.source_hash !== source_hash));
+  const excerpt = !versionChanged && typeof result?.excerpt === 'string' ? result.excerpt : undefined;
+  useEffect(() => {
+    if (excerpt !== undefined) firstCited.current?.scrollIntoView({ block: 'nearest' });
+  }, [excerpt]);
+
+  if (!result && !error) return <p role="status">正在核对源码版本…</p>;
+  return <div className="grid min-w-0 gap-3">
+    {source_hash && <p className="break-all text-meta text-text-3">引用版本 <code>{source_hash}</code></p>}
+    {versionChanged && <p role="status" className="text-label text-text-2">文件内容已变化。可以更新索引并重新追踪。</p>}
+    {error && <p role="alert" className="text-label text-signal">{error}</p>}
+    {excerpt !== undefined && result ? <>
+      <pre aria-label="带行号的源码" className="max-h-[66vh] overflow-auto rounded-panel border border-border-soft bg-bg-app py-2 font-mono text-label leading-5">
+        <code className="block min-w-max">{sourcePreviewLines(excerpt, result.start_line, result.end_line).map(row => {
+          const cited = row.line >= start_line && row.line <= end_line;
+          return <span key={row.line} data-line={row.line} data-cited={cited} ref={row.line === start_line ? firstCited : undefined} className="ns-source-line flex gap-3 px-3">
+            <span className="min-w-8 shrink-0 select-none text-right text-text-3" aria-label={'第 ' + row.line + ' 行'}>{row.line}</span>
+            <span>{row.text || '\u00a0'}</span>
+          </span>;
+        })}</code>
+      </pre>
+      {excerpt.endsWith('\n[truncated]') && <p className="text-meta text-text-3">源码节选已截断。</p>}
+    </> : snapshot ? <div className="grid gap-2">
+      <p className="text-label font-medium">{snapshotLabel}</p>
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-border-soft bg-bg-app p-3 text-label">{snapshot}</pre>
+    </div> : !error && !versionChanged && <p role="status" className="text-text-3">此位置暂时没有可显示的源码。</p>}
+  </div>;
 }
 
 export function ArtifactEvidenceButton({ workspaceId, id, path, record }: { workspaceId: string; id: string; path: string; record?: ArtifactRecord }) {
@@ -52,7 +99,7 @@ export function ArtifactEvidenceButton({ workspaceId, id, path, record }: { work
   </EvidenceDrawer>;
 }
 
-function ArtifactEvidence({ workspaceId, id, initial }: { workspaceId: string; id: string; initial?: ArtifactRecord }) {
+export function ArtifactEvidence({ workspaceId, id, initial }: { workspaceId: string; id: string; initial?: ArtifactRecord }) {
   const [result, setResult] = useState(initial);
   const [error, setError] = useState('');
   const [showRaw, setShowRaw] = useState(false);

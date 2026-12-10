@@ -361,3 +361,18 @@ func validateFixture(e CaseEvidence, source string) error {
 	}
 	return nil
 }
+
+// benchmarkSource reproduces the versioned single-file input to existing manifest
+// hashes from the declarations compiled in a consolidated workflow file. Only
+// the original package/import preamble is supplied separately.
+func benchmarkSource(source, section, preamble string) []byte {
+	_, body, ok := strings.Cut(source, "\n// "+section+" begin\n")
+	if !ok {
+		return nil
+	}
+	body, _, ok = strings.Cut(body, "\n\n// "+section+" end\n")
+	if !ok {
+		return nil
+	}
+	return []byte(preamble + body + "\n")
+}

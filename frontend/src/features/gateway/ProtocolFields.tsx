@@ -12,7 +12,7 @@ function finiteNumber(input: HTMLInputElement) {
 }
 
 function SupportSelect({ label, value, onChange }: { label: string; value?: boolean | null; onChange: (value?: boolean) => void }) {
-  return <label className="ns-model-field">{label}<select className="ns-workspace-select" aria-label={label} value={value == null ? '' : String(value)}
+  return <label className="ns-model-field">{label}<select className="ns-model-select" aria-label={label} value={value == null ? '' : String(value)}
     onChange={event => onChange(event.target.value === '' ? undefined : event.target.value === 'true')}>
     <option value="">未指定</option><option value="true">支持</option><option value="false">不支持</option>
   </select></label>;
@@ -36,11 +36,11 @@ export function ProtocolFields({ model, update }: { model: ModelConfig; update: 
     <label className="ns-model-field">上下文上限<Input type="number" min="1" step="1" placeholder="未知" value={model.context_length || ''} onChange={event =>
       update({ context_length: finiteNumber(event.target) })} /></label>
     <label className="ns-model-field">最大输出 tokens<Input type="number" min="1" max="131072" step="1" value={model.max_tokens || ''} placeholder="默认"
-      onChange={event => update({ max_tokens: finiteNumber(event.target) ?? 0 })} /></label>
-    <label className="ns-model-field">输出长度参数<select className="ns-workspace-select" value={model.max_tokens_field ?? ''} onChange={event => update({ max_tokens_field: event.target.value })}>
+      onChange={event => update({ max_tokens: event.target.value ? event.target.valueAsNumber : 0 })} /></label>
+    <label className="ns-model-field">输出长度参数<select className="ns-model-select" value={model.max_tokens_field ?? ''} onChange={event => update({ max_tokens_field: event.target.value })}>
       <option value="">自动</option><option>max_tokens</option><option>max_completion_tokens</option>
     </select></label>
-    <label className="ns-model-field">工具调用接口<select className="ns-workspace-select" value={model.tool_transport ?? ''} onChange={event => update({ tool_transport: event.target.value })}>
+    <label className="ns-model-field">工具调用接口<select className="ns-model-select" value={model.tool_transport ?? ''} onChange={event => update({ tool_transport: event.target.value })}>
       <option value="">自动</option><option value="responses">Responses</option><option value="chat">Chat Completions</option>
     </select></label>
   </div>;

@@ -1,12 +1,21 @@
 import type { ChatSession } from './chat-store';
 import { maxReasoningContentUnits } from './stream-runner';
 
+export const maxCitationSnapshots = 12;
+
 export const attachmentMaxMiB = 200;
 export const attachmentMaxBytes = attachmentMaxMiB * 1024 * 1024;
 
 export interface ChatSnapshot { sessions: ChatSession[]; activeId: string | null }
 
-export const automaticSessionTitle = (content: string) => content.replace(/\s+/gu, ' ').trim() || '新会话';
+export function splitProjectReferences(content: string) {
+  return content.split(/(@\[[^\]\r\n]+:[1-9]\d*\])/u);
+}
+
+export function automaticSessionTitle(content: string) {
+  return splitProjectReferences(content).filter((_, index) => index % 2 === 0).join(' ')
+    .replace(/\s+/gu, ' ').trim() || '新会话';
+}
 
 export const sessionWorkspaceId = (session: ChatSession) => session.workspaceId ?? 'local';
 export const sessionsInWorkspace = (sessions: ChatSession[], workspaceId: string) => sessions.filter(session => sessionWorkspaceId(session) === workspaceId);
@@ -57,7 +66,7 @@ export function validateChatSnapshot(value: unknown): ChatSnapshot {
       if (message.memoryCandidateDismissed !== undefined && typeof message.memoryCandidateDismissed !== 'boolean') throw new Error('记忆候选状态无效。');
       if (message.retrievalMode !== undefined && !['lexical', 'semantic'].includes(message.retrievalMode)) throw new Error('检索模式无效。');
       if (message.contextWarnings !== undefined && (!Array.isArray(message.contextWarnings) || message.contextWarnings.length > 8 || message.contextWarnings.some(w => typeof w !== 'string' || w.length > 8192))) throw new Error('引用提示格式无效。');
-      if (message.citations !== undefined && (!Array.isArray(message.citations) || message.citations.length > 12 || message.citations.some(c => {
+      if (message.citations !== undefined && (!Array.isArray(message.citations) || message.citations.length > maxCitationSnapshots || message.citations.some(c => {
         if (!c || !['code', 'memory', 'artifact', 'attachment'].includes(c.kind)) return true;
         if (c.kind === 'artifact' && (typeof c.artifact_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(c.artifact_id))) return true;
         if (c.kind === 'attachment' && (typeof c.attachment_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(c.attachment_id))) return true;

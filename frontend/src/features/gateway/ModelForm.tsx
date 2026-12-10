@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ProtocolFields } from './ProtocolFields';
 import { ConnectionDiagnostics } from './ConnectionDiagnostics';
-
 import './model-connection.css';
 
 const providers = [
@@ -77,35 +76,37 @@ export function ModelForm({ onSaved, onCancel, initial }: {
     finally { inFlight.current = false; if (mounted.current) setWorking(''); }
   }
   function submit(event: FormEvent) { event.preventDefault(); void run(true); }
-  return <form onSubmit={submit} aria-label={initial ? '编辑模型接入' : '新增模型接入'} className="ns-enter grid gap-3">
-    <fieldset disabled={!!working} className="grid gap-3">
-      <label className="ns-model-field">服务商<select aria-label="服务商" className="ns-workspace-select" value={form.provider} onChange={event => {
+  return <form onSubmit={submit} aria-label={initial ? '编辑模型接入' : '新增模型接入'} className="grid min-w-0 gap-4">
+    <fieldset disabled={!!working} className="grid min-w-0 gap-3">
+      <label className="ns-model-field">服务商<select className="ns-model-select" value={form.provider} onChange={event => {
         const provider = providers.find(item => item.id === event.target.value);
         if (provider && !provider.url) setAdvancedOpen(true);
         if (provider) update({ provider: provider.id, base_url: provider.url, model_name: '', api_key: '', protocol_options: {}, supports_temperature: null, reset_temperature_support: true, max_tokens_field: '', tool_transport: '' });
       }}>{!choice && <option value={form.provider}>{form.provider}</option>}{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</select></label>
       {!['ollama', 'openvino'].includes(form.provider) && <label className="ns-model-field">API 密钥<Input type="password" autoComplete="off" value={form.api_key ?? ''} placeholder={initial ? '留空保留已保存的密钥' : '按需填写'} onChange={event => update({ api_key: event.target.value })} /></label>}
-      {initial?.credential && !form.api_key && <p role="status" className="text-xs text-text-2">{initial.credential.reason}</p>}
+      {initial?.credential && !form.api_key && <p role="status" className="text-label text-text-2">{initial.credential.reason}</p>}
+      <label className="ns-model-field">接口地址
+        <Input type="url" className="font-mono" value={form.base_url} placeholder="https://api.example.com/v1"
+          onChange={event => update({ base_url: event.target.value })} />
+      </label>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="ns-model-field min-w-0 flex-1">模型 ID<Input aria-label="模型 ID" required value={form.model_name} placeholder="输入 ID，或扫描后选择" list={listId} onChange={event => update({ model_name: event.target.value })} /><datalist id={listId}>{result?.models?.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist></label>
+        <label className="ns-model-field min-w-0 flex-[1_1_12rem]">模型 ID<Input required className="font-mono" value={form.model_name} placeholder="输入 ID，或扫描后选择" list="ns-provider-models" onChange={event => update({ model_name: event.target.value })} /><datalist id="ns-provider-models">{result?.models?.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist></label>
         <Button type="button" variant="outline" disabled={!form.base_url.trim()} onClick={() => void run(false)}>扫描模型</Button>
       </div>
-      {result?.models && result.models.length > 0 && <label className="ns-model-field">发现的模型<select aria-label="发现的模型" className="ns-workspace-select" value={result.models.some(model => model.id === form.model_name) ? form.model_name : ''} onChange={event => update({ model_name: event.target.value })}><option value="">请选择</option>{result.models.map(model => <option key={model.id} value={model.id}>{model.id}</option>)}</select></label>}
-      {initial?.enabled === false && <label className="text-xs text-text-2"><input type="checkbox" checked={form.enabled !== false} onChange={event => update({ enabled: event.target.checked })} /> 启用此模型</label>}
-      <details className="ns-record-detail" open={advancedOpen} onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
+      {result?.models && result.models.length > 0 && <label className="ns-model-field">发现的模型<select className="ns-model-select" value={result.models.some(model => model.id === form.model_name) ? form.model_name : ''} onChange={event => update({ model_name: event.target.value })}><option value="">请选择</option>{result.models.map(model => <option key={model.id} value={model.id}>{model.id}</option>)}</select></label>}
+      <details className="ns-model-details" open={!choice?.url || undefined}>
         <summary>高级连接参数</summary>
-        <div className="ns-detail-body grid gap-3">
-          <label className="ns-model-field">接口地址<Input type="url" value={form.base_url} placeholder="https://api.example.com/v1" onChange={event => update({ base_url: event.target.value })} /></label>
+        <div className="grid min-w-0 gap-3 px-3 pb-3">
           <label className="ns-model-field">显示名称<Input value={form.name} placeholder="默认使用模型 ID" onChange={event => update({ name: event.target.value })} /></label>
           <div className="grid gap-2 sm:grid-cols-2"><label className="ns-model-field">厂商<Input value={form.vendor ?? ''} placeholder="可选" onChange={event => update({ vendor: event.target.value })} /></label><label className="ns-model-field">模型系列<Input value={form.model_family ?? ''} placeholder="可选" onChange={event => update({ model_family: event.target.value })} /></label></div>
           <ProtocolFields model={form} update={update} />
-          <label className="text-xs text-text-2"><input type="checkbox" checked={form.enabled !== false && makeDefault} disabled={Boolean(initial?.is_default) || form.enabled === false} onChange={event => setMakeDefault(event.target.checked)} /> 设为全局默认</label>
+          <label className="flex items-center gap-2 text-label text-text-2"><input type="checkbox" className="accent-primary" checked={makeDefault} disabled={Boolean(initial?.is_default)} onChange={event => setMakeDefault(event.target.checked)} />设为全局默认</label>
         </div>
       </details>
     </fieldset>
     {result && <ConnectionDiagnostics result={result} />}
-    {error && <p role="alert" className="ns-form-error">{error}</p>}
-    {working && <p role="status" className="text-xs text-text-2">{working}</p>}
+    {error && <p role="alert" className="wrap-anywhere text-label text-signal">{error}</p>}
+    {working && <p role="status" className="text-label text-text-2">{working}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {onCancel && <Button type="button" variant="ghost" disabled={!!working} onClick={onCancel}>取消</Button>}
       <Button type="submit" disabled={!!working || !form.base_url.trim() || !form.model_name.trim()}>{initial ? '验证并保存' : '连接模型'}</Button>

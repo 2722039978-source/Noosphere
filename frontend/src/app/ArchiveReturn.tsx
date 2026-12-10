@@ -1,81 +1,37 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { useLocation, type Location } from 'react-router-dom';
-import { useMotionAllowed } from '@/hooks/useMotionAllowed';
-import { WORKSPACE_MODULES } from './modules';
-import { modelSection } from './model-navigation';
-import { describeRouteHandoff } from './handoff-meta';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import { useWorkspaceStore } from '@/stores/workspace-store';
+import { NOTEBOOK_ROUTES } from './notebook-routes';
 
-type Phase = 'departing' | 'loading' | 'arriving';
-type ReturnState = { phase: Phase; sourcePath: string };
-const ReturnContext = createContext<{ phase: Phase | 'idle'; sourcePath?: string; ready: () => void }>({ phase: 'idle', ready: () => {} });
+interface ArchiveReturnRequest {
+  key: string;
+  projectId: string;
+}
+
+const ReturnContext = createContext<ArchiveReturnRequest | undefined>(undefined);
 export const useArchiveReturn = () => useContext(ReturnContext);
 
-/** 保持档案过渡层，直到三维场景就绪。 */
-export function ArchiveReturn({ children }: { children: (location: Location) => ReactNode }) {
-  const location = useLocation();
-  const motion = useMotionAllowed();
-  const [displayed, setDisplayed] = useState(location);
-  const [transition, setTransition] = useState<ReturnState | null>(null);
-  const ready = useCallback(() => setTransition(current => current?.phase === 'loading' ? { ...current, phase: 'arriving' } : current), []);
+function isProjectRoute(path: string) {
+  return path === NOTEBOOK_ROUTES.chat || path.startsWith(NOTEBOOK_ROUTES.chat + '/');
+}
+
+export function ArchiveReturn({ children }: { children: ReactNode }) {
+  const { key, pathname } = useLocation();
+  const workspaceId = useWorkspaceStore(state => state.activeId);
+  const previous = useRef({ pathname, workspaceId });
+  const [faded, setFaded] = useState<string>();
+  const [arrived, setArrived] = useState<ArchiveReturnRequest>();
+  const returning = pathname === NOTEBOOK_ROUTES.home && isProjectRoute(previous.current.pathname)
+    ? { key, projectId: previous.current.workspaceId }
+    : arrived?.key === key && pathname === NOTEBOOK_ROUTES.home ? arrived : undefined;
 
   useLayoutEffect(() => {
-    if (!motion) { setTransition(null); setDisplayed(location); return; }
-    if (location === displayed) return;
-    const toHome = location.pathname === '/home';
-    const sourcePath = modelSection(displayed.pathname) ? '/model-hub' : displayed.pathname;
-    const fromWorkspace = sourcePath === '/settings' || WORKSPACE_MODULES.some(item => item.to === sourcePath);
-    if (toHome && fromWorkspace && motion) {
-      setTransition({ phase: 'departing', sourcePath });
-      const timer = setTimeout(() => {
-        setTransition({ phase: 'loading', sourcePath });
-        setDisplayed(location);
-      }, 310);
-      return () => clearTimeout(timer);
-    }
-    setTransition(null);
-    setDisplayed(location);
-  }, [location, displayed, motion]);
+    if (returning && arrived?.key !== key) setArrived(returning);
+    previous.current = { pathname, workspaceId };
+  }, [arrived, key, pathname, returning, workspaceId]);
 
-  useEffect(() => {
-    if (transition?.phase === 'arriving') {
-      const timer = setTimeout(() => setTransition(null), 540);
-      return () => clearTimeout(timer);
-    }
-    // A failed/slow GPU must never trap navigation behind the cover.
-    if (transition?.phase === 'loading') {
-      const timer = setTimeout(ready, 5000);
-      return () => clearTimeout(timer);
-    }
-  }, [transition?.phase, ready]);
-
-  const origin = transition ? describeRouteHandoff(transition.sourcePath) : null;
-  return (
-    <ReturnContext.Provider value={{ phase: transition?.phase ?? 'idle', sourcePath: transition?.sourcePath, ready }}>
-      <div
-        className="ns-return-stage"
-        data-phase={transition?.phase ?? 'idle'}
-        style={origin ? { '--module-accent': origin.accent } as CSSProperties : undefined}
-      >
-        <div className="ns-return-content" {...(transition ? { inert: '' } : {})}>
-          {children(transition ? displayed : location)}
-        </div>
-        {transition && (
-          <div className={`ns-dossier-handoff ns-return-handoff is-${transition.phase}`} role="status" aria-live="polite">
-            <span className="ns-handoff-kicker">
-              <b>{origin?.number ?? '00'}</b>
-              <span>{origin ? `FROM ${origin.english}` : 'ARCHIVE'}</span>
-            </span>
-            <strong>功能介绍</strong>
-            {transition.phase === 'loading' && (
-              <small className="inline-flex items-center gap-2.5">
-                <span className="ns-mini-orbit" aria-hidden="true"><i /><b /></span>
-                正在展开三维档案…
-              </small>
-            )}
-            <i className="ns-return-rule" aria-hidden="true" />
-          </div>
-        )}
-      </div>
-    </ReturnContext.Provider>
-  );
+  return <ReturnContext.Provider value={returning}>
+    {children}
+    {returning && faded !== returning.key && <div key={returning.key} className="ns-archive-crossfade" data-archive-return-fade="" aria-hidden="true" onAnimationEnd={() => setFaded(returning.key)} />}
+  </ReturnContext.Provider>;
 }

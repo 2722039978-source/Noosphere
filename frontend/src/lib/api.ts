@@ -31,6 +31,8 @@ export interface ModuleState {
 }
 
 export interface HealthResponse {
+  degraded?: boolean;
+  failed_modules?: string[];
   status: string;
   version: string;
   modules: Record<string, ModuleState>;

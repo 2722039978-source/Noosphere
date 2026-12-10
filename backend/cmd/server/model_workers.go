@@ -16,6 +16,7 @@ import (
 	"github.com/noosphere/backend/internal/codelens"
 	"github.com/noosphere/backend/internal/core"
 	"github.com/noosphere/backend/internal/devops/metrics"
+	"github.com/noosphere/backend/internal/errors"
 	"github.com/noosphere/backend/internal/evalrunner"
 	"github.com/noosphere/backend/internal/hostinfo"
 	"github.com/noosphere/backend/internal/livecanary"
@@ -50,6 +51,15 @@ func initModelLab(app *App, dataDir string) {
 	if !app.Config.ModelLab.Enabled || app.Workspaces == nil {
 		return
 	}
+	defer func() {
+		if app.ModelLab == nil && app.Mux != nil {
+			registerUnavailable(app.Mux, errors.CatSystem, "model engineering storage unavailable", "/api/model-lab/", "/api/model-ops/")
+			for _, resource := range []string{"evaluations", "reports", "datasets", "releases", "live-canaries"} {
+				base := "/api/workspaces/{ws}/" + resource
+				registerUnavailable(app.Mux, errors.CatSystem, "model engineering storage unavailable", base, base+"/")
+			}
+		}
+	}()
 	store, err := modelstore.Open(filepath.Join(dataDir, "model-engineering.sqlite"))
 	if err != nil {
 		app.Lifecycle.SetError("model_lab", err)

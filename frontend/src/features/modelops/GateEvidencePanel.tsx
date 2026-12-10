@@ -1,8 +1,46 @@
 import { Link } from 'react-router-dom';
+import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
+import { Badge } from '@/components/ui/badge';
 import type { GateDecision } from '@/lib/model-engineering-types';
-export function GateEvidencePanel({ decision }: {decision:GateDecision}) {
- return <section aria-label="发布规则证据"><h3>服务端规则判定：{decision.allowed?'允许此操作':'不满足'}</h3><p className="ns-lab-hash">Policy {decision.policy_hash}<br/>Evidence {decision.evidence_hash}</p>
- {decision.reasons?.length>0&&<ul className="ns-lab-list">{decision.reasons.map((r,i)=><li key={i}>{r}</li>)}</ul>}
- {!decision.rules?.length?<p className="ns-lab-muted">此操作未返回逐条质量门槛；仍由服务端校验状态、版本、身份及权限。</p>:<div className="ns-lab-table-wrap"><table className="ns-lab-table"><thead><tr><th>规则 / 状态</th><th>观测 / 要求</th><th>独立样本 / 窗口</th><th>原因与证据引用</th></tr></thead><tbody>{decision.rules.map(g=><tr key={g.id}><th>{g.id}<br/>{g.status}</th><td>{String(g.observed??'未知')} / {String(g.required??'未知')} {g.unit}</td><td>{g.sample_count} 例<br/>{(g.observation_window_ns/1e9).toFixed(1)} 秒（策略窗口）</td><td>{g.reason}<details><summary>证据引用</summary><ul>{(g.evidence_ids||[]).map(id=><li className="ns-lab-hash" key={id}>{id}</li>)}</ul></details></td></tr>)}</tbody></table></div>}
- <p className="ns-lab-muted">虚拟时间、回放次数和模拟会话不会扩大独立案例数，也不能证明真实用户流量的质量。</p><Link to="/evaluation-reports">查看离线报告与失败案例 →</Link></section>;
+import { releaseLink, releaseSummary } from './ReleaseUi';
+
+const ruleStatus: Record<string, string> = { pass: '通过', fail: '未通过', insufficient: '证据不足', unknown: '未知' };
+const tableHeading = 'border-b border-border-soft px-3 py-2 text-left font-medium';
+const tableCell = 'border-b border-border-soft px-3 py-2 text-left align-top';
+
+export function GateEvidencePanel({ decision }: { decision: GateDecision }) {
+  return <section aria-label="发布规则证据" className="grid min-w-0 gap-3">
+    <h3 className="text-ui font-semibold">服务端规则判定 <Badge variant={decision.allowed ? 'outline' : 'err'}>{decision.allowed ? '允许此操作' : '不满足'}</Badge></h3>
+    <dl className="grid min-w-0 gap-1 break-all text-meta text-text-3">
+      <div><dt className="inline mr-2">策略哈希</dt><dd className="inline font-mono">{decision.policy_hash}</dd></div>
+      <div><dt className="inline mr-2">证据哈希</dt><dd className="inline font-mono">{decision.evidence_hash}</dd></div>
+    </dl>
+    {decision.reasons?.length > 0 && <ul className="list-disc space-y-1 pl-4 text-label text-text-2">
+      {decision.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
+    </ul>}
+    {!decision.rules?.length
+      ? <p className="text-label text-text-3">该操作由服务端核对状态、版本、身份和权限。</p>
+      : <div tabIndex={0} role="region" aria-label="发布规则明细，可横向滚动" className="min-w-0 overflow-x-auto rounded-panel border border-border-soft">
+        <table className="w-full min-w-[36rem] text-label text-text-2">
+          <thead className="bg-bg-panel text-text-1"><tr>
+            <th scope="col" className={tableHeading}>规则与状态</th><th scope="col" className={tableHeading}>观测与要求</th>
+            <th scope="col" className={tableHeading}>独立样本与窗口</th><th scope="col" className={tableHeading}>原因和证据</th>
+          </tr></thead>
+          <tbody>{decision.rules.map(rule => <tr key={rule.id}>
+            <th scope="row" className={tableCell}><code>{rule.id}</code><div className="font-normal">{ruleStatus[rule.status] ?? rule.status}</div></th>
+            <td className={tableCell}><code>{String(rule.observed ?? '未知')} / {String(rule.required ?? '未知')}</code> {rule.unit}</td>
+            <td className={tableCell}><code>{rule.sample_count}</code> 例<br /><code>{(rule.observation_window_ns / 1e9).toFixed(1)}</code> 秒</td>
+            <td className={tableCell}>
+              {rule.reason}
+              {!!rule.evidence_ids?.length && <details className="mt-1">
+                <summary className={releaseSummary}>证据引用</summary>
+                <ul className="break-all font-mono text-meta">{rule.evidence_ids.map(id => <li key={id}>{id}</li>)}</ul>
+              </details>}
+            </td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    <p className="text-label text-text-3">门槛按独立案例计算；虚拟时间和重复回放用于演练。</p>
+    <Link className={releaseLink} to={NOTEBOOK_ROUTES.reports}>查看离线报告与失败案例</Link>
+  </section>;
 }

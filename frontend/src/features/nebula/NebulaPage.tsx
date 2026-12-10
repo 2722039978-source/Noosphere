@@ -1,7 +1,6 @@
-import { PageHeader } from '@/components/ui/page-header';
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from 'react-router-dom';
-import { BookOpen, Brain, Plus, Search, Sparkles } from "lucide-react";
+import { Link, useSearchParams } from 'react-router-dom';
+import { Plus, Search } from "lucide-react";
 import { useBackend } from "@/hooks/useBackend";
 import { errMessage, type SearchHit } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -9,16 +8,8 @@ import { Surface } from "@/components/ui/surface";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/feedback";
-import { cn } from "@/lib/utils";
+import { ViewHeader } from "@/components/workbench/ViewHeader";
 import { KnowledgePanel } from './KnowledgePanel';
-import './nebula-workspace.css';
-
-const TYPE_VARIANT: Record<string, "default" | "warn" | "info" | "secondary"> = {
-  working: "warn",
-  episodic: "info",
-  semantic: "default",
-  procedural: "secondary",
-};
 
 const TYPE_LABEL: Record<string, string> = {
   working: "工作记忆",
@@ -30,11 +21,20 @@ const TYPE_LABEL: Record<string, string> = {
 export function NebulaPage() {
   const [search] = useSearchParams();
   const history = search.get('view') === 'history';
+  const nextView = new URLSearchParams(search);
+  if (history) nextView.delete('view');
+  else nextView.set('view', 'history');
   return (
-    <div className="ns-nebula-scroll" data-workspace-page="nebula">
-      <div className="ns-page-wrap ns-nebula-page">
-        <PageHeader className="ns-memory-page-heading" title={history ? '历史记忆' : '记忆'} icon={<Brain size={20} />} accent="var(--acc-nebula)" />
-        {history ? <MemoryArchive /> : <KnowledgePanel />}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-workspace-page="nebula">
+      <ViewHeader title={history ? '历史记忆' : '记忆'} actions={(
+        <Button asChild variant="outline" size="sm">
+            <Link to={{ search: nextView.toString() }}>{history ? '已保存的记忆' : '历史记忆'}</Link>
+        </Button>
+      )} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto min-w-0 max-w-[880px] px-4 py-6 sm:px-6">
+          {history ? <MemoryArchive /> : <KnowledgePanel />}
+        </div>
       </div>
     </div>
   );
@@ -46,7 +46,6 @@ function MemoryArchive() {
   const [activeId, setActiveId] = useState("");
   const [memoryInput, setMemoryInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const [searched, setSearched] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -68,8 +67,6 @@ function MemoryArchive() {
     setActiveId(id); setSearchResults([]); setSearched(false);
     setError(''); setNotice(''); setStoring(false); setSearching(false);
   };
-
-  useEffect(() => { if (!activeId && sessions[0]) selectSession(sessions[0].id); }, [activeId, sessions]);
 
   const handleCreate = async () => {
     if (creating) return;
@@ -106,7 +103,6 @@ function MemoryArchive() {
     try {
       const r = await searchMemories(activeId, searchQuery);
       if (!alive.current || epoch !== selection.current) return;
-      setSubmittedQuery(searchQuery.trim());
       setSearchResults(r.results || []);
       setSearched(true);
     } catch (e) {
@@ -121,38 +117,45 @@ function MemoryArchive() {
   const activeSession = sessions.find((s) => s.id === activeId);
 
   return (
-    <div className="ns-memory-history-layout">
-      <aside className="ns-memory-sidebar" aria-label="记忆会话列表">
-        <div className="flex items-center gap-2 px-5 pt-5 pb-3"><BookOpen size={14} className="text-acc-nebula" /><span className="text-xs font-medium text-text-3">记忆会话</span></div>
-        <div className="px-3 pb-3"><Button variant="outline" size="sm" disabled={creating} className="w-full justify-start gap-2" onClick={() => void handleCreate()}><Plus size={14} />{creating ? '创建中…' : '新建会话'}</Button></div>
-        <div className="ns-memory-session-list">
-          {sessions.map(s => <button key={s.id} aria-pressed={activeId === s.id} onClick={() => selectSession(s.id)} className={cn('flex cursor-pointer items-center justify-between px-3 py-2 text-left text-[13px]', activeId === s.id ? 'bg-secondary text-text-1' : 'text-text-2 hover:bg-secondary/50')}><span className="truncate">{s.name}</span><span className="ml-2 shrink-0 text-xs text-text-3">{s.memory_count}</span></button>)}
-          {!sessions.length && <p className="px-3 py-2 text-xs text-text-3">暂无会话</p>}
+    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[192px_minmax(0,1fr)]">
+      <aside className="grid min-w-0 gap-3 rounded-panel border border-border-soft bg-bg-panel p-3" aria-label="记忆会话列表">
+        <h2 className="text-label font-medium text-text-2">记忆会话</h2>
+        <Button variant="outline" size="sm" disabled={creating} className="justify-start" onClick={() => void handleCreate()}>
+          <Plus aria-hidden="true" />{creating ? '创建中…' : '新建会话'}
+        </Button>
+        <div className="flex max-h-48 min-w-0 flex-col gap-1 overflow-y-auto xl:max-h-80">
+          {sessions.map(session => (
+            <Button key={session.id} type="button" variant="ghost" size="sm" aria-pressed={activeId === session.id}
+              onClick={() => selectSession(session.id)} className="min-w-0 justify-between px-2 text-left">
+              <span className="truncate">{session.name}</span>
+              {session.memory_count != null && <span className="shrink-0 font-mono text-meta text-text-3">{session.memory_count}</span>}
+            </Button>
+          ))}
+          {!sessions.length && <p className="py-2 text-label text-text-3">暂无会话。</p>}
         </div>
       </aside>
-      <div className="ns-nebula-legacy-main">
-        <Surface className="px-5 py-4">
-          <h2 className="mb-4 text-[16px] font-semibold">记忆存储与检索</h2>
-          <div className="flex gap-2.5">
+      <div className="flex min-w-0 flex-col gap-4">
+        <Surface className="px-4 py-4">
+          <h2 className="mb-4 text-ui font-semibold">记忆存储与检索</h2>
+          <div className="flex min-w-0 flex-wrap gap-2">
             <Input
               placeholder="输入要存储的记忆内容…"
               aria-label="历史记忆内容"
               value={memoryInput}
               onChange={(e) => setMemoryInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void handleStore()}
-              className="flex-1"
+              className="min-w-0 flex-[1_1_12rem]"
             />
             <Button
               variant="secondary"
               size="sm"
-              className="gap-1.5"
               onClick={handleStore}
               disabled={storing || !activeId || !memoryInput.trim()}
             >
-              <Brain size={14} /> {storing ? '存储中…' : '存储'}
+              {storing ? '存储中…' : '存储'}
             </Button>
           </div>
-          <div className="mt-3 flex gap-2.5 border-t border-border-subtle pt-3">
+          <div className="mt-3 flex min-w-0 flex-wrap gap-2 border-t border-border-soft pt-3">
             <Input
               placeholder={activeId ? "语义搜索记忆…" : "请先选择记忆会话"}
               aria-label="搜索历史记忆"
@@ -160,78 +163,69 @@ function MemoryArchive() {
               disabled={searching}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void handleSearch()}
-              className="flex-1"
+              className="min-w-0 flex-[1_1_12rem]"
             />
             <Button
               variant="secondary"
               size="sm"
-              className="gap-1.5"
               onClick={handleSearch}
               disabled={searching || !activeId || !searchQuery.trim()}
             >
-              <Search size={14} /> {searching ? '搜索中…' : '搜索'}
+              <Search aria-hidden="true" />{searching ? '搜索中…' : '搜索'}
             </Button>
           </div>
-          {error && <p role="alert" className="ns-form-error">{error}</p>}
-          {(notice || storing || searching) && <p role="status" className="ns-legacy-feedback">{storing ? '正在存储记忆…' : searching ? '正在检索记忆…' : notice}</p>}
+          {error && <p role="alert" className="mt-3 text-label text-signal">{error}</p>}
+          {(notice || storing || searching) && <p role="status" className="mt-3 text-label text-text-2">{storing ? '正在存储记忆…' : searching ? '正在检索记忆…' : notice}</p>}
         </Surface>
 
         <div className="flex flex-col gap-3">
           {activeSession && (
-            <div className="flex items-center gap-2 text-xs text-text-3">
-              <BookOpen size={13} />
-              {activeSession.name} · {activeSession.memory_count} 条记忆
-            </div>
+            <p className="text-label text-text-3">
+              {activeSession.name}{activeSession.memory_count != null && <> · <span className="font-mono">{activeSession.memory_count}</span> 条记忆</>}
+            </p>
           )}
 
           {searched && searchResults.length === 0 && (
             <EmptyState
-              icon={<Search size={18} />}
-              title={`没有匹配「${submittedQuery}」的记忆`}
-              description="尝试更换关键词，或先存储一些记忆内容。"
+              title={`没有匹配「${searchQuery}」的记忆`}
             />
           )}
 
           {searchResults.map((r, i) => {
             const rec = r.record;
             return (
-              <Surface key={i} className="px-5 py-4">
-                <div className="flex gap-3">
-                  <Sparkles size={14} className="mt-1 shrink-0 text-acc-nebula" />
-                  <div className="min-w-0 flex-1">
-                    <div className="mb-2 flex items-center gap-2">
-                      <Badge variant={TYPE_VARIANT[rec?.type ?? ""] ?? "default"} className="text-xs">
+              <Surface key={r.key || i} className="min-w-0 px-4 py-4">
+                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                      <Badge variant="outline">
                         {TYPE_LABEL[rec?.type ?? ""] ?? rec?.type ?? "语义记忆"}
                       </Badge>
-                      <span className="font-mono text-xs text-text-3">
-                        相关度 {typeof r.score === "number" ? r.score.toFixed(3) : r.score}
+                      <span className="text-label text-text-3">
+                        相关度 <span className="font-mono">{typeof r.score === "number" ? r.score.toFixed(3) : r.score}</span>
                       </span>
                       {rec?.importance != null && (
-                        <span className="ml-auto text-xs text-text-3">
-                          重要度 {Number(rec.importance).toFixed(2)}
+                        <span className="text-label text-text-3">
+                          重要度 <span className="font-mono">{Number(rec.importance).toFixed(2)}</span>
                         </span>
                       )}
                     </div>
-                    <div className="text-[14px] leading-relaxed break-words whitespace-pre-wrap text-text-1">
+                    <div className="wrap-anywhere whitespace-pre-wrap text-ui text-text-1">
                       {rec?.content || "—"}
                     </div>
                     {rec?.metadata && Object.keys(rec.metadata).length > 0 && (
-                      <details className="ns-record-detail mt-4"><summary>记录详情 · 元数据</summary><div className="ns-detail-body flex flex-wrap gap-2">
+                      <details className="mt-3 text-label"><summary className="cursor-pointer rounded-control py-1">记录元数据</summary><div className="mt-2 flex flex-wrap gap-2">
                         {Object.entries(rec.metadata).map(([k, v]) => (
-                          <Badge key={k} variant="secondary" className="text-xs">
+                          <Badge key={k} variant="secondary" className="max-w-full wrap-anywhere whitespace-normal">
                             {k}: {String(v)}
                           </Badge>
                         ))}
                       </div></details>
                     )}
-                  </div>
-                </div>
               </Surface>
             );
           })}
 
           {!searched && (
-            <p className="px-1 py-3 text-[13px] text-text-3">
+            <p className="py-3 text-ui text-text-3">
               {activeId ? "输入关键词查看这段历史会话的记忆。" : "选择一段记忆会话。"}
             </p>
           )}

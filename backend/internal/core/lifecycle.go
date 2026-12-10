@@ -9,7 +9,7 @@ import (
 type ModuleState int
 
 const (
-	StateStopped  ModuleState = iota
+	StateStopped ModuleState = iota
 	StateStarting
 	StateRunning
 	StateError

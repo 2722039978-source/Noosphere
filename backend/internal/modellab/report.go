@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"sort"
 
 	"github.com/noosphere/backend/internal/modelstore"
 )
@@ -196,4 +198,131 @@ func Compare(e modelstore.Evaluation, r modelstore.Report, all []modelstore.Atte
 	c.Performance.WarmupCalls = len(warmups)
 	c.MetricCoverage = metricCoverage(c.Diagnostics, len(e.Manifest.Dataset.Cases))
 	return c, nil
+}
+
+// Proportion counts independent selected cases, never repeated attempts/tokens.
+type Proportion struct {
+	Status    string   `json:"status"`
+	Successes int      `json:"successes"`
+	N         int      `json:"n"`
+	Rate      *float64 `json:"rate"`
+	Lower     *float64 `json:"lower_95"`
+	Upper     *float64 `json:"upper_95"`
+}
+
+// Wilson95 uses the two-sided 95% Wilson score interval (NIST).
+func Wilson95(successes, n int) Proportion {
+	out := Proportion{Status: "insufficient", Successes: successes, N: n}
+	if n <= 0 || successes < 0 || successes > n {
+		return out
+	}
+	const z = 1.959963984540054
+	nn := float64(n)
+	p := float64(successes) / nn
+	zz := z * z
+	den := 1 + zz/nn
+	center := (p + zz/(2*nn)) / den
+	half := z * math.Sqrt(p*(1-p)/nn+zz/(4*nn*nn)) / den
+	lo, hi := math.Max(0, center-half), math.Min(1, center+half)
+	out.Status = "sufficient"
+	out.Rate = &p
+	out.Lower = &lo
+	out.Upper = &hi
+	return out
+}
+
+func median(v []float64) float64 {
+	// The caller owns the slice.
+	sort.Float64s(v)
+	n := len(v)
+	if n%2 == 1 {
+		return v[n/2]
+	}
+	return v[n/2-1]/2 + v[n/2]/2
+}
+
+type CaseRatio struct {
+	CaseID           string            `json:"case_id"`
+	StableAttempt    string            `json:"stable_attempt"`
+	CandidateAttempt string            `json:"candidate_attempt"`
+	Ratio            modelstore.Metric `json:"ratio"`
+}
+type LatencyComparison struct {
+	Status        string            `json:"status"`
+	RequiredPairs int               `json:"required_pairs"`
+	SampleCount   int               `json:"sample_count"`
+	PlannedPairs  int               `json:"planned_pairs"`
+	MedianRatio   modelstore.Metric `json:"paired_median_ratio"`
+	Cases         []CaseRatio       `json:"cases"`
+	Reasons       []string          `json:"reasons"`
+	WarmupCalls   int               `json:"warmup_calls"`
+	CandidateOOM  bool              `json:"candidate_oom"`
+}
+
+func pairedLatency(e modelstore.Evaluation, selected map[string]modelstore.Attempt, read func(string) ([]byte, error)) LatencyComparison {
+	p := LatencyComparison{Status: "insufficient", RequiredPairs: 12, PlannedPairs: len(e.Manifest.Dataset.Cases), MedianRatio: unknownMetric("ratio", "all 12 comparable pairs required"), Cases: []CaseRatio{}, Reasons: []string{}}
+	if p.PlannedPairs != 12 {
+		p.Reasons = append(p.Reasons, "simulation-demo-v1 requires exactly 12 independent cases")
+	}
+	if e.Manifest.Environment.ID == "" {
+		p.Reasons = append(p.Reasons, "same-machine environment identity unavailable")
+	}
+	ratios := []float64{}
+	for _, c := range e.Manifest.Dataset.Cases {
+		s, sok := selected[c.ID+"/stable"]
+		a, aok := selected[c.ID+"/candidate"]
+		row := CaseRatio{CaseID: c.ID, StableAttempt: s.ID, CandidateAttempt: a.ID, Ratio: unknownMetric("ratio", "missing or incomparable formal inference")}
+		if a.ErrorCode == "OUT_OF_MEMORY" {
+			p.CandidateOOM = true
+			p.Reasons = append(p.Reasons, c.ID+": candidate OOM")
+		}
+		why := ""
+		for _, v := range []modelstore.Attempt{s, a} {
+			switch {
+			case !sok || !aok:
+				why = "missing selected attempt"
+			case !v.Result.InferenceCompleted || v.Result.Truncated || v.ErrorCode == "INFERENCE_TIMEOUT":
+				why = "formal inference incomplete, truncated or timeout-censored"
+			case !v.Metrics.WarmVerified || v.Metrics.LoadingProtocol != LoadingProtocol || v.Metrics.WarmupArtifact == "":
+				why = "warm residency or loading protocol not verified"
+			case !knownMetric(v.Metrics.WallNS, "ns", true) || v.Metrics.WallNS.Source != "host_monotonic" || v.Metrics.WallNS.Quality != "observed":
+				why = "wall must be a positive known ns measurement"
+			}
+			// WarmVerified records the observed protocol; a new comparison also
+			// needs its required evidence readable at this build-time snapshot.
+			// Historical analysis is never passed here again by GetReport.
+			if why == "" {
+				if read == nil {
+					why = "warmup evidence unavailable: verified artifact reader missing"
+				} else if _, err := read(v.Metrics.WarmupArtifact); err != nil {
+					why = fmt.Sprintf("warmup evidence unavailable for %s: %s", v.Arm, v.Metrics.WarmupArtifact)
+				}
+			}
+			if why != "" {
+				break
+			}
+		}
+		if why == "" {
+			ratio := *a.Metrics.WallNS.Value / *s.Metrics.WallNS.Value
+			if finite(ratio) {
+				row.Ratio = observedMetric(ratio, "ratio", "paired_formal_inference_wall")
+				row.Ratio.Quality = "derived"
+				ratios = append(ratios, ratio)
+			} else {
+				why = "non-finite ratio"
+			}
+		}
+		if why != "" {
+			row.Ratio.MissingReason = why
+			p.Reasons = append(p.Reasons, fmt.Sprintf("%s: %s", c.ID, why))
+		}
+		p.Cases = append(p.Cases, row)
+	}
+	p.SampleCount = len(ratios)
+	if len(p.Reasons) == 0 && len(ratios) == 12 {
+		p.Status = "sufficient"
+		p.MedianRatio = observedMetric(median(ratios), "ratio", "median_of_12_paired_case_ratios")
+		p.MedianRatio.Quality = "derived"
+	}
+	return p
 }

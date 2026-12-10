@@ -21,7 +21,7 @@ export function workspaceRunDestination(run: Pick<WorkspaceRun, 'kind' | 'result
   const result = run.result && typeof run.result === 'object' && !Array.isArray(run.result) ? run.result as Record<string, unknown> : {};
   const id = run.reference_id || result[run.kind === 'evaluation' ? 'evaluation_id' : 'release_id'];
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id)) return null;
-  return run.kind === 'evaluation' ? `/model-lab?evaluation=${encodeURIComponent(id)}` : `/release-center/${encodeURIComponent(id)}`;
+  return run.kind === 'evaluation' ? `/models/lab?evaluation=${encodeURIComponent(id)}` : `/models/releases/${encodeURIComponent(id)}`;
 }
 
 function observationAborted() {

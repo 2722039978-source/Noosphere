@@ -5,7 +5,13 @@ import type { EvaluationPreparation, ModelEngineeringRequest } from '@/lib/model
 import { Button } from '@/components/ui/button';
 import { LabError } from './shared';
 
-const actions: Record<string,{to:string;label:string}>={ 'model-hub':{to:'/model-hub/config',label:'管理模型版本'},datasets:{to:'/model-lab/datasets',label:'管理任务集'},codelens:{to:'/codelens',label:'检查 CodeLens'},devops:{to:'/devops',label:'查看系统资源'},settings:{to:'/settings',label:'查看设置'} };
+const actions: Record<string, { to: string; label: string }> = {
+  'model-hub': { to: '/models/api#model-versions', label: '管理本地模型版本' },
+  datasets: { to: '/models/lab/datasets', label: '管理任务集' },
+  codelens: { to: '/chat/sources', label: '查看项目资料' },
+  devops: { to: '/models/status', label: '查看运行状态' },
+  settings: { to: '/settings', label: '查看设置' },
+};
 export function PreparationPanel({ request, disabled, onResult }: {request: Extract<ModelEngineeringRequest,{operation:'prepare_evaluation'}>; disabled:boolean;onResult:(ready:boolean)=>void}) {
  const mounted=useRef(true),[busy,setBusy]=useState(false),[result,setResult]=useState<EvaluationPreparation|null>(null),[error,setError]=useState<unknown>();
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);

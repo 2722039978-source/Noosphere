@@ -369,10 +369,10 @@ type builtSlide struct {
 func slides(ctx context.Context, assets map[string]string, style profile, spec Spec, media map[int]embeddedImage) ([]byte, int, error) {
 	parts := map[string][]byte{}
 	overrides := map[string]string{
-		"ppt/presentation.xml":            "presentationml.presentation.main+xml",
+		"ppt/presentation.xml":              "presentationml.presentation.main+xml",
 		"ppt/slideMasters/slideMaster1.xml": "presentationml.slideMaster+xml",
 		"ppt/slideLayouts/slideLayout1.xml": "presentationml.slideLayout+xml",
-		"ppt/theme/theme1.xml":            "theme+xml",
+		"ppt/theme/theme1.xml":              "theme+xml",
 	}
 	parts["ppt/theme/theme1.xml"] = []byte(assets["theme.xml"])
 	parts["ppt/slideMasters/slideMaster1.xml"] = []byte("<p:sldMaster" + slideNS + "><p:cSld><p:spTree>" + group + `</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles></p:sldMaster>`)

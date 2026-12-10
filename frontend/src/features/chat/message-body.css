@@ -1,0 +1,63 @@
+.ns-answer-prose {
+  overflow-wrap: anywhere;
+}
+
+.ns-answer-prose > * + * {
+  margin-block-start: 12px;
+}
+
+.ns-answer-prose :where(ul, ol) {
+  padding-inline-start: 24px;
+}
+
+.ns-answer-prose ul {
+  list-style: disc;
+}
+
+.ns-answer-prose ol {
+  list-style: decimal;
+}
+
+.ns-answer-prose ul.contains-task-list {
+  list-style: none;
+}
+
+.ns-answer-prose :where(h1, h2) {
+  font-size: var(--text-view);
+  line-height: var(--text-view--line-height);
+  font-weight: 600;
+}
+
+.ns-answer-prose :where(h3, h4, h5, h6) {
+  font-weight: 600;
+}
+
+.ns-answer-prose blockquote {
+  border-inline-start: 1px solid var(--border-strong);
+  color: var(--text-2);
+  padding-inline-start: 12px;
+}
+
+.ns-answer-prose :not(pre) > code {
+  border-radius: var(--radius-control);
+  background: var(--secondary);
+  padding-inline: 4px;
+  font-size: var(--text-ui);
+}
+
+.ns-answer-prose pre {
+  tab-size: 4;
+}
+
+.ns-answer-prose :where(.hljs-keyword, .hljs-title, .hljs-built_in) {
+  font-weight: 600;
+}
+
+.ns-answer-prose :where(.hljs-comment, .hljs-quote) {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.ns-answer-prose :where(.hljs-string, .hljs-number, .hljs-literal) {
+  color: var(--text-2);
+}

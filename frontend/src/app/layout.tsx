@@ -1,259 +1,194 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Bookmark, CodeXml, FlaskConical, Folder, FolderOpen, Layers3, Menu, MessageSquare, Settings, Wrench } from 'lucide-react';
-import { Link, Outlet, parsePath, useLocation, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Menu, PanelRight } from 'lucide-react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { isTauri } from '@tauri-apps/api/core';
-import { useBackend } from '@/hooks/useBackend';
-import { useUiStore, type RouteId } from '@/stores/ui-store';
-import { SessionSidebar } from '@/features/chat/SessionSidebar';
-import { useChatPersistence, useChatStore } from '@/features/chat/chat-store';
-import { useWorkspaceStore } from '@/stores/workspace-store';
-import { ProjectPickerDialog } from '@/components/WorkspaceHub';
-import { CommandPalette } from '@/components/CommandPalette';
-import { WorkspaceSignal } from '@/components/WorkspaceSignal';
-import StatusBar from '@/components/StatusBar';
+import { ProjectPickerDialog } from '@/components/workbench/ProjectPickerDialog';
+import { SourceEvidence } from '@/components/CodeLensEvidence';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { WorkspaceHandoff } from './WorkspaceHandoff';
-import { modelSection } from './model-navigation';
-import { ModelArchiveBackdrop } from '@/features/model-lab/ModelArchiveBackdrop';
-import './workbench.css';
+import { AppShell } from '@/components/workbench/AppShell';
+import { Inspector, InspectorContext, type Inspection } from '@/components/workbench/Inspector';
+import { Sidebar } from '@/components/workbench/Sidebar';
+import { SidebarItem } from '@/components/workbench/SidebarItem';
+import { isSourceLocation } from '@/features/codelens/source-tree';
+import { useChatStore } from '@/features/chat/chat-store';
+import { rememberProjectOpened } from '@/features/home/project-open-history';
+import type { SourceLocation } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { useUiStore, type RouteId } from '@/stores/ui-store';
+import { useWorkspaceStore } from '@/stores/workspace-store';
+import { MODEL_NAV_ITEMS, NOTEBOOK_ROUTES } from './notebook-routes';
 
-type SectionLink = { label: string; to: string; descendants?: boolean };
-
-interface ToolSection {
-  label: string;
-  number: string;
-  english: string;
-  accent: string;
-  icon: typeof Wrench;
-  route: RouteId;
-  footer?: boolean;
-  links: SectionLink[];
-}
-
-const tools: ToolSection[] = [
-  { label: '模型', number: '05', english: 'MODEL LIBRARY', accent: 'var(--gateway-a)', icon: Layers3, route: 'gateway', links: [
-    { label: '本地模型', to: '/model-hub' }, { label: '高级管理', to: '/model-hub/config' },
-  ] },
-  { label: '测评', number: '06', english: 'EVALUATION LAB', accent: 'var(--model-lab-a)', icon: FlaskConical, route: 'gateway', links: [
-    { label: '模型试聊', to: '/model-check' }, { label: '正式测评', to: '/model-lab' },
-    { label: '数据集', to: '/model-lab/datasets' }, { label: '测评报告', to: '/evaluation-reports', descendants: true },
-    { label: '发布演练', to: '/release-center', descendants: true },
-  ] },
-  { label: '代码', number: '02', english: 'CODE INTELLIGENCE', accent: 'var(--codelens-a)', icon: CodeXml, route: 'codelens', links: [
-    { label: '项目索引', to: '/codelens' }, { label: '搜索代码', to: '/codelens#codelens-search-title' },
-    { label: '分析文件', to: '/codelens#file-analysis' },
-  ] },
-  { label: '记忆', number: '03', english: 'MEMORY ARCHIVE', accent: 'var(--nebula-a)', icon: Bookmark, route: 'nebula', links: [
-    { label: '已保存的记忆', to: '/nebula' }, { label: '历史记忆', to: '/nebula?view=history' },
-  ] },
-  { label: '系统', number: '04', english: 'SYSTEM TELEMETRY', accent: 'var(--devops-a)', icon: Wrench, route: 'devops', links: [
-    { label: '系统资源', to: '/devops' }, { label: '诊断工具', to: '/devops?view=diagnostics' },
-  ] },
-  { label: '设置', number: '07', english: 'PREFERENCES', accent: 'var(--settings-a)', icon: Settings, route: 'settings', footer: true, links: [
-    { label: '外观', to: '/settings' }, { label: '会话备份', to: '/settings#chat-backup' },
-    { label: '软件更新', to: '/settings#app-update' }, { label: '应用信息', to: '/settings#app-info' },
-  ] },
+const settingSections = [
+  { hash: '#chat-backup', label: '会话备份' },
+  { hash: '#app-update', label: '软件更新' },
+  { hash: '#app-info', label: '应用信息' },
 ];
 
-function includesPath(path: string, link: SectionLink) {
-  const { pathname } = parsePath(link.to);
-  return path === pathname || link.descendants && path.startsWith(pathname + '/');
-}
-
-function ToolSidebar({ tool, drawer, onNavigate, onOpenProject }: {
-  tool: ToolSection;
-  drawer?: boolean;
-  onNavigate?: () => void;
-  onOpenProject: () => void;
-}) {
-  const { pathname, hash, search } = useLocation();
-  const workspace = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId));
-  const workspaceReady = useWorkspaceStore(state => state.hydrated);
-  const matching = tool.links.filter(link => includesPath(pathname, link));
-  const current = matching.find(link => {
-    const to = parsePath(link.to);
-    return Boolean((to.hash || to.search) && (!to.hash || hash === to.hash) && (!to.search || search === to.search));
-  }) ?? matching[0];
-
-  return <aside className={drawer ? 'ns-project-sidebar ns-project-sidebar-drawer h-full flex-col' : 'ns-project-sidebar hidden h-full shrink-0 flex-col lg:flex'} aria-label={tool.label}>
-    <div className="ns-sidebar-top ns-tool-sidebar-top">
-      <div className="ns-tool-sidebar-meta">
-        <span className="ns-tool-sidebar-kicker">
-          <b>{tool.number}</b>
-          <span>{tool.english}</span>
-        </span>
-        <h2>{tool.label}</h2>
-      </div>
+function ToolSidebar({ model, drawer = false, onNavigate }: { model: boolean; drawer?: boolean; onNavigate?: () => void }) {
+  const { hash } = useLocation();
+  return <aside aria-label={model ? '模型' : '设置'} className={cn('h-full min-h-0 shrink-0 flex-col bg-bg-panel', drawer ? 'flex w-full' : 'hidden w-60 border-r border-border-soft lg:flex')}>
+    <h2 className="border-b border-border-soft px-5 py-4 text-view font-semibold">{model ? '模型' : '设置'}</h2>
+    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <nav aria-label={model ? '模型导航' : '设置导航'} className="grid gap-1">
+        {model ? MODEL_NAV_ITEMS.map(item => <SidebarItem key={item.to} to={item.to} onNavigate={onNavigate}>{item.label}</SidebarItem>) : <>
+          <SidebarItem to="/settings" end onNavigate={onNavigate}>应用设置</SidebarItem>
+          {settingSections.map(section => <Link key={section.hash} to={{ pathname: NOTEBOOK_ROUTES.settings, hash: section.hash }}
+            aria-current={hash === section.hash ? 'location' : undefined} onClick={onNavigate}
+            className="rounded-control px-2 py-2 text-ui text-text-2 hover:bg-secondary aria-[current=location]:font-medium">{section.label}</Link>)}
+        </>}
+      </nav>
     </div>
-    <nav className="ns-sidebar-scroll ns-section-links" aria-label={tool.label + '导航'}>
-      {tool.links.map(link => (
-        <Link key={link.to} to={link.to} aria-current={link === current ? 'page' : undefined} onClick={onNavigate}>
-          <span className="ns-section-link-label">{link.label}</span>
-        </Link>
-      ))}
+    <nav aria-label="主导航" className="grid gap-1 border-t border-border-soft p-3">
+      <SidebarItem to={NOTEBOOK_ROUTES.home} onNavigate={onNavigate}>项目</SidebarItem>
+      <SidebarItem to={NOTEBOOK_ROUTES.chat} onNavigate={onNavigate}>对话</SidebarItem>
+      {model ? <SidebarItem to={NOTEBOOK_ROUTES.settings} onNavigate={onNavigate}>设置</SidebarItem>
+        : <SidebarItem to={NOTEBOOK_ROUTES.localModels} onNavigate={onNavigate}>模型</SidebarItem>}
     </nav>
-    {workspaceReady && (
-      <div className="ns-tool-sidebar-foot">
-        <button type="button" className="ns-tool-workspace-chip" title={workspace?.project_path || workspace?.name || '打开项目'} onClick={() => { onNavigate?.(); onOpenProject(); }}>
-          <Folder size={14} aria-hidden="true" />
-          <span className="ns-tool-workspace-copy">
-            <strong>{workspace?.name ?? '本地工作区'}</strong>
-            <small>{workspace?.project_path || '未绑定项目目录'}</small>
-          </span>
-        </button>
-      </div>
-    )}
   </aside>;
 }
 
-export function AppLayout() {
-  const backend = useBackend();
+function readSourceSelection(
+  state: { sourceSelection?: { workspaceId?: string; projectPath?: string; location?: SourceLocation } } | null,
+  workspaceId: string,
+  projectPath: string,
+) {
+  const selection = state?.sourceSelection;
+  const source = selection?.location;
+  if (!projectPath || selection?.workspaceId !== workspaceId || selection.projectPath !== projectPath ||
+      !isSourceLocation(source)) return undefined;
+  return { ...source, end_line: Math.min(source.end_line, source.start_line + 199) };
+}
+
+export function AppLayout({ area }: { area: 'project' | 'models' | 'settings' }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const setRoute = useUiStore(state => state.setRoute);
   const projectOpen = useUiStore(state => state.projectPickerOpen);
   const setProjectOpen = useUiStore(state => state.setProjectPickerOpen);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const mobileTrigger = useRef<HTMLButtonElement>(null);
+  const setRoute = useUiStore(state => state.setRoute);
   const workspaceId = useWorkspaceStore(state => state.activeId);
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
-  const chatReady = useChatPersistence(state => state.ready);
-  const chat = location.pathname === '/chat';
-  const tool = tools.find(item => item.links.some(link => includesPath(location.pathname, link)));
-  const panelName = chat ? '项目与会话' : tool?.label ?? '导航';
-  const section = modelSection(location.pathname);
-  const archive = Boolean(section) && location.pathname !== '/model-hub';
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const [openedInspection, setOpenedInspection] = useState<{ scope: string; view: Inspection }>();
+  const projectPath = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId)?.project_path ?? '');
+  const sessionId = useChatStore(state => state.activeId);
+  const mobileTrigger = useRef<HTMLButtonElement>(null);
+  const inspectorTrigger = useRef<HTMLButtonElement>(null);
+  const priorFocus = useRef<HTMLElement | null>(null);
+  const { pathname } = location;
+  const project = area === 'project';
+  const model = area === 'models';
+  const threadView = pathname === NOTEBOOK_ROUTES.chat || pathname === NOTEBOOK_ROUTES.tasks && new URLSearchParams(location.search).get('task') === 'new';
+  const source = workspaceReady && pathname === NOTEBOOK_ROUTES.sources ? readSourceSelection(location.state, workspaceId, projectPath) : undefined;
+  const inspectorScope = JSON.stringify([
+    workspaceId, projectPath, pathname, location.search, threadView ? sessionId : null, source ? location.key : null,
+  ]);
+  const panelName = project ? '项目与会话' : model ? '模型导航' : '设置导航';
+
+  const restoreInspectorFocus = useCallback(() => {
+    const element = priorFocus.current;
+    if (element?.isConnected && element !== document.body) element.focus();
+    else if (inspectorTrigger.current?.isConnected) inspectorTrigger.current.focus();
+  }, []);
+
+  const openInspector = useCallback(() => {
+    priorFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setInspectorOpen(true);
+    setFocusRequest(value => value + 1);
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    setInspectorOpen(false);
+    restoreInspectorFocus();
+  }, [restoreInspectorFocus]);
+
+  const openInspection = useCallback((view: Inspection, trigger?: HTMLElement) => {
+    openInspector();
+    if (trigger) priorFocus.current = trigger;
+    setOpenedInspection({ scope: inspectorScope, view });
+  }, [inspectorScope, openInspector]);
+  const inspectorController = useMemo(() => ({ openInspection }), [openInspection]);
+
+  useEffect(() => {
+    setOpenedInspection(current => current?.scope === inspectorScope ? current : undefined);
+  }, [inspectorScope]);
+
+  useEffect(() => {
+    if (!source) return;
+    openInspector();
+  }, [location.key, source?.file, openInspector]);
+
+  useEffect(() => {
+    const route: RouteId = pathname === NOTEBOOK_ROUTES.memory ? 'nebula' : pathname === NOTEBOOK_ROUTES.sources ? 'codelens'
+      : pathname === NOTEBOOK_ROUTES.runtimeStatus ? 'devops' : model ? 'gateway' : project ? 'assistant' : 'settings';
+    setRoute(route);
+    setMobileNavOpen(false);
+    if (!project) setInspectorOpen(false);
+  }, [pathname, model, project, setRoute]);
+
+  useEffect(() => {
+    if (!project) return;
+    const shortcuts = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.shiftKey || event.altKey || event.ctrlKey === event.metaKey) return;
+      if (event.key !== '\\' && event.code !== 'Backslash') return;
+      const modal = document.activeElement?.closest('[role=dialog]');
+      if (modal && !modal.hasAttribute('data-inspector-dialog')) return;
+      event.preventDefault();
+      if (inspectorOpen) closeInspector();
+      else openInspector();
+    };
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
+  }, [project, inspectorOpen, closeInspector, openInspector]);
 
   useEffect(() => {
     if (!workspaceReady || !isTauri()) return;
-    function openProject(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.repeat ||
-        event.altKey || event.shiftKey || event.ctrlKey === event.metaKey ||
-        event.key.toLowerCase() !== 'o') return;
+    const shortcuts = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.shiftKey || event.altKey || event.ctrlKey === event.metaKey || event.key.toLowerCase() !== 'o') return;
       event.preventDefault();
       setProjectOpen(true);
-    }
-    window.addEventListener('keydown', openProject);
-    return () => window.removeEventListener('keydown', openProject);
+    };
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
   }, [workspaceReady, setProjectOpen]);
 
-  useEffect(() => {
-    if (workspaceReady && chatReady) useChatStore.getState().restoreWorkspaceSession(workspaceId);
-  }, [workspaceId, workspaceReady, chatReady]);
-
-  const selectSession = useCallback((sessionId: string, messageId?: string) => {
-    if (sessionId) useChatStore.getState().setActive(sessionId);
-    setMobileNavOpen(false);
-    navigate('/chat', { replace: chat, state: { historySelection: messageId ? { sessionId, messageId } : null } });
-  }, [navigate, chat]);
-
-  useEffect(() => {
-    const route = chat ? 'assistant' : tool?.route;
-    if (route) setRoute(route);
-    setMobileNavOpen(false);
-  }, [chat, tool, setRoute]);
-
-  const primaryTools = tools.filter(item => !item.footer);
-  const footerTools = tools.filter(item => item.footer);
-
-  return <div
-    className="ns-app-shell ns-reference-shell ns-workbench flex min-h-0 flex-1 overflow-hidden"
-    data-model-archive-active={archive}
-    data-project-chat={chat}
-  >
-    <a href="#workspace-main" className="ns-skip-link" onClick={event => { event.preventDefault(); document.getElementById('workspace-main')?.focus(); }}>跳到主要内容</a>
-    <WorkspaceHandoff />
-    <nav className="ns-tool-rail" aria-label="主导航">
-      <div className="ns-rail-group">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Link to="/chat" className="ns-rail-button" aria-label="对话" aria-current={chat ? 'page' : undefined} style={{ '--item-accent': 'var(--chat-a)' } as CSSProperties}>
-              <MessageSquare aria-hidden="true" />
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent side="right">对话</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button type="button" className="ns-rail-button" aria-label="打开项目" aria-haspopup="dialog" aria-expanded={projectOpen} disabled={!workspaceReady} onClick={() => setProjectOpen(true)}>
-              <FolderOpen aria-hidden="true" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right">打开项目</TooltipContent>
-        </Tooltip>
-      </div>
-
-      <i className="ns-rail-divider" aria-hidden="true" />
-      <div className="ns-rail-signal"><WorkspaceSignal /></div>
-
-      <div className="ns-rail-group">
-        {primaryTools.map(item => (
-          <Tooltip key={item.label}>
-            <TooltipTrigger asChild>
-              <Link
-                className="ns-rail-button"
-                aria-label={item.label}
-                aria-current={item === tool ? 'page' : undefined}
-                to={item.links[0].to}
-                style={{ '--item-accent': item.accent } as CSSProperties}
-              >
-                <item.icon aria-hidden="true" />
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent side="right">{item.label}</TooltipContent>
-          </Tooltip>
-        ))}
-      </div>
-
-      <div className="ns-rail-group ns-rail-footer">
-        <CommandPalette />
-        {footerTools.map(item => (
-          <Tooltip key={item.label}>
-            <TooltipTrigger asChild>
-              <Link
-                className="ns-rail-button"
-                aria-label={item.label}
-                aria-current={item === tool ? 'page' : undefined}
-                to={item.links[0].to}
-                style={{ '--item-accent': item.accent } as CSSProperties}
-              >
-                <item.icon aria-hidden="true" />
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent side="right">{item.label}</TooltipContent>
-          </Tooltip>
-        ))}
-      </div>
-    </nav>
-
-    <div className="ns-workbench-frame flex min-w-0 flex-1">
-      {chat ? <SessionSidebar className="hidden lg:flex" onSelect={selectSession} /> : tool && <ToolSidebar tool={tool} onOpenProject={() => setProjectOpen(true)} />}
-      <div className="ns-workspace-column" data-model-archive-active={archive} data-model-section={section?.id}>
-        <ModelArchiveBackdrop active={archive} />
-        {(chat || tool) && <div className="ns-project-mobile-header flex shrink-0 items-center gap-2 px-3 lg:hidden">
-          <Button ref={mobileTrigger} variant="ghost" size="icon" aria-label={chat ? '打开项目侧栏' : '打开' + panelName + '侧栏'} onClick={() => setMobileNavOpen(true)}><Menu aria-hidden="true" /></Button>
-          <span className="text-xs font-medium text-text-2">{chat ? '对话' : panelName}</span>
-        </div>}
-        <div className="ns-workspace-content flex min-h-0 flex-1">
-          <Dialog open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-            <DialogContent className="ns-nav-dialog top-0 left-0 h-dvh max-w-[300px] translate-x-0 translate-y-0 gap-0 rounded-none border-r border-border-soft bg-bg-app p-0 shadow-pop sm:max-w-[300px] lg:hidden"
-              onOpenAutoFocus={event => { event.preventDefault(); if (event.target instanceof HTMLElement) event.target.focus(); }}
-              onCloseAutoFocus={event => { if (mobileTrigger.current?.offsetParent) { event.preventDefault(); mobileTrigger.current.focus(); } }}>
-              <DialogTitle className="sr-only">{panelName}</DialogTitle>
-              <DialogDescription className="sr-only">{chat ? '打开项目、对话或任务。' : '选择' + panelName + '页面。'}</DialogDescription>
-              {chat ? <SessionSidebar className="ns-project-sidebar-drawer" onSelect={selectSession} onNavigate={() => setMobileNavOpen(false)} />
-                : tool && <ToolSidebar drawer tool={tool} onNavigate={() => setMobileNavOpen(false)} onOpenProject={() => setProjectOpen(true)} />}
-            </DialogContent>
-          </Dialog>
-          <main id="workspace-main" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col outline-none">
-            <div key={location.pathname.split('/')[1]} className="ns-page ns-project-page flex min-h-0 flex-1 flex-col"><Outlet /></div>
-          </main>
-        </div>
-        {backend.health === 'online' && !backend.backendError && !Object.values(backend.modules).some(m => m.state === 'error') ? <span role="status" className="sr-only">后端在线</span> : <StatusBar backend={backend} />}
-      </div>
+  const closeMobile = () => setMobileNavOpen(false);
+  const toolbar = <>
+    <div className={cn('flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-soft bg-bg-app px-2 sm:px-3', !project && 'lg:hidden')}>
+      <Button ref={mobileTrigger} variant="ghost" size="sm" className="lg:hidden" aria-label={'打开' + panelName} onClick={() => setMobileNavOpen(true)}>
+        <Menu aria-hidden="true" />{project ? '项目菜单' : model ? '模型菜单' : '设置菜单'}
+      </Button>
+      {project && <Button ref={inspectorTrigger} variant="ghost" size="sm" className="ml-auto" aria-pressed={inspectorOpen} aria-keyshortcuts="Control+Backslash"
+        aria-label={inspectorOpen ? '收起检查器' : '打开检查器'} onClick={inspectorOpen ? closeInspector : openInspector}>
+        <PanelRight aria-hidden="true" />检查器
+      </Button>}
     </div>
-    <ProjectPickerDialog open={projectOpen} onOpenChange={setProjectOpen} onProjectSaved={() => selectSession(useChatStore.getState().activeId ?? '')} />
-  </div>;
+    <Dialog open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+      {mobileNavOpen && <DialogContent className="inset-y-0 top-0 left-0 flex h-dvh max-h-none w-full max-w-[280px] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 p-0 lg:hidden"
+        onCloseAutoFocus={event => { event.preventDefault(); mobileTrigger.current?.focus(); }}>
+        <DialogTitle className="sr-only">{panelName}</DialogTitle>
+        <DialogDescription className="sr-only">选择要打开的页面。</DialogDescription>
+        {project ? <Sidebar drawer onNavigate={closeMobile} /> : <ToolSidebar drawer model={model} onNavigate={closeMobile} />}
+      </DialogContent>}
+    </Dialog>
+  </>;
+
+  return <InspectorContext.Provider value={inspectorController}><AppShell
+    sidebar={project ? <Sidebar /> : <ToolSidebar model={model} />}
+    toolbar={toolbar}
+    inspector={project && <Inspector open={inspectorOpen} focusRequest={focusRequest} onClose={closeInspector} restoreFocus={restoreInspectorFocus} inspection={openedInspection?.scope === inspectorScope ? openedInspection.view : source ? {
+      title: source.file,
+      description: '第 ' + source.start_line + ' 至 ' + source.end_line + ' 行',
+      content: <SourceEvidence key={location.key + workspaceId} workspaceId={workspaceId} location={source} />,
+    } : undefined} />}
+  >
+    <Outlet />
+    <ProjectPickerDialog open={projectOpen} onOpenChange={setProjectOpen} onProjectSaved={() => {
+      const state = useWorkspaceStore.getState();
+      if (state.workspaces.find(item => item.id === state.activeId)?.project_path) rememberProjectOpened(state.activeId);
+      navigate(NOTEBOOK_ROUTES.chat, { replace: pathname === NOTEBOOK_ROUTES.chat });
+    }} />
+  </AppShell></InspectorContext.Provider>;
 }

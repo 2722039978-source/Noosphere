@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/noosphere/backend/internal/devops/tools"
 )
@@ -293,6 +294,12 @@ func parsePlanResponse(resp string) PlanResult {
 func trunc(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	if n < 0 {
+		n = 0
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "..."
 }

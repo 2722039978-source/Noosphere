@@ -1,0 +1,12 @@
+Noosphere business workspace architectural still
+
+Generated with the built-in image generation tool from the user's selected
+CodeLens / Nebula / DevOps reference. Contains scenery only; all controls,
+text, icons, measurements and state are rendered by the application.
+
+Art direction / prompt: one 16:9 warm ivory architectural background, thin
+diagonal porcelain panel seams, sparse champagne-gold construction hairlines
+and brass fastenings, shallow white relief along the right edge, soft studio
+daylight and broad calm negative space for editable interface content.
+No collage, windows, sidebar, cards, controls, lettering, logos or statistics.
+The PNG source is retained locally. Delivery converts its format to WebP only.

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -50,15 +51,18 @@ func (s *Server) restoreSessions() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	restored := make(map[string]*Session)
+	// Merge metadata and memories in one pass. Records arrive in arbitrary order.
 	for key, value := range s.eng.Records("") {
 		if strings.HasPrefix(key, "__session_meta:") {
 			var sess Session
 			if json.Unmarshal(value, &sess) == nil && sess.ID != "" {
+				if earlier := restored[sess.ID]; earlier != nil {
+					sess.memories = earlier.memories
+				}
 				restored[sess.ID] = &sess
 			}
+			continue
 		}
-	}
-	for _, value := range s.eng.Records("") {
 		var record service.MemoryRecord
 		if json.Unmarshal(value, &record) != nil || record.SessionID == "" || record.ID == "" {
 			continue
@@ -69,6 +73,16 @@ func (s *Server) restoreSessions() {
 			restored[sess.ID] = sess
 		}
 		sess.memories = append(sess.memories, Memory{ID: record.ID, Content: record.Content, Type: string(record.Type), Metadata: record.Metadata, Tags: record.Tags, CreatedAt: record.CreatedAt.Format(time.RFC3339)})
+	}
+	// A session may have been opened before its first persistent memory.
+	// Preserve it and keep the pointers used by in-flight request handlers stable.
+	for id, existing := range s.sessions {
+		if next := restored[id]; next != nil {
+			existing.Name, existing.CreatedAt, existing.memories = next.Name, next.CreatedAt, next.memories
+			restored[id] = existing
+		} else if len(existing.memories) == 0 {
+			restored[id] = existing
+		}
 	}
 	s.sessions = restored
 }
@@ -111,7 +125,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		SessionID string `json:"session_id"`
 		Name      string `json:"name"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
 	if req.SessionID == "" {
 		req.SessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
 	}
@@ -123,16 +141,20 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.sessions[req.SessionID] = &Session{
+	sess := &Session{
 		ID: req.SessionID, Name: req.Name,
 		CreatedAt: time.Now(), memories: make([]Memory, 0),
 	}
-	value, _ := json.Marshal(s.sessions[req.SessionID])
+	if existing := s.sessions[req.SessionID]; existing != nil {
+		sess.memories = existing.memories
+	}
+	value, _ := json.Marshal(sess)
 	if err := s.eng.PutText("__session_meta:"+req.SessionID, value, ""); err != nil {
 		s.mu.Unlock()
 		writeError(w, 500, "session persistence failed")
 		return
 	}
+	s.sessions[req.SessionID] = sess
 	s.mu.Unlock()
 	log.Printf("[nebula] session created: %s", req.SessionID)
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
@@ -298,6 +320,11 @@ func (s *Server) getMemory(w http.ResponseWriter, r *http.Request, sess *Session
 
 func (s *Server) deleteMemory(w http.ResponseWriter, r *http.Request, sess *Session, memoryID string) {
 	s.mu.Lock()
+	if err := s.eng.Delete(sess.ID + ":" + memoryID); err != nil {
+		s.mu.Unlock()
+		writeError(w, http.StatusInternalServerError, "memory delete failed: "+err.Error())
+		return
+	}
 	filtered := make([]Memory, 0)
 	for _, m := range sess.memories {
 		if m.ID != memoryID {
@@ -306,8 +333,6 @@ func (s *Server) deleteMemory(w http.ResponseWriter, r *http.Request, sess *Sess
 	}
 	sess.memories = filtered
 	s.mu.Unlock()
-	key := fmt.Sprintf("%s:%s", sess.ID, memoryID)
-	s.eng.Delete(key)
 	writeJSON(w, http.StatusOK, map[string]interface{}{"deleted": true})
 }
 

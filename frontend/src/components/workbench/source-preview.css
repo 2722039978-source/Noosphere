@@ -1,0 +1,9 @@
+@keyframes notebook-source-highlight {
+  from { background: var(--border-soft); }
+  to { background: var(--secondary); }
+}
+
+.ns-source-line[data-cited='true'] {
+  background: var(--secondary);
+  animation: notebook-source-highlight var(--motion-normal) var(--motion-ease);
+}

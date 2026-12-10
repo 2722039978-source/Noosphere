@@ -183,7 +183,7 @@ func TestCredentialSaveNeverReplacesLockedOrInvalidStore(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "models.yaml")
 			store := &fixtureSecretStore{status: status}
 			g := &Gateway{configPath: path, secretStore: store, config: &GatewayConfig{}}
-			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"id":"cloud","provider":"openai","api_key":"test-secret"}`))
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"id":"cloud","provider":"openai","model_name":"fixture","api_key":"test-secret"}`))
 			w := httptest.NewRecorder()
 			g.HandleAddModel(w, r)
 			if w.Code == http.StatusCreated || store.creates != 0 || len(g.config.Models) != 0 ||
@@ -204,7 +204,7 @@ func TestExplicitCredentialSaveCreatesKeyWithoutOverwritingForeignCiphertext(t *
 	if store.creates != 0 {
 		t.Fatal("startup replaced a missing master key")
 	}
-	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"id":"cloud","provider":"openai","api_key":"test-secret"}`))
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"id":"cloud","provider":"openai","model_name":"fixture","api_key":"test-secret"}`))
 	w := httptest.NewRecorder()
 	g.HandleAddModel(w, r)
 	if w.Code != http.StatusCreated || store.creates != 1 || strings.Contains(w.Body.String(), "test-secret") {

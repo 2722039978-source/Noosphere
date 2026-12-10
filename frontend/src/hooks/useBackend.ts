@@ -37,6 +37,8 @@ export interface ModuleStateCompat {
 
 function useBackendController() {
   const [health, setHealth] = useState<string>("checking");
+  const [degraded, setDegraded] = useState(false);
+  const [failedModules, setFailedModules] = useState<string[]>([]);
   const [modules, setModules] = useState<Record<string, ModuleStateCompat>>({});
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [modelsReady, setModelsReady] = useState(false);
@@ -59,6 +61,9 @@ function useBackendController() {
     const request = (async () => {
       try {
         const d = await api.checkHealth();
+        setDegraded(d.degraded === true);
+        const failed = Array.isArray(d.failed_modules) ? d.failed_modules : [];
+        setFailedModules(previous => JSON.stringify(previous) === JSON.stringify(failed) ? previous : failed);
         setHealth(d.status === "ok" ? "online" : "error");
         setConnectionError(d.status === "ok" ? null : `后端健康检查返回异常状态：${d.status}`);
         if (d.status === "ok") setStartError(null);
@@ -302,7 +307,7 @@ function useBackendController() {
     startError || backendStatus.error?.trim() || connectionError;
 
   return useMemo(() => ({
-    health, modules, models, modelsReady, modelsError, deepSeekOCRAvailable, sessions, metrics, backendStatus, retryCount,
+    health, degraded, failedModules, modules, models, modelsReady, modelsError, deepSeekOCRAvailable, sessions, metrics, backendStatus, retryCount,
     backendError, startingBackend, restartBackend,
     checkHealth, loadModels, addModel, deleteModel,
     loadSessions, createSession, storeMemory, searchMemories,
@@ -310,7 +315,7 @@ function useBackendController() {
     loadGatewayStats, loadNebulaStats, listTools, getDevOpsStatus,
     chat, indexProject, searchCode, analyzeFile,
   }), [
-    health, modules, models, modelsReady, modelsError, deepSeekOCRAvailable, sessions, metrics, backendStatus, retryCount,
+    health, degraded, failedModules, modules, models, modelsReady, modelsError, deepSeekOCRAvailable, sessions, metrics, backendStatus, retryCount,
     backendError, startingBackend, restartBackend,
     checkHealth, loadModels, addModel, deleteModel,
     loadSessions, createSession, storeMemory, searchMemories,

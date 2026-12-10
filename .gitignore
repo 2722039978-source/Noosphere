@@ -68,6 +68,9 @@ desktop/src-tauri/logs/
 !/CROSS_PLATFORM_ACCEPTANCE.md
 !/MODEL_GUIDE.md
 
+# Noema 是同级目录中的独立项目。Noosphere 的 GitHub 推送须排除该目录。
+/Noema/
+
 # Local reference checkout and personal planning exports
 /RhineLabUI/
 /docs/*
@@ -98,16 +101,28 @@ playwright-report/
 test-results/
 coverage/
 
-# 开发测试保留在本地，公开四个核心测试文件
+# 开发测试默认保留在本地，下列测试纳入版本管理
 **/tests/
 !/frontend/tests/
 /frontend/tests/*
 !/frontend/tests/model-library-ui.cjs
+!/frontend/tests/notebook-tasks-ui.cjs
+!/frontend/tests/notebook-model-space.cjs
+!/frontend/tests/notebook-runtime-status.cjs
+!/frontend/tests/notebook-archive.cjs
 **/testdata/
 **/fixtures/
 *_test.go
 test_*.py
 *.test.*
+!/frontend/tests/notebook-contrast.test.mjs
+!/frontend/tests/notebook-launch.test.mjs
+!/frontend/tests/notebook-source-preview.test.mjs
+!/frontend/tests/notebook-citations.test.mjs
+!/frontend/tests/notebook-run-timeline.test.mjs
+!/frontend/tests/model-task-navigation.test.mjs
+!/frontend/tests/composer-tokens.test.mjs
+!/frontend/tests/render-budget.test.mjs
 *.spec.*
 /scripts/test-*
 /scripts/verify-t11-t12.cjs
@@ -157,3 +172,20 @@ backend/python/codelens/requirements-dev.txt
 !/frontend/tests/local-expiry.test.mjs
 
 !/frontend/tests/refinement-ui.cjs
+
+# Workspace-only tooling and source-controlled regression tests
+/.codex/
+!/backend/internal/workspaces/list_upload_test.go
+!/backend/internal/middleware/response_test.go
+!/backend/internal/agent/renderpack/http_errors_test.go
+!/backend/cmd/server/runtime_storage_test.go
+!/backend/cmd/server/embedding_startup_test.go
+!/backend/python/codelens/test_project_index.py
+!/backend/python/codelens/test_security.py
+!/backend/python/codelens/test_source_trace.py
+!/backend/python/codelens/test_symbol_chunks.py
+
+!/frontend/tests/model-engineering-contract.test.mjs
+!/frontend/tests/overview-navigation.test.mjs
+!/backend/internal/agent/sandbox/cache_publication_windows_test.go
+!/backend/internal/agent/host/draft_rename_windows_test.go

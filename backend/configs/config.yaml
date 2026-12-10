@@ -18,13 +18,13 @@ modules:
     enabled: true
     data_dir: ./data/nebula
     # ---- Embedding ----
-    # provider: openai (API) | ollama (local) | mock (random)
+    # provider: openai (API) | ollama (local) | mock (local lexical vectors)
     # api_key auto-resolved from Gateway secure storage if empty
-    # base_url defaults to https://api.openai.com/v1
-    # model defaults to text-embedding-3-small
+    # base_url defaults to https://api.openai.com/v1 or http://localhost:11434/api
+    # model defaults to text-embedding-3-small for OpenAI and nomic-embed-text for Ollama
     embedding:
       provider: openai
-      model: text-embedding-3-small
+      # model: text-embedding-3-small
       dim: 128
   devops:
     enabled: true

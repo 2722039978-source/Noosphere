@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Box, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -7,20 +8,32 @@ import { isLocalModel, modelChoiceStatus, modelConnectionKey, needsModelSetup, t
 
 const BROWSE = 'browse';
 
-export function LocalModelPicker({ choices, current, disabled, label, className, onSelect, onBrowse }: {
+export function LocalModelPicker({ choices, current, disabled, label, className, openRequest, onOpenRequestHandled, onSelect, onBrowse }: {
   choices: LocalModelChoice[];
   current?: ModelConfig;
   disabled?: boolean;
   label: string;
   className?: string;
+  openRequest?: string;
+  onOpenRequestHandled?: () => void;
   onSelect: (choice: LocalModelChoice) => void;
   onBrowse: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const handledRequest = useRef<string>();
+  useEffect(() => {
+    if (!openRequest || disabled || handledRequest.current === openRequest) return;
+    handledRequest.current = openRequest;
+    if (choices.length) setOpen(true);
+    else onBrowse();
+    onOpenRequestHandled?.();
+  }, [choices.length, disabled, onBrowse, onOpenRequestHandled, openRequest]);
+
   const key = current?.enabled !== false && current ? modelConnectionKey(current) : '';
   const selected = choices.find(choice => choice.key === key);
   if (!choices.length) return <Button type="button" variant="ghost" size="sm" className={className} disabled={disabled} onClick={onBrowse}><Box aria-hidden="true" />连接模型</Button>;
 
-  return <Select disabled={disabled} value={selected && !needsModelSetup(selected) ? selected.key : ''} onValueChange={value => {
+  return <Select disabled={disabled} open={open} onOpenChange={setOpen} value={selected && !needsModelSetup(selected) ? selected.key : ''} onValueChange={value => {
     if (value === BROWSE) onBrowse();
     else {
       const choice = choices.find(item => item.key === value);
@@ -43,7 +56,7 @@ export function LocalModelPicker({ choices, current, disabled, label, className,
           </SelectItem>;
         })}
       </SelectGroup>
-      <SelectItem value={BROWSE} className="mt-1 border-t border-border-soft"><span className="inline-flex items-center gap-2 text-brand"><Search size={14} aria-hidden="true" />查找本地模型…</span></SelectItem>
+      <SelectItem value={BROWSE} className="mt-1 border-t border-border-soft"><span className="inline-flex items-center gap-2 text-text-2"><Search size={16} strokeWidth={1.5} aria-hidden="true" />查找本地模型…</span></SelectItem>
     </SelectContent>
   </Select>;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Box, FolderOpen, RefreshCw } from 'lucide-react';
+import { FolderOpen, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { api, errMessage, type LibraryChange, type LocalEngine, type LocalEngineAction, type ModelConfig, type ModelDiagnostic } from '@/lib/api';
 import { useBackend } from '@/hooks/useBackend';
@@ -163,14 +163,14 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
   }
 
   return <div className="ns-model-connection">
+    {!standalone && <h3 className="text-ui font-semibold">本机模型</h3>}
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
     <ImportModels models={library.data?.models ?? []} run={perform} change={changeLibrary} busy={!!working} onImport={id => {
       setSearch('');
       const target = discovery.engines.find(item => item.id === 'custom_llama');
       if (target) setSelectedKey(modelConnectionKey({ ...target, model_name: id }));
     }} />
-    <div className="ns-model-list-heading">
-      {!standalone && <h3>本机模型</h3>}
-      <Button variant="ghost" size="sm" disabled={discovery.isFetching || !!working} onClick={() => { void discovery.refetch(); void library.refetch(); }}><RefreshCw size={14} aria-hidden="true" />重新扫描</Button>
+      <Button variant="outline" size="sm" disabled={discovery.isFetching || !!working} onClick={() => { void discovery.refetch(); void library.refetch(); }}><RefreshCw aria-hidden="true" />重新扫描</Button>
     </div>
     {checking && <p role="status" className="text-xs text-text-2">正在查找本地模型…</p>}
     {discovery.isError && <p role="alert" className="text-xs text-err">{errMessage(discovery.error)}</p>}
@@ -182,23 +182,22 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
       {matched.map(item => <button key={item.key} type="button" disabled={!!working} aria-pressed={selection?.key === item.key} onClick={() => {
         setSelectedKey(item.key); setResult(undefined); setError(''); setLog(undefined);
       }}>
-        <Box size={17} aria-hidden="true" />
         <span>{item.name}</span>
         <small data-online={modelIsOnline(item) && item.config?.enabled !== false}>{modelChoiceStatus(item)}</small>
       </button>)}
     </div>}
-    {!checking && !choices.length && <p className="text-sm text-text-2">请选择 GGUF 文件，或启动 Ollama、LM Studio 后重新扫描。</p>}
-    {!checking && !search && selectedKey && !selection && <p role="alert" className="text-xs text-err">未找到所选模型，请重新扫描或选择列表中的模型。</p>}
-    {entry && library.data && <LibraryModelDetails key={`model:${entry.id || entry.path}`} model={entry} library={library.data} run={perform} change={changeLibrary} busy={!!working || generating || !!selection?.model?.loaded || engine?.state === 'starting'} onForget={() => setSelectedKey('')} />}
-    <RuntimeManager key={`runtime:${entry?.id ?? ''}`} library={library.data} required={!!entry && entry.status.startsWith('runtime_')} busy={!!working || generating || !!discovery.engines.find(item => item.id === 'custom_llama' && item.managed)} run={perform} change={changeLibrary} />
+    {!checking && !choices.length && <p className="text-ui text-text-2">请选择 GGUF 文件，或启动 Ollama、LM Studio 后重新扫描。</p>}
+    {!checking && selectedKey && !selection && <p role="alert" className="text-xs text-err">未找到所选模型，请重新扫描或选择列表中的模型。</p>}
+    {entry && library.data && <LibraryModelDetails key={JSON.stringify(entry)} model={entry} library={library.data} run={perform} change={changeLibrary} busy={!!working || generating || !!selection?.model?.loaded || engine?.state === 'starting'} onForget={() => setSelectedKey('')} />}
+    <RuntimeManager key={entry?.id ?? ''} library={library.data} required={!!entry && entry.status.startsWith('runtime_')} busy={!!working || generating || !!discovery.engines.find(item => item.id === 'custom_llama' && item.managed)} run={perform} change={changeLibrary} />
     {selection && <div className="ns-model-use">
       {switching && <p>切换时会先停止 {conflictName}。</p>}
       {waitingForOther && <p>{conflictName} 正在启动，完成后可以切换。</p>}
       {externalConflict && <p>请先在原应用中停止 {conflictName} 服务，再重新扫描。</p>}
       {engine?.error && !online && !working && <p>{engine.error}</p>}
-      {selection.config?.enabled === false && <p>此模型已停用，可在高级管理中启用。</p>}
+      {selection.config?.enabled === false && <p>此模型已停用，可在 API 连接中编辑配置。</p>}
       <div className="ns-model-use-actions">
-        {engine && canStart && allowAutoStart && <label><input type="checkbox" checked={auto} disabled={!!working} onChange={event => setAuto(event.target.checked)} />下次自动启动</label>}
+        {engine && canStart && allowAutoStart && <label><input type="checkbox" className="accent-primary" checked={auto} disabled={!!working} onChange={event => setAuto(event.target.checked)} />下次自动启动</label>}
         <Button disabled={!!working || checking || !modelsReady || generating || selection.config?.enabled === false ||
           engine?.state === 'starting' || needsStart && (!canStart || externalConflict || waitingForOther)} onClick={() => void useModel()}>{actionLabel}</Button>
       </div>
@@ -210,17 +209,17 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
     {working && <p role="status" className="text-xs text-text-2">{working}</p>}
     {generating && <p className="text-xs text-text-2">对话正在运行，结束后可切换模型。</p>}
     {result && <ConnectionDiagnostics result={result} />}
-    {error && <p role="alert" className="ns-form-error">{error}</p>}
-    <details className="ns-record-detail">
+    {error && <p role="alert" className="text-label text-signal">{error}</p>}
+    <details className="ns-model-details">
       <summary>高级选项</summary>
-      <div className="ns-detail-body grid gap-3 text-xs text-text-2">
+      <div className="grid gap-3 px-3 pb-3 text-label text-text-2">
         <Button className="justify-self-start" variant="outline" size="sm" disabled={!!working} onClick={() => void perform(async () => {
           const path = await api.pickProjectFolder();
           if (path && mounted.current) { setDirectory(path); setSelectedKey(''); setLog(undefined); }
-        })}><FolderOpen size={14} aria-hidden="true" />选择模型目录…</Button>
+        })}><FolderOpen aria-hidden="true" />选择模型目录…</Button>
         {engine && <div className="grid gap-2">
-          <p className="break-all">{engine.base_url}{engine.version ? ' · ' + engine.version : ''}</p>
-          {engine.directory && <p className="break-all">{engine.directory}</p>}
+          <p className="wrap-anywhere font-mono">{engine.base_url}{engine.version ? ' · ' + engine.version : ''}</p>
+          {engine.directory && <p className="wrap-anywhere font-mono">{engine.directory}</p>}
           <div className="flex flex-wrap gap-2">
             {engine.managed && (!custom || selection?.model?.loaded) && allowAutoStart && <>
               <Button size="sm" variant="outline" disabled={!!working || generating} onClick={() => void perform(async () => { await operate(engine, 'stop'); })}>停止服务</Button>
@@ -230,11 +229,11 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
               setWorking('正在读取日志…'); setLog(await api.localEngineLog(engine.id));
             })}>查看日志</Button>}
           </div>
-          {log && <><p className="break-all">{log.path}</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap">{log.content || '暂无日志'}</pre></>}
+          {log && <><p className="wrap-anywhere font-mono">{log.path}</p><pre className="max-h-44 overflow-auto rounded-panel border border-border-soft bg-bg-app p-3 font-mono whitespace-pre-wrap">{log.content || '暂无日志'}</pre></>}
         </div>}
         {discovery.engines.filter(item => item.id in installation && !item.models.length).map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2">
           <span>{item.name}</span>
-          {!item.installed ? <a className="text-brand underline underline-offset-4" href={installation[item.id]} target="_blank" rel="noreferrer">安装</a>
+          {!item.installed ? <a className="text-text-1 underline underline-offset-4" href={installation[item.id]} target="_blank" rel="noreferrer">安装</a>
             : (item.can_start ?? item.installed) && item.state !== 'online' ? <Button size="sm" variant="outline" disabled={!!working || generating || item.state === 'starting'} onClick={() => void perform(async () => { await operate(item, 'start'); })}>启动服务</Button>
             : <span>{item.error || '未发现模型'}</span>}
         </div>)}

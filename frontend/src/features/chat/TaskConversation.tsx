@@ -1,13 +1,19 @@
-import { RenderMarkdown } from './MessageBubble';
-import { useState } from 'react';
-import { ArrowLeft, ArrowUpRight, RotateCcw } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
 import { useRunRecord } from '@/hooks/useRunRecord';
 import { AgentDeliveryPanel } from '@/components/AgentDeliveryPanel';
+import { AgentRunTimeline } from '@/components/AgentRunTimeline';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, RotateCcw } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { AgentActions } from '@/components/AgentActions';
 import { AgentResultView } from '@/components/AgentTaskRecord';
-import { AgentRunTimeline } from '@/components/AgentRunTimeline';
 import { Button } from '@/components/ui/button';
+import { LoadingState } from '@/components/ui/feedback';
+import { useInspector } from '@/components/workbench/Inspector';
+import { RunTimeline } from '@/components/workbench/RunTimeline';
+import { ViewHeader } from '@/components/workbench/ViewHeader';
+import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
+import { projectSourceKey } from '@/features/codelens/source-queries';
 import { useBackend } from '@/hooks/useBackend';
 import { api, errMessage, type WorkspaceRun } from '@/lib/api';
 import { chatCapabilityBlocker, selectedChatModel } from '@/lib/model-capabilities';
@@ -24,16 +30,20 @@ function taskResult(run: WorkspaceRun) {
 
 export function TaskConversation({ runId }: { runId: string }) {
   const navigate = useNavigate();
+  const { openInspection } = useInspector();
+  const tasks = useQueryClient();
   const { models, modelsReady } = useBackend();
   const workspace = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId));
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
   const workspaceId = workspace?.id ?? '';
   const ready = useChatPersistence(state => state.ready);
   const generation = useGenerationStore(state => state.active);
-  const query = useRunRecord(workspaceId, runId, workspaceReady);
-  const record = query.data;
-  const [error, setError] = useState('');
-  const refresh = () => { setError(''); void query.refetch(); };
+  const validId = /^[a-zA-Z0-9_-]{1,128}$/.test(runId);
+  const observation = useRunRecord(workspaceId, runId, workspaceReady && validId);
+  const record = observation.data;
+  const [controlError, setError] = useState('');
+  const error = !validId ? '任务标识无效。' : controlError || (observation.error ? errMessage(observation.error) : '');
+  const refresh = () => { setError(''); if (validId) void observation.refetch(); };
   const [stopping, setStopping] = useState(false);
   const [switching, setSwitching] = useState(false);
   const run = record?.run;
@@ -43,6 +53,16 @@ export function TaskConversation({ runId }: { runId: string }) {
   const liveConversation = active && generation?.sessionId === session?.id && generation?.workspaceId === workspaceId;
   const originAssistant = session?.messages.findIndex(message => message.agentRunId === runId) ?? -1;
   const question = originAssistant > 0 ? session?.messages[originAssistant - 1] : undefined;
+
+  useEffect(() => {
+    if (!run || isRunActive(run)) return;
+    void tasks.invalidateQueries({ queryKey: ['workspace-tasks', workspaceId] });
+    if (run.kind === 'index' && run.status === 'completed' && useWorkspaceStore.getState().activeId === workspaceId) {
+      void useWorkspaceStore.getState().refresh().then(() => {
+        void tasks.invalidateQueries({ queryKey: projectSourceKey(workspaceId) });
+      }).catch(() => {});
+    }
+  }, [run?.id, run?.kind, run?.status, tasks, workspaceId]);
 
   const showRun = run?.workspace_id === workspaceId ? run : undefined;
   const goal = showRun?.goal || (question?.role === 'user' ? question.content : '') || showRun?.title || '';
@@ -55,13 +75,46 @@ export function TaskConversation({ runId }: { runId: string }) {
   const originalUnavailable = Boolean(showRun?.model_id && (!originalModel || originalModel.enabled === false));
   const destination = showRun ? workspaceRunDestination(showRun) : null;
 
+  function inspectRun(trigger: HTMLButtonElement) {
+    if (!showRun || useWorkspaceStore.getState().activeId !== workspaceId) return;
+    const planning = events.filter(event => event.phase === 'planning' && event.message);
+    openInspection({
+      title: showRun.title || '任务详情',
+      description: TASK_KIND_LABEL[showRun.kind] ?? showRun.kind,
+      content: <>
+        {goal && <section className="space-y-2"><h3 className="font-semibold">目标</h3><p className="whitespace-pre-wrap wrap-anywhere">{goal}</p></section>}
+        {planning.length > 0 && <section className="space-y-2"><h3 className="font-semibold">计划阶段记录</h3><ul className="space-y-1">
+          {planning.map(event => <li key={event.seq}>{event.message}</li>)}
+        </ul></section>}
+        <section className="space-y-2"><h3 className="font-semibold">项目与模型</h3><dl className="grid gap-2 text-label">
+          <div><dt className="text-text-3">运行时项目</dt><dd className="font-mono wrap-anywhere">{showRun.project ? showRun.project.path || '无项目文件夹' : '旧记录未保存项目快照'}</dd></div>
+          <div><dt className="text-text-3">索引版本</dt><dd className="font-mono wrap-anywhere">{showRun.project?.id || '无可用快照'}</dd></div>
+          <div><dt className="text-text-3">模型</dt><dd>{originalModel?.name || showRun.model_id || '无'}{originalUnavailable ? ' · 当前不可用' : ''}</dd></div>
+        </dl></section>
+      </>,
+    }, trigger);
+  }
+
+  async function cancelRun() {
+    if (!showRun || !active || stopping || useWorkspaceStore.getState().activeId !== workspaceId) return;
+    setStopping(true);
+    try {
+      await api.cancelWorkspaceRun(showRun.id);
+      refresh();
+    } catch (problem) {
+      setError(errMessage(problem));
+    } finally {
+      setStopping(false);
+    }
+  }
+
   async function followUp() {
     if (!showRun || pathChanged || switching || generation || useWorkspaceStore.getState().activeId !== workspaceId) return;
     const chat = useChatStore.getState();
     if (session) {
       chat.setActive(session.id);
       const messageId = session.messages[originAssistant]?.id;
-      navigate('/chat', { state: messageId ? { historySelection: { sessionId: session.id, messageId } } : null });
+      navigate(NOTEBOOK_ROUTES.chat, { state: messageId ? { historySelection: { sessionId: session.id, messageId } } : null });
       return;
     }
     if (!targetModel || chatCapabilityBlocker(targetModel, false)) return;
@@ -84,62 +137,56 @@ export function TaskConversation({ runId }: { runId: string }) {
     } else if (answer) {
       chat.appendMessage(id, { id: newMsgId(), role: 'assistant', content: answer.slice(0, 5000), createdAt: Date.now() });
     }
-    navigate('/chat');
+    navigate(NOTEBOOK_ROUTES.chat);
   }
 
-  return <div className="ns-chat flex min-h-0 flex-1">
-    <div className="ns-chat-column flex min-w-0 flex-1 flex-col">
-      <header className="ns-chat-session-header shrink-0 border-b border-border-soft"><div className="ns-chat-rail flex items-center gap-3">
-        <Button asChild variant="ghost" size="icon" aria-label="返回对话"><Link to="/chat"><ArrowLeft aria-hidden="true" /></Link></Button>
-        <div className="min-w-0 flex-1"><p className="truncate text-xs text-text-3">{workspace?.name} · 任务记录</p><h1 className="truncate">{showRun?.title || '任务记录'}</h1></div>
-        {showRun && <span role="status" className="ns-task-state" data-active={active}>{RUN_STATUS_LABEL[showRun.status]}</span>}
-      </div></header>
-      <div className="min-h-0 flex-1 overflow-y-auto" aria-label="任务对话">
-        <div className="ns-chat-rail ns-chat-messages">
-          {(error || query.error) && <div role="alert" className="ns-form-error mb-3">{error || errMessage(query.error)} <Button size="sm" variant="ghost" onClick={refresh}>重试读取</Button></div>}
-          {!showRun && !error && !query.error && <p role="status" className="text-sm text-text-2">正在读取任务…</p>}
-          {showRun && <>
-            <article className="ns-chat-message"><h2 className="ns-chat-message-label">任务目标</h2><p className="ns-message-body whitespace-pre-wrap">{goal}</p></article>
-            <article className="ns-chat-message"><h2 className="ns-chat-message-label">{active ? '执行进度' : showRun.kind === 'agent' && answer ? '模型结论' : '任务状态'}</h2>
-              {answer && <div className="ns-message-body"><RenderMarkdown text={answer} highlight /></div>}
-              {showRun.error && <p role="alert" className="text-sm text-err">{showRun.error}</p>}
-              {!answer && !showRun.error && <p className="text-sm text-text-2">{[...events].reverse().find(event => event.message)?.message || RUN_STATUS_LABEL[showRun.status]}</p>}
-              {destination && <Link to={destination} className="mt-3 inline-flex items-center gap-1 text-sm text-brand">打开产物 <ArrowUpRight size={14} /></Link>}
-              {active && <Button variant="outline" size="sm" className="mt-3" disabled={stopping} onClick={() => {
-                setStopping(true);
-                void api.cancelWorkspaceRun(showRun.id).then(refresh, problem => setError(errMessage(problem))).finally(() => setStopping(false));
-              }}>取消任务</Button>}
-            </article>
-            {showRun.engine_version === 2 && <AgentDeliveryPanel run={showRun} events={events} controls />}
-            {showRun.kind === 'agent' && showRun.engine_version !== 2 && <div className="pb-3"><AgentActions key={runId} workspaceId={workspaceId} runId={runId} taskActive={active} /></div>}
-            {(events.length > 0 || showRun.result != null) && <details className="ns-record-detail"><summary>过程与产物</summary><div className="ns-detail-body">
-              {showRun.kind === 'agent' && showRun.engine_version !== 2 && <AgentResultView result={showRun.result} events={events} showAnswer={false} workspaceId={workspaceId} />}
-              <AgentRunTimeline events={events} />
-              {showRun.result != null && showRun.kind !== 'agent' && <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(showRun.result, null, 2)}</pre>}
-            </div></details>}
-            <details className="ns-record-detail mt-2"><summary>项目与模型</summary><dl className="ns-detail-body space-y-2 break-all text-xs text-text-2">
-              <div><dt>任务类型</dt><dd>{TASK_KIND_LABEL[showRun.kind] ?? showRun.kind}</dd></div>
-              <div><dt>运行时项目</dt><dd>{showRun.project ? showRun.project.path || '无项目文件夹' : '旧记录未保存项目快照'}</dd></div>
-              <div><dt>索引版本</dt><dd>{showRun.project?.id || '无可用快照'}</dd></div>
-              <div><dt>模型</dt><dd>{originalModel?.name || showRun.model_id || '无'}{originalUnavailable ? ' · 当前不可用' : ''}</dd></div>
-            </dl></details>
-            {!active && <div className="mt-5 space-y-3">
-              <p className="text-xs text-text-2">{pathChanged ? '项目目录已变化。此处保留原始记录，继续前请恢复原项目目录。' : session ? '继续使用原对话。文件内容以对话中的附件快照及当前项目版本为准。' : '继续时带入任务目标与回答摘要。附件及审批需重新确认。'}</p>
-              {indexChanged && !pathChanged && <p className="text-xs text-warn">项目索引版本已变化。</p>}
-              {!showRun.project && <p className="text-xs text-warn">旧记录缺少项目版本信息，继续时使用当前项目。</p>}
-              {modelsReady && (originalUnavailable || session && showRun.model_id && targetModel?.id !== showRun.model_id) && <p className="text-xs text-warn">原任务模型{originalUnavailable ? '当前不可用' : '与当前会话配置不同'}。{targetModel && !chatCapabilityBlocker(targetModel, false) ? `将使用 ${targetModel.name || targetModel.model_name}。` : '可在打开的对话中选择模型。'}</p>}
+  return <>
+    <ViewHeader title={showRun?.title || '任务记录'} description={workspace?.name} actions={<>
+      <Button asChild variant="ghost" size="sm"><Link to={NOTEBOOK_ROUTES.chat}><ArrowLeft aria-hidden="true" />返回对话</Link></Button>
+      {showRun && <>
+        <Button type="button" variant="outline" size="sm" onClick={event => inspectRun(event.currentTarget)}>查看任务详情</Button>
+        <span role="status" className={showRun.status === 'failed' ? 'text-label text-signal' : 'text-label text-text-2'}>{RUN_STATUS_LABEL[showRun.status]}</span>
+      </>}
+    </>} />
+    <div className="min-h-0 flex-1 overflow-y-auto" aria-label="任务对话">
+      <div className="mx-auto max-w-[720px] p-4 sm:p-6">
+        {error && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-ui text-signal">{error}
+          <Button size="sm" variant="ghost" onClick={() => refresh()}>重试读取</Button></div>}
+        {!showRun && !error && <LoadingState label="正在读取任务…" />}
+        {showRun && <RunTimeline run={showRun} events={events} goal={goal}
+          approvals={showRun.engine_version === 2 ? <><AgentDeliveryPanel run={showRun} events={events} controls showAnswer={false} />{events.length > 0 && <details><summary className="cursor-pointer">过程与产物</summary><AgentRunTimeline events={events} /></details>}</> : showRun.kind === 'agent' && <AgentActions key={runId} workspaceId={workspaceId} runId={runId} taskActive={active} projectPath={showRun.project?.path} />}
+          progressAction={showRun.engine_version !== 2 && active && <div><Button variant="outline" size="sm" disabled={stopping} onClick={() => void cancelRun()}>取消任务</Button></div>}
+          result={<>
+            {answer && <p className="text-answer whitespace-pre-wrap wrap-anywhere">{answer}</p>}
+            {showRun.error && <p role="alert" className="text-ui text-signal">{showRun.error}</p>}
+            {!answer && !showRun.error && <p className="text-ui text-text-2">{active ? '任务完成后在这里显示结果。' : RUN_STATUS_LABEL[showRun.status]}</p>}
+            {destination && <Button asChild variant="link" size="sm" className="w-fit px-0"><Link to={destination}>打开产物 <ArrowUpRight aria-hidden="true" /></Link></Button>}
+            {showRun.engine_version !== 2 && showRun.kind === 'agent' && (events.length > 0 || showRun.result != null) && <details className="rounded-panel border border-border-soft p-3">
+              <summary className="cursor-pointer text-ui">调用记录与证据</summary>
+              <AgentResultView result={showRun.result} events={events} showAnswer={false} showSteps={false}
+                workspaceId={showRun.project && !pathChanged && !indexChanged ? workspaceId : undefined} />
+            </details>}
+            {showRun.result != null && showRun.kind !== 'agent' && <details className="rounded-panel border border-border-soft p-3">
+              <summary className="cursor-pointer text-ui">查看结果记录</summary>
+              <pre className="mt-3 max-h-60 overflow-auto rounded-panel bg-bg-panel p-3 font-mono text-label whitespace-pre-wrap wrap-anywhere">{JSON.stringify(showRun.result, null, 2)}</pre>
+            </details>}
+            {!active && <div className="mt-2 space-y-2">
+              <p className="text-label text-text-2">{pathChanged ? '项目目录已变化。此处保留原始记录，继续前请恢复原项目目录。' : session ? '继续使用原对话。文件内容以对话中的附件快照及当前项目版本为准。' : '继续时带入任务目标与回答摘要。附件及审批需重新确认。'}</p>
+              {indexChanged && !pathChanged && <p className="text-label text-warn">项目索引版本已变化。</p>}
+              {!showRun.project && <p className="text-label text-warn">旧记录缺少项目版本信息，继续时使用当前项目。</p>}
+              {modelsReady && (originalUnavailable || session && showRun.model_id && targetModel?.id !== showRun.model_id) && <p className="text-label text-warn">原任务模型{originalUnavailable ? '当前不可用' : '与当前会话配置不同'}。{targetModel && !chatCapabilityBlocker(targetModel, false) ? `将使用 ${targetModel.name || targetModel.model_name}。` : '可在打开的对话中选择模型。'}</p>}
               <div className="flex flex-wrap gap-2">
-                <Button disabled={!ready || pathChanged || !!generation || switching || !session && !!chatCapabilityBlocker(targetModel, false)} onClick={() => void followUp()}>{switching ? '正在连接…' : '继续对话'}</Button>
+                <Button disabled={!ready || pathChanged || !!generation || switching || !session && !!chatCapabilityBlocker(targetModel, false)} onClick={() => void followUp()}>{switching ? '正在连接…' : '继续追问'}</Button>
                 {showRun.kind === 'agent' && <Button variant="outline" disabled={!ready || pathChanged || !!generation} onClick={() => {
                   const id = useChatStore.getState().newSession();
-                  if (id) navigate('/chat?task=new', { state: { taskGoal: goal, taskSessionId: id } });
-                }}><RotateCcw size={14} />调整后重新发起</Button>}
+                  if (id) navigate(NOTEBOOK_ROUTES.tasks + '?task=new', { state: { taskGoal: goal, taskSessionId: id } });
+                }}><RotateCcw aria-hidden="true" />调整后重新发起</Button>}
               </div>
             </div>}
-            {liveConversation && <Button asChild variant="ghost" size="sm" className="mt-3"><Link to="/chat" onClick={() => { if (session) useChatStore.getState().setActive(session.id); }}>返回运行中的对话</Link></Button>}
+            {liveConversation && <Button asChild variant="ghost" size="sm" className="w-fit"><Link to={NOTEBOOK_ROUTES.chat} onClick={() => { if (session) useChatStore.getState().setActive(session.id); }}>返回运行中的对话</Link></Button>}
           </>}
-        </div>
+        />}
       </div>
     </div>
-  </div>;
+  </>;
 }

@@ -1,9 +1,10 @@
 import { Channel } from '@tauri-apps/api/core';
-import { FlaskConical, Send, Square } from 'lucide-react';
+import { Send, Square } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { LoadingState } from '@/components/ui/feedback';
+import { ModelSpacePage } from '@/components/workbench/ModelSpacePage';
 import { createStreamRunner, type RunPhase, type RunStatus } from '@/features/chat/stream-runner';
 import { useBackend } from '@/hooks/useBackend';
 import { api, errMessage, type ChatMessageParam, type ModelConfig, type StreamChunk } from '@/lib/api';
@@ -12,7 +13,6 @@ import { useWorkspaceStore } from '@/stores/workspace-store';
 import { LocalModelPicker } from '@/features/gateway/LocalModelPicker';
 import { useLocalEngines } from '@/features/gateway/local-engine';
 import { isLocalModel, localEngineForModel, localModelChoices, modelConnectionKey, modelIsOnline, needsModelSetup, type ModelTarget } from '@/features/gateway/local-model-match';
-import './model-check.css';
 
 const ConnectionWizard = lazy(() => import('@/features/gateway/ModelConnectionWizard').then(module => ({ default: module.ModelConnectionWizard })));
 const QUESTION_LIMIT = 1000;
@@ -125,41 +125,34 @@ export function ModelCheckPage() {
     requestAnimationFrame(() => composer.current?.focus());
   }
 
-  return <div className="ns-model-check" data-workspace-page="model-check">
-    <section className="ns-model-check-panel" aria-label="模型试聊页面">
-      <header className="ns-model-check-heading">
-        <div>
-          <h1>模型试聊</h1>
-          <p>试聊记录仅保留在此页面。</p>
-        </div>
-      </header>
-      <div className="ns-model-check-toolbar">
+  return <ModelSpacePage title="连接检查" description="仅测试本机模型。试聊记录仅保留在此页面。">
+    <section className="grid min-w-0 gap-4" data-workspace-page="model-check" aria-label="模型试聊页面">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <LocalModelPicker label="试聊模型" choices={choices} current={model} disabled={!!phase || !modelsReady}
-          className="ns-model-check-selector" onBrowse={() => setSetup({ preferred: model })} onSelect={selected => {
+          className="max-w-full border border-border-strong bg-bg-panel" onBrowse={() => setSetup({ preferred: model })} onSelect={selected => {
             if (!selected.config || needsModelSetup(selected)) setSetup({ preferred: selected.config ?? selected.target });
             else setChoice(selected.config.id);
           }} />
         {modelStopped && <Button size="sm" variant="outline" disabled={!!phase || engine.state === 'starting'} onClick={() => setSetup({ preferred: model })}>启动模型</Button>}
       </div>
-      {modelsError && <div className="ns-model-check-feedback" role="alert">{modelsError}
+      {modelsError && <div className="flex flex-wrap items-center gap-2 text-label text-signal" role="alert">{modelsError}
         <Button variant="ghost" size="sm" onClick={() => void loadModels()}>重新读取模型</Button>
       </div>}
-      <div className="ns-model-check-dialogue">
-        <div className="ns-model-check-turns" ref={scroller} aria-label="试聊记录" onScroll={event => {
+      <div className="rounded-panel border border-border-soft bg-bg-panel">
+        <div className="h-[clamp(200px,40vh,380px)] overflow-y-auto px-4 py-4" ref={scroller} aria-label="试聊记录" onScroll={event => {
           const element = event.currentTarget;
           nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
         }}>
-          {!currentTurns.length && <div className="ns-model-check-empty">
-            <FlaskConical size={23} aria-hidden="true" />
-            <p>{!modelsReady ? '正在读取模型…' : !model ? '选择模型后开始试聊。' : '发一条消息开始试聊。'}</p>
-          </div>}
-          {currentTurns.map(turn => <article className="ns-model-check-turn" key={turn.id}>
-            <p className="ns-model-check-question"><span className="sr-only">你的问题 </span>{turn.question}</p>
-            <div className="ns-model-check-answer">
+          {!currentTurns.length && <p className="py-2 text-ui text-text-3">
+            {!modelsReady ? '正在读取模型…' : !model ? '选择模型后开始试聊。' : '发一条消息开始试聊。'}
+          </p>}
+          {currentTurns.map(turn => <article className="mb-4 grid min-w-0 gap-3" key={turn.id}>
+            <p className="wrap-anywhere rounded-panel bg-secondary px-4 py-3 whitespace-pre-wrap text-answer"><span className="sr-only">你的问题 </span>{turn.question}</p>
+            <div className="grid min-w-0 gap-1 wrap-anywhere whitespace-pre-wrap text-answer [&>p[role=status]]:text-label [&>p[role=status]]:text-text-3">
               {turn.answer && <p><span className="sr-only">模型 </span>{turn.answer}</p>}
               {!turn.status && !turn.answer && <p role="status">等待模型回应…</p>}
               {turn.status === 'cancelled' && <p role="status">已停止试聊</p>}
-              {turn.status === 'failed' && <div role="alert" className="ns-model-check-feedback">
+              {turn.status === 'failed' && <div role="alert" className="flex flex-wrap items-center gap-2 text-label text-signal">
                 {turn.error || '模型回应中断，请重试。'}
                 <Button variant="ghost" size="sm" disabled={!!phase} onClick={() => { setDraft(turn.question); composer.current?.focus(); }}>填回问题</Button>
               </div>}
@@ -167,8 +160,9 @@ export function ModelCheckPage() {
             </div>
           </article>)}
         </div>
-        <form className="ns-model-check-composer" onSubmit={send}>
+        <form className="grid min-w-0 gap-2 border-t border-border-soft p-4" onSubmit={send}>
           <textarea ref={composer} rows={2} maxLength={QUESTION_LIMIT} value={draft} aria-label="输入试聊问题"
+            className="min-w-0 max-h-32 w-full resize-y rounded-control border border-border-strong bg-bg-input px-3 py-2 text-ui placeholder:text-text-3"
             placeholder="输入简短的问题…" onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -176,13 +170,13 @@ export function ModelCheckPage() {
                 send();
               }
             }} />
-          {stopError && <p className="ns-model-check-feedback" role="alert">{stopError}</p>}
-          <div className="ns-model-check-actions">
+          {stopError && <p className="text-label text-signal" role="alert">{stopError}</p>}
+          <div className="flex flex-wrap justify-between gap-2">
             <Button type="button" size="sm" variant="ghost" disabled={!!phase || !turns.length}
               onClick={() => { setTurns([]); setStopError(''); composer.current?.focus(); }}>清空试聊</Button>
             {phase ? <Button type="button" size="sm" variant="outline" onClick={() => void runner.cancel().catch(() => {})}>
               <Square aria-hidden="true" />停止试聊
-            </Button> : <Button type="submit" size="sm" disabled={!model || !draft.trim()} className="ns-model-check-send">
+            </Button> : <Button type="submit" size="sm" disabled={!model || !draft.trim()}>
               <Send aria-hidden="true" />发送试聊
             </Button>}
           </div>
@@ -198,5 +192,5 @@ export function ModelCheckPage() {
         </Suspense>
       </DialogContent>}
     </Dialog>
-  </div>;
+  </ModelSpacePage>;
 }

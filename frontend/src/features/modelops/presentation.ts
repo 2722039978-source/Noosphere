@@ -35,3 +35,13 @@ export function commandsFor(r:Pick<Release,'state'|'paused_from'|'previous_stabl
 export function previewMatches(r:Pick<Release,'id'|'revision'|'mode'>,command:ReleaseCommand,p:{command:ReleaseCommand;value:DecisionPreview}|null):boolean {
  return !!p&&r.mode==='simulation'&&p.command===command&&p.value.release_id===r.id&&p.value.revision===r.revision&&p.value.decision.allowed&&!!p.value.evidence_hash&&p.value.evidence_hash===p.value.decision.evidence_hash;
 }
+
+const RELEASE_STATE_LABEL: Record<string, string> = {
+  DRAFT: '草稿', OFFLINE_EVAL: '离线验证', SHADOW: '影子演练', CANARY_5: '灰度 5%',
+  CANARY_25: '灰度 25%', CANARY_50: '灰度 50%', PROMOTED: '已晋级',
+  PAUSED: '已暂停', REJECTED: '已拒绝', ROLLED_BACK: '已回滚',
+};
+
+export function releaseStateLabel(state: string) {
+  return RELEASE_STATE_LABEL[state] ?? state;
+}

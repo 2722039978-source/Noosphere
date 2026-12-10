@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Brain, Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
+import { MemoryHint } from '@/components/workbench/MemoryHint';
 import { api, errMessage, type KnowledgeMemory, type KnowledgeRevisionProposal } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { useChatStore, type ChatMessage } from './chat-store';
@@ -57,6 +58,7 @@ function MemoryCandidate({ workspaceId, projectPath, sessionId, messageId, candi
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   useEffect(() => {
     let active = true;
     const show = (memories: KnowledgeMemory[]) => {
@@ -71,15 +73,16 @@ function MemoryCandidate({ workspaceId, projectPath, sessionId, messageId, candi
   }, [workspaceId, projectPath, sessionId, messageId]);
 
   const dismiss = () => {
-    if (!currentScope({ workspaceId, projectPath, sessionId })) return;
+    if (savingRef.current || !currentScope({ workspaceId, projectPath, sessionId })) return;
     useChatStore.getState().updateMessage(sessionId, messageId, { memoryCandidateDismissed: true });
   };
   const save = async () => {
-    if (saving) return;
+    if (savingRef.current) return;
     if (!currentScope({ workspaceId, projectPath, sessionId })) {
       setError('当前工作区或对话已变化，请重新确认。');
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setError('');
     try {
@@ -90,7 +93,8 @@ function MemoryCandidate({ workspaceId, projectPath, sessionId, messageId, candi
         expected_project_path: projectPath,
         source: { kind: 'chat', session_id: sessionId, message_id: messageId, excerpt: candidate.excerpt },
       });
-      if (saved.workspace_id !== workspaceId || (saved.source.project_path ?? '') !== projectPath) {
+      if (saved.workspace_id !== workspaceId || (saved.source.project_path ?? '') !== projectPath
+        || saved.source.session_id !== sessionId || saved.source.message_id !== messageId) {
         throw new Error('保存响应与工作区不匹配，请在记忆中查看。');
       }
       setNotice(saved.status === 'confirmed' && saved.content === candidate.content
@@ -98,22 +102,14 @@ function MemoryCandidate({ workspaceId, projectPath, sessionId, messageId, candi
     } catch (error) {
       setError(errMessage(error));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   if (!visible) return null;
-  if (notice) return <p role="status" className="ns-conversation-memory-notice"><Brain aria-hidden="true" />{notice}</p>;
-  return <article className="ns-conversation-memory" aria-label="记忆候选">
-    <header className="ns-conversation-memory-heading"><Brain aria-hidden="true" /><h3>记忆候选</h3></header>
-    <p className="ns-memory-candidate-content">{candidate.content}</p>
-    <p className="ns-conversation-memory-hint">确认后可用于当前工作区的对话。</p>
-    {error && <p role="alert" className="ns-conversation-memory-error">{error}</p>}
-    <div className="ns-conversation-memory-actions">
-      <Button type="button" size="sm" onClick={() => void save()} disabled={saving}>{saving ? '保存中…' : '保存记忆'}</Button>
-      <Button type="button" size="sm" variant="ghost" onClick={dismiss} disabled={saving}>忽略</Button>
-    </div>
-  </article>;
+  if (notice) return <p role="status" className="text-label text-text-2">{notice}</p>;
+  return <MemoryHint content={candidate.content} pending={saving} error={error} onRemember={() => void save()} onIgnore={dismiss} />;
 }
 
 function MemoryRevision({ workspaceId, projectPath, sessionId, modelId, request, onClose }: MemoryScope & {
@@ -218,12 +214,12 @@ function MemoryRevision({ workspaceId, projectPath, sessionId, modelId, request,
   const change = proposal && memoryChange(proposal.before.content, proposal.after);
   return <article ref={editor} tabIndex={-1} className="ns-conversation-memory" aria-label="改写工作区记忆" aria-busy={loading || !!busy}>
     <header className="ns-conversation-memory-heading">
-      <Sparkles aria-hidden="true" /><h3>改写记忆</h3>
+      <h3>改写记忆</h3>
       {onClose && <Button variant="ghost" size="icon-sm" aria-label="关闭记忆改写" className="ml-auto" onClick={onClose} disabled={busy === 'save'}><X aria-hidden="true" /></Button>}
     </header>
     {saved ? <p role="status" className="ns-conversation-memory-hint">记忆已更新。</p> : <>
       {loading && <p role="status" className="ns-conversation-memory-hint">正在读取记忆…</p>}
-      {!loading && !error && items.length === 0 && <p className="ns-conversation-memory-hint">当前工作区还没有可改写的记忆。<Link to="/nebula" className="underline underline-offset-4">查看记忆</Link></p>}
+      {!loading && !error && items.length === 0 && <p className="ns-conversation-memory-hint">当前工作区还没有可改写的记忆。<Link to="/chat/memory" className="underline underline-offset-4">查看记忆</Link></p>}
       {items.length > 0 && <>
         <label className="ns-memory-revision-field">要改写的记忆
           <select value={target?.id ?? ''} disabled={!!busy || loading} onChange={event => { setTargetId(event.target.value); setProposal(null); setError(''); }}>

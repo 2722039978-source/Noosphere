@@ -1,38 +1,43 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import { useMotionAllowed } from '@/hooks/useMotionAllowed';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
-import { describeRouteHandoff, type HandoffDescriptor } from './handoff-meta';
 
-function readHandoff(state: unknown, pathname: string): HandoffDescriptor | null {
-  const payload = (state as { archiveHandoff?: boolean | HandoffDescriptor } | null)?.archiveHandoff;
-  if (!payload) return null;
-  if (typeof payload === 'object' && typeof payload.title === 'string') return payload;
-  return describeRouteHandoff(pathname);
+type HandoffFrame = { id: number; image?: string; expires: number; deadline?: number };
+let nextId = 0;
+let staged: HandoffFrame | undefined;
+
+/** Keep the transferred image in memory only. Browser history stores a short identifier. */
+export function stageWorkspaceHandoff(image?: string, deadline?: number) {
+  const id = ++nextId;
+  staged = { id, image, expires: performance.now() + 1500, deadline };
+  window.setTimeout(() => { if (staged?.id === id) staged = undefined; }, 1500);
+  return id;
 }
 
 export function WorkspaceHandoff() {
-  const location = useLocation();
-  const motion = useMotionAllowed();
-  const [handoff, setHandoff] = useState<HandoffDescriptor | null>(() => readHandoff(location.state, location.pathname));
+  const { pathname, state } = useLocation();
+  const [finished, setFinished] = useState<number>();
+  const requestedId = state?.archiveHandoff;
+  const frame = pathname === '/chat' && typeof requestedId === 'number' && staged?.id === requestedId &&
+    staged.expires > performance.now() && finished !== requestedId ? staged : undefined;
+
+  const duration = useMemo(() => {
+    if (!frame) return 0;
+    const fade = frame.image ? 200 : 120;
+    return frame.deadline === undefined ? fade : Math.max(1, Math.min(fade, frame.deadline - performance.now()));
+  }, [frame]);
 
   useEffect(() => {
-    const next = readHandoff(location.state, location.pathname);
-    setHandoff(next);
-    if (!next) return;
-    const timer = setTimeout(() => setHandoff(null), 500);
-    return () => clearTimeout(timer);
-  }, [location.key, location.pathname, location.state]);
+    if (!frame) return;
+    const fade = window.setTimeout(() => {
+      if (staged?.id === frame.id) staged = undefined;
+      setFinished(frame.id);
+    }, duration);
+    return () => window.clearTimeout(fade);
+  }, [frame, duration]);
 
-  if (!handoff || !motion) return null;
-  return (
-    <div
-      className="ns-dossier-handoff is-arriving"
-      style={{ '--module-accent': handoff.accent } as CSSProperties}
-      aria-hidden="true"
-    >
-      <span className="ns-handoff-kicker"><b>{handoff.number}</b><span>{handoff.english}</span></span>
-      <strong>{handoff.title}</strong>
-      <i className="ns-handoff-rule" />
-    </div>
-  );
+  if (!frame) return null;
+  return <div key={frame.id} aria-hidden="true" className="ns-archive-crossfade" data-workspace-handoff={frame.image ? 'frame' : 'paper'}
+    style={{ '--archive-fade-time': duration + 'ms' } as CSSProperties}>
+    {frame.image && <img alt="" src={frame.image} className="ns-handoff-image" draggable={false} />}
+  </div>;
 }

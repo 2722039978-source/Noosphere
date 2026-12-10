@@ -94,25 +94,39 @@ func (a *Agent) ExecuteToolContext(ctx context.Context, name string, args map[st
 }
 
 func (a *Agent) Diagnose(issue string) map[string]interface{} {
-	snap, _ := a.collector.Snapshot()
+	return a.DiagnoseContext(context.Background(), issue)
+}
+
+func (a *Agent) DiagnoseContext(ctx context.Context, issue string) map[string]interface{} {
+	if err := ctx.Err(); err != nil {
+		return map[string]interface{}{"issue": issue, "error": err.Error()}
+	}
+	snap, err := a.collector.Snapshot()
+	if snap == nil {
+		result := map[string]interface{}{"issue": issue, "error": "system metrics unavailable"}
+		if err != nil {
+			result["error"] = err.Error()
+		}
+		return result
+	}
 	toolResults := make(map[string]tools.ToolResult)
-	toolResults["tasklist"] = safeExec(tools.ExecTaskList)
-	toolResults["netstat"] = safeExec(tools.ExecNetStat)
-	toolResults["tail_log"] = safeExec(func() tools.ToolResult { return tools.ExecTailLog("", 15) })
+	toolResults["tasklist"] = safeExec(func() tools.ToolResult { return tools.ExecTaskListContext(ctx) })
+	toolResults["netstat"] = safeExec(func() tools.ToolResult { return tools.ExecNetStatContext(ctx) })
+	toolResults["tail_log"] = safeExec(func() tools.ToolResult { return tools.ExecTailLogContext(ctx, "./logs/noosphere-2026-07-26.log", 15) })
 	result := map[string]interface{}{"issue": issue, "metrics": snap, "tools": toolResults, "diagnosed_at": snap.Timestamp}
 	// AI diagnosis
 	if a.chatFn != nil {
-		aiDiag := a.aiDiagnose(issue, snap, toolResults)
+		aiDiag := a.aiDiagnose(ctx, issue, snap)
 		result["ai_diagnosis"] = aiDiag
 	}
 	return result
 }
 
-func (a *Agent) aiDiagnose(issue string, snap *metrics.SystemSnapshot, toolResults map[string]tools.ToolResult) string {
+func (a *Agent) aiDiagnose(ctx context.Context, issue string, snap *metrics.SystemSnapshot) string {
 	// Search past faults
 	pastFaults := ""
 	if a.engine != nil {
-		results, _ := a.engine.Search("fault:"+issue, 3)
+		results, _ := a.engine.SearchScopedContext(ctx, issue, 3, "fault:")
 		for _, r := range results {
 			if v, err := a.engine.Get(r.Key); err == nil {
 				var fr FaultRecord
@@ -131,7 +145,7 @@ Give a concise diagnosis (cause, impact, solution) in 2-3 sentences.`, issue,
 		snap.DisplaySample("ram_used_bytes", "%.0f bytes used"), snap.DisplaySample("ram_total_bytes", "%.0f bytes total"),
 		snap.DisplaySample("disk_used_percent", "%.1f%%"), snap.DisplaySample("process_count", "%.0f"), pastFaults)
 	msgs := []map[string]string{{"role": "user", "content": prompt}}
-	resp, err := a.chatFn(context.Background(), msgs)
+	resp, err := a.chatFn(ctx, msgs)
 	if err != nil {
 		return fmt.Sprintf("AI diagnosis unavailable: %v", err)
 	}
@@ -139,7 +153,7 @@ Give a concise diagnosis (cause, impact, solution) in 2-3 sentences.`, issue,
 	if a.engine != nil {
 		fr := FaultRecord{ID: fmt.Sprintf("fault-%d", time.Now().UnixNano()), Issue: issue, Diagnosis: resp, Metrics: snap, Timestamp: time.Now().UTC().Format(time.RFC3339)}
 		data, _ := json.Marshal(fr)
-		a.engine.Put("fault:"+fr.ID, data)
+		a.engine.PutText("fault:"+fr.ID, data, issue+"\n"+resp)
 	}
 	return resp
 }

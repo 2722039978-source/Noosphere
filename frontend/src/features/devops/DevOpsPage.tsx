@@ -1,270 +1,216 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from 'react-router-dom';
+import { useId, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Pause, Play, RefreshCw } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { moduleName, moduleState } from '@/components/module-meta';
+import { Button } from '@/components/ui/button';
+import { StatusDot } from '@/components/ui/status-dot';
+import { EmptyState } from '@/components/workbench/EmptyState';
+import { ModelSpacePage } from '@/components/workbench/ModelSpacePage';
+import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
+import { useLocalEngines } from '@/features/gateway/local-engine';
+import { localEngineName } from '@/features/gateway/local-model-match';
+import { readHardware } from '@/features/model-lab/hardware-presentation';
+import { useBackend } from '@/hooks/useBackend';
+import { api, errMessage, type LocalEngine, type SystemMetrics } from '@/lib/api';
+import { modelEngineering } from '@/lib/model-engineering-client';
+import { useWorkspaceStore } from '@/stores/workspace-store';
 import { DiagnosticAgentPanel } from './DiagnosticAgentPanel';
-import {
-  Activity,
-  Cpu,
-  Gauge,
-  HardDrive,
-  MemoryStick,
-  Pause,
-  Play,
-  RefreshCw,
-  ShieldCheck,
-  Stethoscope,
-  TerminalSquare,
-} from "lucide-react";
-import { useBackend } from "@/hooks/useBackend";
-import { Button } from "@/components/ui/button";
-import { Surface } from "@/components/ui/surface";
-import { PageHeader } from "@/components/ui/page-header";
-import { Badge } from "@/components/ui/badge";
-import { StatusDot } from "@/components/ui/status-dot";
-import { moduleName, moduleState } from "@/components/module-meta";
-import { cn } from "@/lib/utils";
-import { api, errMessage, type SystemMetrics } from '@/lib/api';
-import './devops-workspace.css';
+import { capacity, readMetric, RuntimeMetrics } from './RuntimeMetrics';
 
-interface DiagToolResult {
-  success?: boolean;
-  output?: string;
-  error?: string;
-}
+const hostMetricsKey = ['runtime-host-metrics'] as const;
+const engineState: Record<LocalEngine['state'], string> = {
+  missing: '未发现', stopped: '未启动', starting: '启动中', online: '运行中', unavailable: '不可用',
+};
 
-interface DiagResult {
+interface Diagnosis {
   ai_diagnosis?: string;
-  tools?: Record<string, DiagToolResult>;
+  tools?: Record<string, { success?: boolean; output?: string; error?: string }>;
 }
 
 export function DevOpsPage() {
   const [search] = useSearchParams();
   const diagnostics = search.get('view') === 'diagnostics';
-  const backend = useBackend();
-  const { diagnose, modules } = backend;
-  const [metrics, setMetrics] = useState<SystemMetrics | null>(() => backend.metrics);
-  const [automatic, setAutomatic] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState<string | null>(() => backend.metrics?.timestamp || null);
-  const [metricsError, setMetricsError] = useState('');
-  const [diagResult, setDiagResult] = useState<DiagResult | null>(null);
-  const [diagnosing, setDiagnosing] = useState(false);
-  const [diagnosisError, setDiagnosisError] = useState('');
-  const alive = useRef(true);
-  const inFlight = useRef(false);
-  const requestGeneration = useRef(0);
-  const automaticRef = useRef(true);
+  const nextView = new URLSearchParams(search);
+  if (diagnostics) nextView.delete('view');
+  else nextView.set('view', 'diagnostics');
 
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; requestGeneration.current++; };
-  }, []);
-
-  const refreshMetrics = useCallback(async () => {
-    if (inFlight.current) return;
-    const generation = requestGeneration.current;
-    inFlight.current = true; setRefreshing(true);
-    try {
-      const sample = await api.metrics();
-      if (!alive.current || generation !== requestGeneration.current) return;
-      setMetrics(sample); setUpdatedAt(new Date().toISOString()); setMetricsError('');
-    } catch (error) {
-      if (alive.current && generation === requestGeneration.current) setMetricsError(errMessage(error));
-    } finally {
-      inFlight.current = false;
-      if (alive.current) setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!automatic || diagnostics) return;
-    const initial = window.setTimeout(() => { void refreshMetrics(); }, 0);
-    const timer = window.setInterval(() => { if (automaticRef.current && !document.hidden) void refreshMetrics(); }, 5000);
-    return () => { window.clearTimeout(initial); window.clearInterval(timer); };
-  }, [automatic, diagnostics, refreshMetrics]);
-
-  const toggleSampling = () => {
-    const next = !automaticRef.current;
-    automaticRef.current = next;
-    requestGeneration.current++;
-    setAutomatic(next);
-  };
-
-  const handleDiagnose = async () => {
-    if (diagnosing) return;
-    setDiagnosing(true); setDiagnosisError('');
-    try {
-      const r = (await diagnose("system check")) as DiagResult;
-      if (alive.current) setDiagResult(r);
-    } catch (error) {
-      if (alive.current) setDiagnosisError(errMessage(error));
-    } finally {
-      if (alive.current) setDiagnosing(false);
-    }
-  };
-
-  const displayTime = updatedAt && !Number.isNaN(Date.parse(updatedAt)) ? new Date(updatedAt).toLocaleTimeString([], { hour12: false }) : null;
-  const readSample = (name: string, legacy?: number) => {
-    const sample = metrics?.samples?.[name];
-    return sample ? sample.value ?? undefined : legacy;
-  };
-  const cpuUsage = readSample('cpu_percent', metrics?.cpu?.usage_percent);
-  const ramTotal = readSample('ram_total_bytes', isMetric(metrics?.memory?.total_gb) ? metrics.memory.total_gb * 2 ** 30 : undefined);
-  const ramUsed = readSample('ram_used_bytes', isMetric(metrics?.memory?.used_gb) ? metrics.memory.used_gb * 2 ** 30 : undefined);
-  const ramUsage = isMetric(ramTotal) && ramTotal > 0 && isMetric(ramUsed) ? ramUsed / ramTotal * 100 : undefined;
-  const diskUsage = readSample('disk_used_percent', metrics?.disk?.usage_percent);
-  const processCount = readSample('process_count', metrics?.process_count);
-
-  return (
-    <div className="ns-devops-scroll" data-workspace-page="devops">
-      <div className="ns-page-wrap ns-devops-page">
-        <PageHeader
-          icon={<Activity size={20} />}
-          accent="var(--acc-devops)"
-          title={diagnostics ? '诊断工具' : '系统资源'}
-          actions={diagnostics && <Button onClick={handleDiagnose} disabled={diagnosing} className="gap-1.5">
-            <Stethoscope size={14} /> {diagnosing ? "诊断中…" : "一键诊断"}
-          </Button>}
-        />
-
-        {!diagnostics && <section className="ns-devops-monitor" aria-label="系统资源采样">
-          <div className="ns-sampling-toolbar">
-            <div className="ns-sampling-summary"><span data-testid="metrics-sampling-state" data-paused={!automatic}>{automatic ? '自动更新' : '已暂停更新'}</span><span data-testid="metrics-updated-at">{displayTime ? <>更新于 <time dateTime={updatedAt!}>{displayTime}</time></> : '等待数据…'}</span></div>
-            <div className="ns-sampling-actions"><Button variant="outline" size="sm" aria-label={automatic ? '暂停自动采样' : '恢复自动采样'} onClick={toggleSampling}>{automatic ? <Pause size={13} /> : <Play size={13} />}{automatic ? '暂停采样' : '恢复采样'}</Button><Button variant="outline" size="sm" aria-label="手动刷新系统指标" disabled={refreshing} onClick={() => void refreshMetrics()}><RefreshCw size={13} />{refreshing ? '刷新中…' : '手动刷新'}</Button></div>
-          </div>
-          {metricsError && <p role="alert" className="ns-form-error">最近一次采样失败{metrics ? '，当前保留上次样本' : ''}：{metricsError}</p>}
-        <div className="ns-devops-metrics">
-          <MetricCard
-            icon={<Cpu size={15} />}
-            label="CPU"
-            value={percent(cpuUsage)}
-            sub={isMetric(metrics?.cpu?.cores) ? `${metrics.cpu.cores} 核` : '核心数未提供'}
-            pct={cpuUsage}
-          />
-          <MetricCard
-            icon={<MemoryStick size={15} />}
-            label="内存"
-            value={percent(ramUsage)}
-            sub={isMetric(ramUsed) && isMetric(ramTotal) ? `${(ramUsed / 2 ** 30).toFixed(1)} / ${(ramTotal / 2 ** 30).toFixed(1)} GiB` : '内存容量未提供'}
-            pct={ramUsage}
-          />
-          <MetricCard
-            icon={<HardDrive size={15} />}
-            label="磁盘"
-            value={percent(diskUsage)}
-            sub={isMetric(diskUsage) && isMetric(metrics?.disk?.free_gb) ? `剩余 ${Math.round(metrics.disk.free_gb)} GiB` : '磁盘容量未提供'}
-            pct={diskUsage}
-          />
-          <MetricCard
-            icon={<Gauge size={15} />}
-            label="进程数"
-            value={isMetric(processCount) ? String(processCount) : "—"}
-            sub={isMetric(processCount) ? '运行中' : '进程数未提供'}
-          />
-        </div>
-        </section>}
-
-        {diagnostics && <>
-        <DiagnosticAgentPanel />
-        <details className="ns-record-detail">
-          <summary>服务状态</summary>
-          <div className="ns-detail-body flex flex-col gap-1">
-            {Object.entries(modules).map(([name, m]) => {
-              const running = m.state === "running";
-              const errored = m.state === "error";
-              return (
-                <div
-                  key={name}
-                  className="flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] hover:bg-secondary/40"
-                >
-                  <span className="flex items-center gap-2.5 text-text-2">
-                    <StatusDot status={running ? "ok" : errored ? "err" : "idle"} pulse={running} />
-                    {moduleName(name)}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-xs",
-                      running ? "text-ok" : errored ? "text-err" : "text-text-3"
-                    )}
-                  >
-                    {moduleState(m.state)}
-                  </span>
-                </div>
-              );
-            })}
-            {Object.keys(modules).length === 0 && (
-              <p className="px-3 py-4 text-xs text-text-3">正在读取服务状态…</p>
-            )}
-          </div>
-        </details>
-
-        {/* 诊断结果 */}
-        {diagnosisError && <p role="alert" className="ns-form-error">{diagnosisError}</p>}
-        {diagResult && (
-          <Surface className="ns-enter px-6 py-5">
-            <h2 className="text-[15px] font-semibold text-text-1">诊断结果</h2>
-            <div className="mt-4 flex flex-col gap-3">
-              {diagResult.ai_diagnosis && (
-                <div className="rounded-lg bg-brand-dim px-4 py-3.5 text-[13.5px] leading-relaxed text-text-1">
-                  <div className="mb-1.5 flex items-center gap-2 text-xs text-brand-bright">
-                    <ShieldCheck size={13} /> AI 诊断
-                  </div>
-                  <p className="whitespace-pre-wrap break-words">{diagResult.ai_diagnosis}</p>
-                </div>
-              )}
-              {Object.entries(diagResult.tools || {}).map(([name, result]) => (
-                <div key={name} className="rounded-lg bg-secondary px-4 py-3">
-                  <div className="mb-1.5 flex items-center gap-2 text-[13px] text-acc-devops">
-                    <TerminalSquare size={13} /> {name}
-                    <Badge variant={result.success ? "ok" : "err"} className="ml-auto text-xs">
-                      {result.success ? "成功" : "失败"}
-                    </Badge>
-                  </div>
-                  <ToolOutput text={result.output ? String(result.output) : result.error || '无输出'} />
-                </div>
-              ))}
-            </div>
-          </Surface>
-        )}
-        </>}
-      </div>
-    </div>
-  );
+  return <ModelSpacePage title="运行状态" actions={
+    <Button asChild variant="outline">
+      <Link to={{ search: nextView.toString() }}>{diagnostics ? '返回运行状态' : '诊断工具'}</Link>
+    </Button>
+  }>
+    {diagnostics ? <RuntimeDiagnostics /> : <RuntimeMonitor />}
+  </ModelSpacePage>;
 }
 
-function ToolOutput({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const long = text.length > 400;
+function RuntimeMonitor() {
+  const sectionId = useId();
+  const { metrics: initial } = useBackend();
+  const queryClient = useQueryClient();
+  const [automatic, setAutomatic] = useState(true);
+  const host = useQuery({
+    queryKey: hostMetricsKey,
+    queryFn: api.metrics,
+    initialData: initial ?? undefined,
+    initialDataUpdatedAt: 0,
+    enabled: automatic,
+    refetchInterval: automatic ? 5000 : false,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const timestamp = host.data?.timestamp;
+  const displayTime = timestamp && Number.isFinite(Date.parse(timestamp))
+    ? new Date(timestamp).toLocaleTimeString([], { hour12: false }) : undefined;
+
+  function toggleSampling() {
+    if (automatic) void queryClient.cancelQueries({ queryKey: hostMetricsKey, exact: true });
+    setAutomatic(value => !value);
+  }
+
   return <>
-    <pre className="overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text-2">{long && !expanded ? text.slice(0, 400) + '…' : text}</pre>
-    {long && <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '展开全部'}</Button>}
+    <section className="grid gap-3" aria-labelledby={sectionId}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <h2 id={sectionId} className="text-view font-semibold">系统资源</h2>
+          <p className="flex flex-wrap gap-x-3 text-label text-text-3">
+            <span data-testid="metrics-sampling-state" data-paused={!automatic}>{automatic ? '自动更新' : '已暂停更新'}</span>
+            <span data-testid="metrics-updated-at">{displayTime ? <>更新于 <time className="font-mono" dateTime={timestamp}>{displayTime}</time></> : '等待采样'}</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" type="button" aria-label={automatic ? '暂停自动采样' : '恢复自动采样'} onClick={toggleSampling}>
+            {automatic ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{automatic ? '暂停采样' : '恢复采样'}
+          </Button>
+          <Button variant="outline" size="sm" type="button" aria-label="手动刷新系统指标" disabled={host.isFetching} onClick={() => void host.refetch()}>
+            <RefreshCw aria-hidden="true" />{host.isFetching ? '刷新中…' : '手动刷新'}
+          </Button>
+        </div>
+      </div>
+      {host.isError && <p role="alert" className="text-label text-signal">
+        系统采样失败{host.data ? '，保留上次记录' : ''}。{errMessage(host.error)}
+      </p>}
+      <RuntimeMetrics sample={host.data} />
+    </section>
+    <GraphicsMemory sample={host.data} />
+    <RuntimeProcesses />
   </>;
 }
 
-function MetricCard({
-  icon,
-  label,
-  value,
-  sub,
-  pct,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  sub: string;
-  pct?: number;
-}) {
-  return (
-    <Surface className="ns-metric-card px-5 py-5">
-      <div className="flex items-center gap-2 text-acc-devops">
-        {icon}
-        <span className="text-xs tracking-[0.04em] text-text-2">{label}</span>
-      </div>
-      <div className="mt-3 text-[24px] font-semibold leading-tight text-text-1">{value}</div>
-      <div className="mt-2 text-xs text-text-3">{sub}</div>
-      {isMetric(pct) && <progress className="ns-metric-progress" aria-label={`${label}使用率`} max={100} value={Math.max(0, Math.min(100, pct))} />}
-    </Surface>
-  );
+function GraphicsMemory({ sample }: { sample?: SystemMetrics }) {
+  const id = useId();
+  const hardware = useQuery({
+    queryKey: ['runtime-hardware-inventory'],
+    queryFn: () => modelEngineering({ operation: 'environment' }),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const gpus = readHardware(hardware.data?.environment?.hardware)?.gpus ?? [];
+  const free = readMetric(sample, 'available_vram_bytes');
+
+  return <section aria-labelledby={id} className="grid gap-2 border-b border-border-soft pb-5">
+    <h2 id={id} className="text-view font-semibold">显存</h2>
+    <p className="text-label text-text-2">
+      {free === undefined ? '实时占用未提供。' : <>可用显存 <span className="font-mono">{capacity(free)}</span></>}
+    </p>
+    {hardware.isPending && <p role="status" className="text-label text-text-3">正在读取显卡容量…</p>}
+    {hardware.isError ? <div className="flex flex-wrap items-center gap-2 text-label">
+      <p role="alert" className="text-signal">显卡容量读取失败。</p>
+      <Button size="sm" variant="outline" onClick={() => void hardware.refetch()}>重试读取容量</Button>
+    </div> : gpus.length > 0 ? (
+      <dl className="divide-y divide-border-soft">
+        {gpus.map((gpu, index) => <div key={gpu.model + ':' + index} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2">
+          <dt className="font-medium">{gpu.model || '显卡'}</dt>
+          <dd className="text-label text-text-2">
+            总容量 {gpu.total_vram_bytes ? <span className="font-mono">{capacity(gpu.total_vram_bytes)}</span> : '未提供'}
+          </dd>
+        </div>)}
+      </dl>
+    ) : hardware.isSuccess && <p className="text-label text-text-3">显卡容量未提供。</p>}
+  </section>;
 }
 
-function isMetric(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0; }
-function percent(value: unknown) { return isMetric(value) ? `${value.toFixed(1)}%` : '—'; }
+function RuntimeProcesses() {
+  const id = useId();
+  const ready = useWorkspaceStore(state => state.hydrated);
+  const projectPath = useWorkspaceStore(state => state.workspaces.find(workspace => workspace.id === state.activeId)?.project_path ?? '');
+  const query = useLocalEngines(projectPath, ready);
+  const engines = query.engines.filter(engine => engine.installed || engine.managed || engine.state === 'online' || engine.state === 'starting');
+  return <section aria-labelledby={id} className="grid gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id={id} className="text-view font-semibold">运行时进程</h2>
+      <Button asChild variant="outline" size="sm"><Link to={NOTEBOOK_ROUTES.localModels}>管理本地模型</Link></Button>
+    </div>
+    {query.isPending && <p role="status" className="text-label text-text-3">正在读取本地运行时…</p>}
+    {query.isError && <div className="flex flex-wrap items-center gap-2 text-label">
+      <p role="alert" className="text-signal">本地运行时读取失败。{errMessage(query.error)}</p>
+      <Button variant="outline" size="sm" onClick={() => void query.refetch()}>重试读取运行时</Button>
+    </div>}
+    {query.isSuccess && !engines.length && <EmptyState title="未发现本地运行时" />}
+    {engines.length > 0 && <ul aria-label="本地运行时" className="divide-y divide-border-soft border-y border-border-soft">
+      {engines.map(engine => {
+        const online = engine.state === 'online';
+        const loaded = engine.models.filter(model => model.loaded === true);
+        return <li key={engine.id} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="min-w-0 space-y-1">
+            <p className="font-medium">{localEngineName(engine)}</p>
+            <p className="wrap-anywhere font-mono text-label text-text-3">{engine.base_url}</p>
+            {online && loaded.length > 0 && <p className="text-label text-text-2">已加载 {loaded.map(model => model.name || model.id).join('、')}</p>}
+            {engine.error && <p className="wrap-anywhere text-label text-signal">{engine.error}</p>}
+          </div>
+          <p className="flex flex-wrap items-center gap-2 self-start text-label text-text-2">
+            <StatusDot status={online ? 'ok' : engine.error ? 'err' : 'idle'} />
+            {engineState[engine.state]}
+            {(online || engine.managed) && <span>{engine.managed ? '本应用管理' : '外部服务'}</span>}
+          </p>
+        </li>;
+      })}
+    </ul>}
+  </section>;
+}
+
+function RuntimeDiagnostics() {
+  const { diagnose, modules } = useBackend();
+  const [diagnosis, setDiagnosis] = useState<Diagnosis>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  async function run() {
+    setLoading(true);
+    setError('');
+    try {
+      setDiagnosis(await diagnose('system check') as Diagnosis);
+    } catch (problem) {
+      setError(errMessage(problem));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return <>
+    <h2 className="text-view font-semibold">诊断工具</h2>
+    <DiagnosticAgentPanel />
+    <details className="border-b border-border-soft pb-4">
+      <summary className="w-fit cursor-pointer rounded-control py-1 font-medium">服务状态</summary>
+      <dl className="mt-2 divide-y divide-border-soft">
+        {Object.entries(modules).map(([key, module]) => <div key={key} className="flex justify-between gap-3 py-2">
+          <dt>{moduleName(key)}</dt>
+          <dd className="flex items-center gap-2 text-label text-text-2"><StatusDot status={module.state === 'running' ? 'ok' : module.state === 'error' ? 'err' : 'idle'} />{moduleState(module.state)}</dd>
+        </div>)}
+      </dl>
+    </details>
+    <section aria-label="系统检查" className="grid gap-3">
+      <Button className="justify-self-start" variant="outline" type="button" disabled={loading} onClick={() => void run()}>{loading ? '诊断中…' : '一键诊断'}</Button>
+      {error && <p role="alert" className="text-label text-signal">{error}</p>}
+      {diagnosis && <div className="grid gap-3">
+        <h2 className="text-view font-semibold">诊断结果</h2>
+        {diagnosis.ai_diagnosis && <p className="whitespace-pre-wrap">{diagnosis.ai_diagnosis}</p>}
+        {Object.entries(diagnosis.tools ?? {}).map(([name, result]) => <details key={name} className="rounded-panel border border-border-soft bg-bg-panel p-3">
+          <summary className="cursor-pointer rounded-control"><code>{name}</code> · {result.success ? '成功' : '失败'}</summary>
+          {(result.output || result.error) && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-label">{result.output || result.error}</pre>}
+        </details>)}
+      </div>}
+    </section>
+  </>;
+}

@@ -119,17 +119,19 @@ async function checkDefaultOption(browser) {
   await page.keyboard.press('Escape');await page.getByRole('listbox').waitFor({state:'hidden'});
   assert.equal(await page.getByRole('combobox').evaluate(el=>el===document.activeElement),true);
   const sidebar=page.getByRole('complementary',{name:'项目与会话'});
-  await sidebar.getByRole('button',{name:'Other workspace',exact:true}).click();
+  await sidebar.getByRole('button',{name:'切换项目：本地工作区',exact:true}).click();
+  await page.getByRole('menuitem',{name:/^Other workspace(?:\s|$)/}).click();
   await sidebar.getByRole('button',{name:'新建对话',exact:true}).click();
   const otherSession = await page.evaluate(async()=>{
     const {useChatStore}=await window.qa.store();
     return useChatStore.getState().sessions.find(session=>session.workspaceId==='other')?.id;
   });
   assert.ok(otherSession);
-  await sidebar.getByRole('button',{name:'本地工作区',exact:true}).click();
+  await sidebar.getByRole('button',{name:'切换项目：Other workspace',exact:true}).click();
+  await page.getByRole('menuitem',{name:/^本地工作区(?:\s|$)/}).click();
   await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'模型',exact:true}).click();
-  await page.getByRole('navigation',{name:'模型导航'}).getByRole('link',{name:'高级管理',exact:true}).click();
-  await page.getByRole('heading',{name:'高级管理',exact:true}).waitFor();
+  await page.getByRole('navigation',{name:'模型导航'}).getByRole('link',{name:'API 连接',exact:true}).click();
+  await page.getByRole('heading',{name:'API 连接',exact:true}).waitFor();
   const apiCard=page.getByRole('article').filter({has:page.getByRole('button',{name:'查看模型 API fixture',exact:true})});
   await apiCard.getByRole('button',{name:'使用',exact:true}).click();
   await page.getByRole('status').filter({hasText:'正在验证模型连接，确认后切换目标会话'}).waitFor();

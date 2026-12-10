@@ -53,12 +53,10 @@ if ($SkipTauri) {
 }
 
 # Cargo resolves CARGO_TARGET_DIR and .cargo/config.toml target settings itself.
-if ($PackageStage) {
-  Invoke-NoosphereCommand (Resolve-NoosphereCommand 'node') @(
-    (Join-Path $PSScriptRoot 'desktop-licenses.mjs'), (Join-Path $TauriRoot 'third-party'),
-    (Join-Path $TauriRoot 'rea-runtime'), $GoCommand, $CargoCommand
-  ) $ProjectRoot
-}
+Invoke-NoosphereCommand (Resolve-NoosphereCommand 'node') @(
+  (Join-Path $PSScriptRoot 'desktop-licenses.mjs'), (Join-Path $TauriRoot 'third-party'),
+  (Join-Path $TauriRoot 'rea-runtime'), $GoCommand, $CargoCommand
+) $ProjectRoot
 $CargoOutput = @(Invoke-NoosphereCommand $CargoCommand @('build', '--release', '--locked', '--target', $Target, '--bin', 'noosphere-desktop', '--message-format=json-render-diagnostics') $TauriRoot)
 $DesktopArtifact = Get-NoosphereDesktopArtifact $CargoOutput
 $InstallerArtifacts = @()
@@ -93,7 +91,7 @@ if ($BundleNsis) {
   $Toolchains.tauri_cli = (Invoke-NoosphereCommand $TauriCli.Command (@($TauriCli.Prefix) + @('--version')) $TauriRoot | Out-String).Trim()
 }
 Publish-NoosphereRelease $ProjectRoot $DesktopArtifact $BackendArtifact $InstallerArtifacts -ReleaseRoot $ReleaseRoot `
-  -ReaRuntime $ReaRuntime -CodeLensRuntime $CodeLensRuntime -CrtRuntime $CrtRuntime -Toolchains $Toolchains -PackageStage:$PackageStage
+  -ReaRuntime $ReaRuntime -CodeLensRuntime $CodeLensRuntime -CrtRuntime $CrtRuntime -Toolchains $Toolchains -PackageStage:$PackageStage -LicenseDirectory (Join-Path $TauriRoot 'third-party')
 if (-not $PackageStage -and $ReleaseRoot -eq (Join-Path $ProjectRoot 'release/app')) {
   Copy-Item -LiteralPath (Join-Path $ProjectRoot 'Start-Noosphere.cmd') -Destination (Join-Path $ProjectRoot 'release')
 }

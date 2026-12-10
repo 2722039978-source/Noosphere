@@ -64,6 +64,14 @@ function Assert-NoosphereVersionFiles {
   if ($Manifest -notmatch '(?m)^version = "([^"]+)"' -or $Matches[1] -ne $Version) {
     throw "desktop/src-tauri/Cargo.toml must match VERSION ($Version)."
   }
+  $Server = Get-Content -LiteralPath (Join-Path $ProjectRoot 'backend/cmd/server/main.go') -Raw
+  if ($Server -notmatch '(?m)^var Version = "([^"]+)"' -or $Matches[1] -ne $Version) {
+    throw "backend/cmd/server/main.go must match VERSION ($Version)."
+  }
+  $Defaults = Get-Content -LiteralPath (Join-Path $ProjectRoot 'backend/configs/config.yaml') -Raw
+  if ($Defaults -notmatch '(?m)^app:\s*\r?\n(?:[ \t]+[^\r\n]*\r?\n)*?[ \t]+version:[ \t]*([^\s#]+)' -or $Matches[1] -ne $Version) {
+    throw "backend/configs/config.yaml must match VERSION ($Version)."
+  }
 }
 
 function Write-NoosphereUtf8 {
@@ -412,11 +420,36 @@ function New-NoosphereShortcut {
   Write-Host "Verified application shortcut: $LinkPath -> $Executable"
 }
 
+function Copy-NoosphereLicenses {
+  param([string]$Source, [string]$ReleaseRoot)
+  $Source = [IO.Path]::GetFullPath($Source)
+  $ReleaseRoot = [IO.Path]::GetFullPath($ReleaseRoot)
+  $Destination = Join-Path $ReleaseRoot 'third-party'
+  $Index = Get-Content -Raw -LiteralPath (Join-Path $Source 'THIRD-PARTY.json') | ConvertFrom-Json
+  foreach ($Name in $Index.source_licenses) {
+    if ([IO.Path]::GetFileName($Name) -ne $Name -or -not (Test-Path -LiteralPath (Join-Path $Source $Name) -PathType Leaf)) {
+      throw "Missing source license: $Name"
+    }
+  }
+  # Preserve additional notices supplied by the user; the index identifies
+  # the exact dependency set of this build. Copy the index last.
+  New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+  foreach ($Entry in Get-ChildItem -LiteralPath $Source -Force) {
+    if ($Entry.Name -ne 'THIRD-PARTY.json') {
+      Copy-Item -LiteralPath $Entry.FullName -Destination $Destination -Recurse -Force
+    }
+  }
+  foreach ($Name in @('LICENSE', 'RhineLabUI-LICENSE.txt', 'Attachment-Dependencies-LICENSE.txt')) {
+    Copy-Item -LiteralPath (Join-Path $Source $Name) -Destination $ReleaseRoot -Force
+  }
+  Copy-Item -LiteralPath (Join-Path $Source 'THIRD-PARTY.json') -Destination $Destination -Force
+}
+
 function Publish-NoosphereRelease {
   param(
     [string]$ProjectRoot, [string]$DesktopArtifact, [string]$BackendArtifact, [string[]]$InstallerArtifacts = @(),
     [string]$ReleaseRoot, [ValidateSet('release', 'dev')][string]$BuildProfile = 'release', [string]$ReaRuntime,
-    [string]$CodeLensRuntime, [string]$CrtRuntime, [hashtable]$Toolchains, [switch]$PackageStage
+    [string]$CodeLensRuntime, [string]$CrtRuntime, [hashtable]$Toolchains, [switch]$PackageStage, [string]$LicenseDirectory
   )
   $ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot)
   if (-not $ReleaseRoot) { $ReleaseRoot = Get-NoosphereLocalReleaseRoot $ProjectRoot }
@@ -459,6 +492,9 @@ function Publish-NoosphereRelease {
   if ($ReaRuntime) { Copy-NoosphereRea $ReaRuntime $ReleaseRoot }
   if ($CodeLensRuntime) { Copy-NoosphereCodeLensRuntime $CodeLensRuntime $ReleaseRoot }
   if ($CrtRuntime) { Copy-NoosphereCrt $CrtRuntime $ReleaseRoot }
+  if ($LicenseDirectory) {
+    Copy-NoosphereLicenses $LicenseDirectory $ReleaseRoot
+  }
   if (-not $PackageStage) { Copy-Item -LiteralPath (Join-Path $ProjectRoot 'setup.bat') -Destination (Join-Path $ReleaseRoot 'setup.bat') -Force }
 
   $OldInstallers = @(Get-ChildItem -LiteralPath $ReleaseRoot -Filter '*setup*.exe' -File)

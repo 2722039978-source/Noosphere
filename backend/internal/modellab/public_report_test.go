@@ -666,3 +666,30 @@ func TestPublicReportRetryUsesLatestAttemptAndPreservesHistory(t *testing.T) {
 		t.Fatalf("不能用旧选择集合重新计算当前报告: %v", err)
 	}
 }
+func TestPublicFrozenCodeLensProtocolVersions(t *testing.T) {
+	d, err := LoadDataset(DatasetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := d.Cases()[0]
+	e, err := d.Evidence(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		public, health string
+		valid          bool
+	}{
+		{"0.6.0", "0.6.0", true}, {"0.8.0", "0.8.0", true}, {"0.8.0", "0.6.0", false}, {"0.7.0", "0.7.0", false}, {"", "", false},
+	} {
+		pub := PublicContext{CodeLensVersion: tc.public, Parser: "tree-sitter", HostFixtureHash: e.FixtureHash}
+		raw, _ := json.Marshal(pub)
+		health, _ := json.Marshal(map[string]string{"version": tc.health, "status": "ok", "parser": "tree-sitter", "service": "codelens"})
+		analysis := json.RawMessage(`{"fixture":"analysis"}`)
+		prompt := buildPrompt(e, pub)
+		frozen := FrozenContext{Public: pub, ContextHash: digest(raw), Prompt: prompt, PromptHash: digest([]byte(prompt)), PromptTemplateHash: d.Revision().PromptTemplateHash, DatasetHash: d.Revision().ContentHash, CaseHash: e.CaseHash, AnalysisResponse: analysis, AnalysisResponseHash: digest(analysis), HealthResponse: health, HealthResponseHash: digest(health)}
+		if err := validateFrozen(d, ref, frozen); (err == nil) != tc.valid {
+			t.Fatalf("public %q health %q = %v", tc.public, tc.health, err)
+		}
+	}
+}

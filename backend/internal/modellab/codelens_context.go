@@ -15,6 +15,11 @@ import (
 	"github.com/noosphere/backend/internal/codelens"
 )
 
+// Historical frozen evidence uses 0.6.0; the current worker emits 0.8.0.
+func supportedCodeLensVersion(version string) bool {
+	return version == "0.6.0" || version == "0.8.0"
+}
+
 // ContextBuilder owns only benchmark fixtures. It never indexes projects or
 // writes Nebula. The Adapter is started/stopped by its existing lifecycle owner.
 type ContextBuilder struct {
@@ -134,7 +139,7 @@ func (b *ContextBuilder) BuildContext(ctx context.Context, dataset *Dataset, ref
 	if err != nil {
 		return out, fmt.Errorf("CodeLens health: %w", err)
 	}
-	if health.Status != "ok" || health.Service != "codelens" || health.Version != "0.6.0" || health.Parser != "tree-sitter" {
+	if health.Status != "ok" || health.Service != "codelens" || !supportedCodeLensVersion(health.Version) || health.Parser != "tree-sitter" {
 		return out, fmt.Errorf("unsupported CodeLens health evidence")
 	}
 	goSupported := false

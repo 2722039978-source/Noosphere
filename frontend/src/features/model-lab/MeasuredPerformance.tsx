@@ -25,7 +25,7 @@ export function MeasuredPerformance({ analysis, baseline, planned }: { analysis:
   }
   return <section className="ns-lab-record" aria-label="延迟与资源实测">
     <h3>延迟与资源实测</h3>
-    <div className="ns-lab-table-wrap"><table className="ns-lab-table"><thead><tr><th>指标</th><th>{baseline ? '第一轮' : 'Stable'}</th><th>{baseline ? '第二轮' : 'Candidate'}</th></tr></thead><tbody>
+    <div className="ns-lab-table-wrap" role="region" tabIndex={0} aria-label="延迟与资源指标，可横向滚动"><table className="ns-lab-table"><thead><tr><th>指标</th><th>{baseline ? '第一轮' : 'Stable'}</th><th>{baseline ? '第二轮' : 'Candidate'}</th></tr></thead><tbody>
       {rows.map(row => <tr key={row.key}><th>{row.name}</th><td>{cell(row, row.stable)}</td><td>{cell(row, row.candidate)}</td></tr>)}
     </tbody></table></div>
     <p className="ns-lab-muted">首 Token 包含第一个可见的思考或回答增量。Windows 按约 500 ms 采集本机模型服务进程，显存列统计专用分配，短时峰值可能落在采样间隔内。</p>

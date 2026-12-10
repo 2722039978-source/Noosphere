@@ -85,14 +85,20 @@ func writeSSTable(dir string, id int, pairs []kvPair, publish func(string, strin
 		f.Close()
 		return nil, err
 	}
-	if err := f.Sync(); err != nil { return nil, err }
+	if err := f.Sync(); err != nil {
+		return nil, err
+	}
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	validated, err := OpenSSTable(f.Name())
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	validated.Close()
-	if err := publish(f.Name(), path); err != nil { return nil, err }
+	if err := publish(f.Name(), path); err != nil {
+		return nil, err
+	}
 
 	// Reopen so the returned table carries a live file handle for reads.
 	return OpenSSTable(path)
