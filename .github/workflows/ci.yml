@@ -76,7 +76,9 @@ jobs:
         with:
           python-version-file: scripts/build-config/.python-version
           cache: pip
-          cache-dependency-path: scripts/codelens-runtime/requirements-win-py314.lock
+          cache-dependency-path: |
+            scripts/codelens-runtime/requirements-win-py314.lock
+            scripts/codelens-runtime/requirements-dev-win-py314.lock
       - name: Restore Rust and distribution download caches
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:

@@ -50,7 +50,10 @@ async function verifyDesktop(browser) {
     await setOsTheme(page, 'light');
     await page.goto(base + '#/home');
     const scene = page.locator(readyCanvas);
-    await scene.waitFor({ timeout: 60000 });
+    // Low graphics can stop submitting frames as soon as the canvas is ready.
+    await page.waitForFunction(selector => document.querySelector(selector) !== null, readyCanvas,
+      { polling: 50, timeout: 60000 });
+    assert.equal(await scene.isVisible(), true);
     const canvas = await scene.elementHandle();
     const index = page.getByRole('heading', { name: '项目', exact: true, level: 1 });
     const { x } = await index.boundingBox();

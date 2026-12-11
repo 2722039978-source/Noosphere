@@ -400,10 +400,16 @@ async function check(browser, name, run, options = {}) {
     }, { graphics: 'low', reducedMotion: 'reduce', preserveCanvas: Boolean(process.env.QA_ARCHIVE_SCREENSHOTS) });
 
     await check(browser, 'double click opens, disposes WebGL, and keyboard return settles the cabinet', async page => {
+      await page.clock.install();
       await home(page);
       await page.locator(canvasSelector).waitFor();
       const pick = await centerOf(project(page, 'catalog'));
+      // Drive the transition clock while keeping the real WebGL context and navigation.
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
       await page.mouse.dblclick(pick.x, pick.y);
+      await page.clock.runFor(180);
+      assert.equal(page.url(), base + '#/home');
+      await page.clock.runFor(520);
       await page.waitForURL(base + '#/chat');
       await page.getByRole('banner').getByRole('button', { name: '切换项目：本地手册' }).waitFor();
       await page.waitForFunction(() => window.qaArchive.events.includes('opening'));
@@ -413,6 +419,7 @@ async function check(browser, name, run, options = {}) {
         timing: window.qaArchive.openElapsed, fade: window.qaArchive.handoff.durationMs,
       }));
       assert.ok(timing > 180 && timing + fade <= 730, 'animated open including fade required ' + (timing + fade) + ' ms');
+      await page.clock.resume();
       assert.equal(await page.locator('canvas').count(), 0);
       await page.waitForFunction(() => window.qaArchive.contexts.length > 0 && window.qaArchive.contexts.every(gl => gl.isContextLost()));
       await page.keyboard.press('Control+Shift+O');

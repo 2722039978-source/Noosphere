@@ -20,7 +20,7 @@ if (-not $FrontendOnly) {
   if (-not (Test-Path -LiteralPath $Python)) {
     Invoke-NoosphereCommand (Resolve-NoosphereCommand 'python') @('-m', 'venv', $Venv) $Root
   }
-  $Requirements = Join-Path $Root 'scripts/codelens-runtime/requirements-win-py314.lock'
+  $Requirements = Join-Path $Root 'scripts/codelens-runtime/requirements-dev-win-py314.lock'
   Invoke-NoosphereCommand $Python @('-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:', '--require-hashes', '-r', $Requirements) $Root
   Invoke-NoosphereCommand $Python @('-m', 'pip', 'check') $Root
 }

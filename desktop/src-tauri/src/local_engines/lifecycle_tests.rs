@@ -210,5 +210,13 @@ fn local_gguf_import_launch_switch_recover_cancel_and_exit() {
     call(EngineAction::Start, Some(a)).unwrap();
     engines.shutdown();
     assert!(!lease_path.exists());
-    assert!(!socket_online(id.address()));
+    // The supervisor can exit before the operating system closes its worker's socket.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && socket_online(id.address()) {
+        std::thread::sleep(POLL);
+    }
+    assert!(
+        !socket_online(id.address()),
+        "engine still listens after shutdown"
+    );
 }
