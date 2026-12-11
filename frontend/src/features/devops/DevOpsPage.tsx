@@ -75,7 +75,7 @@ function RuntimeMonitor() {
           <h2 id={sectionId} className="text-view font-semibold">系统资源</h2>
           <p className="flex flex-wrap gap-x-3 text-label text-text-3">
             <span className="text-text-2" data-testid="metrics-sampling-state" data-paused={!automatic}>{automatic ? '自动更新' : '已暂停更新'}</span>
-            <span data-testid="metrics-updated-at">{displayTime ? <>更新于 <time className="font-mono" dateTime={timestamp}>{displayTime}</time></> : '等待采样'}</span>
+            <span className="text-text-2" data-testid="metrics-updated-at">{displayTime ? <>更新于 <time className="font-mono" dateTime={timestamp}>{displayTime}</time></> : '等待采样'}</span>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

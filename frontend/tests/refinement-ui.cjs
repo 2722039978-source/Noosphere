@@ -88,8 +88,8 @@ function readEntrance(heading) {
     await matches.getByRole('button', { name: '在文件分析中打开', exact: true }).click();
     const analysisPath = page.getByRole('textbox', { name: '分析文件路径', exact: true });
     await analysisPath.waitFor();
-    assert.equal(await analysisPath.inputValue(), 'src/main.ts');
-    await analysisPath.and(page.locator(':focus')).waitFor();
+    await page.waitForFunction(input => input.value === 'src/main.ts' && input === document.activeElement,
+      await analysisPath.elementHandle(), { polling: 50 });
     await page.getByRole('button', { name: '分析', exact: true }).click();
     const structure = page.getByRole('list', { name: '文件结构', exact: true });
     await structure.getByText('connectKnowledge', { exact: true }).waitFor();
