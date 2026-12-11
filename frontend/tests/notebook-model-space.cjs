@@ -254,7 +254,7 @@ async function check(name, run) {
       const mode = page.getByRole('button', { name: '真实灰度', exact: true });
       await mode.press('Enter');
       await page.waitForURL(base + '#/models/releases?mode=live');
-      assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+      await page.getByRole('button', { name: '真实灰度', exact: true, pressed: true }).waitFor();
       await page.getByRole('button', { name: /^打开真实发布/ }).press('Enter');
       await page.waitForURL(base + '#/models/releases?mode=live&live=live-fixture-v6');
       const section = page.getByRole('region', { name: '真实灰度状态与门禁', exact: true });
