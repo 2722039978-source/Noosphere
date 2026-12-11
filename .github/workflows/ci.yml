@@ -52,8 +52,30 @@ jobs:
           console.log('unix_matrix=' + JSON.stringify(plan.matrix));
           JS
 
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: scripts/build-config/.node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend packages and Chromium
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/playwright/cli.js install --with-deps chromium
+      - name: Verify Chromium browser regressions
+        env:
+          QA_BROWSER: chromium
+        run: node scripts/verify-browser.cjs
+
   windows:
-    needs: plan
+    needs: [plan, browser]
     runs-on: windows-2025
     timeout-minutes: 75
     defaults:
@@ -90,11 +112,6 @@ jobs:
             test/cache/rea-runtime
             test/cache/codelens-runtime
           key: ${{ runner.os }}-x64-rust-dist-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/src-tauri/Cargo.lock', 'scripts/build-config/.python-version', 'scripts/codelens-runtime/requirements-win-py314.lock', 'scripts/rea-runtime/package-lock.json', 'scripts/platform-targets.json') }}
-      - name: Restore browser test runtime
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/AppData/Local/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
       - name: Install pinned MSVC Rust toolchain
         working-directory: desktop
         run: rustup show
@@ -106,11 +123,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test scripts/desktop-release-manifest.test.mjs scripts/agent-observer-regression.mjs
       - name: Initialize and verify the developer environment
-        run: ./scripts/setup.ps1 -InstallBrowser
-      - name: Verify Chromium browser regressions
-        env:
-          QA_BROWSER: chromium
-        run: node scripts/verify-browser.cjs
+        run: ./scripts/setup.ps1
       - name: Verify isolated Windows HTML and PDF rendering
         run: |
           . ./scripts/common.ps1
