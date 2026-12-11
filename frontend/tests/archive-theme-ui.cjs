@@ -13,8 +13,11 @@ const readyCanvas = '[data-project-wall][data-state="ready"] [data-loaded="true"
 
 async function setup(browser, viewport, settings, legacyTheme, reducedMotion) {
   const context = await createContext(browser, viewport, true, reducedMotion);
-  await context.addInitScript(({ settings, legacyTheme, legacyProject }) => {
+  await context.addInitScript(async ({ settings, legacyTheme, legacyProject }) => {
     if (!/^https?:$/.test(location.protocol)) return;
+    if (!window.qa) {
+      await new Promise(resolve => window.addEventListener('noosphere-qa-fixture-ready', resolve, { once: true }));
+    }
     localStorage.setItem('noosphere-theme', legacyTheme);
     localStorage.setItem('noosphere-experience-v1', JSON.stringify(settings));
     const [first] = window.qa.workspaces;

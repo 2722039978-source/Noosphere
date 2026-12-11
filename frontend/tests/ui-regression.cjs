@@ -75,6 +75,7 @@ async function createContext(browser, viewport, mock = true, reducedMotion, desk
         }
       },
     };
+    window.dispatchEvent(new Event('noosphere-qa-fixture-ready'));
   }, desktopPlatform);
   context.on('page', page => { page.on('pageerror', error => errors.push(error.message)); page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); }); });
   return context;

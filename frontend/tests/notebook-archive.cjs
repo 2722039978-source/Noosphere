@@ -12,8 +12,11 @@ const phone = { width: 390, height: 844 };
 const canvasSelector = '[data-project-wall] [data-loaded="true"] canvas';
 
 function addFixture(context, options = {}) {
-  return context.addInitScript(({ empty, blockWebGL, graphics, preserveCanvas }) => {
+  return context.addInitScript(async ({ empty, blockWebGL, graphics, preserveCanvas }) => {
     if (!/^https?:$/.test(location.protocol)) return;
+    if (!window.qa || !window.__TAURI_INTERNALS__) {
+      await new Promise(resolve => window.addEventListener('noosphere-qa-fixture-ready', resolve, { once: true }));
+    }
     // Headless SwiftShader can idle its compositor without delivering another display RAF.
     // Keep frame requests asynchronous while letting the fixture observe the real renderer.
     window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
@@ -33,7 +36,7 @@ function addFixture(context, options = {}) {
     window.qa.workspaces = empty
       ? [{ ...first, name: '本地工作区', project_path: '', project_id: '' }]
       : [first, second, third];
-    window.qaArchive = { contexts: [], draws: 0, lastDraw: 0, attempts: 0, events: [], signals: new Set(), poses: new Set() };
+    window.qaArchive = { contexts: [], draws: 0, lastDraw: 0, attempts: 0, events: [], approvalCalls: [], signals: new Set(), poses: new Set() };
     localStorage.setItem('noosphere-experience-v1', JSON.stringify({ graphics: graphics || 'high', boot: false }));
     localStorage.setItem('noosphere-theme', 'dark');
     localStorage.removeItem('noosphere-project-v1');
@@ -52,8 +55,10 @@ function addFixture(context, options = {}) {
           model.is_default = true;
           return { ...payload.selection, bound: true, model_id: model.id };
         case 'list_workspace_runs':
+          window.qaArchive.approvalCalls.push([command, payload.workspaceId]);
           return { runs: !empty && payload.workspaceId === first.id ? [pendingRun] : [] };
         case 'list_agent_actions':
+          window.qaArchive.approvalCalls.push([command, payload.workspaceId, payload.runId]);
           return { actions: !empty && payload.runId === pendingRun.id ? [pendingAction] : [] };
         case 'list_knowledge':
           return { memories: !empty && payload.workspaceId === first.id ? [
@@ -363,11 +368,20 @@ async function check(browser, name, run, options = {}) {
 
     await check(browser, 'the real archive spans the stage, renders its approval signal and continues drawing', async page => {
       await home(page);
-      await page.waitForFunction(() => Boolean(document.querySelector('[data-project-row="local"][data-project-signal="approval"]')),
-        null, { polling: 50 });
-      assert.equal(await page.getByText('1 待审批任务', { exact: true }).isVisible(), true);
+      assert.equal(await page.evaluate(() => window.qa.workspaces.length), 3);
       // The full PBR warmup and first draw are exercised on software WebGL in CI.
       const canvas = await waitForRealCanvas(page);
+      try {
+        await page.waitForFunction(() => Boolean(document.querySelector('[data-project-row="local"][data-project-signal="approval"]')),
+          null, { polling: 50, timeout: 60000 });
+      } catch (error) {
+        const state = await page.evaluate(() => ({ online: navigator.onLine,
+          calls: window.qaArchive.approvalCalls.slice(-12),
+          rows: [...document.querySelectorAll('[data-project-row]')].map(row => ({ id: row.dataset.projectRow, signal: row.dataset.projectSignal })),
+        }));
+        throw Error('The approval marker did not settle ' + JSON.stringify(state), { cause: error });
+      }
+      assert.equal(await page.getByText('1 待审批任务', { exact: true }).isVisible(), true);
       const composition = await page.evaluate(() => {
         const stage = document.querySelector('.ns-project-board').getBoundingClientRect();
         const wall = document.querySelector('[data-project-wall]').getBoundingClientRect();
