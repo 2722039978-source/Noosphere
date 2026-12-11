@@ -189,14 +189,18 @@ async function verifyImportedWeight(ipc, page, file) {
   const engine = await ipc('control_local_engine', { engineId: 'custom_llama', action: 'start', model: model.id });
   assert.ok(engine.managed && engine.models.some(entry => entry.id === model.id && entry.loaded));
   try {
+    // Keep the pinned smoke model's replies deterministic and allow a complete response.
     const config = { id: model.id, name: model.name, model_name: model.id, provider: 'openai_compatible',
-      base_url: engine.base_url, enabled: true, max_tokens: 32, supports_temperature: false, protocol_options: { tools: false, vision: Boolean(projector) } };
+      base_url: engine.base_url, enabled: true, max_tokens: 128, temperature: 0, supports_temperature: true,
+      protocol_options: { tools: false, vision: Boolean(projector) } };
+    const prompt = 'Answer in one word. What color is grass?';
     await ipc('add_model', { model: config });
-    const reply = await ipc('gateway_chat', { modelId: model.id, messages: [{ role: 'user', content: 'Answer in one word. What color is grass?' }] });
+    const reply = await ipc('gateway_chat', { modelId: model.id, messages: [{ role: 'user', content: prompt }] });
     assert.ok(reply.content?.trim());
     assert.equal(reply.model, model.id);
-    const events = await streamChat(page, 'real-cpu-stream', model.id, 'real-gguf-session', 'Name one color.');
-    assert.ok(events.some(ev => ev.token) && events.at(-1).status === 'completed' && events.at(-1).content?.trim());
+    const events = await streamChat(page, 'real-cpu-stream', model.id, 'real-gguf-session', prompt);
+    const terminal = events.at(-1);
+    assert.ok(events.some(ev => ev.token) && terminal?.status === 'completed' && terminal.content?.trim(), JSON.stringify(terminal));
 
     if (projector) {
       assert.equal(engine.models.find(entry => entry.id === model.id).vision, true);
