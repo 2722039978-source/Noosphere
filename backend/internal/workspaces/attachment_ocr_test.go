@@ -15,9 +15,11 @@ import (
 	"testing"
 
 	"github.com/noosphere/backend/internal/attachmentfile"
+	"github.com/noosphere/backend/internal/ownedprocess"
 )
 
 func TestMain(m *testing.M) {
+	ownedprocess.RunSupervisor()
 	if len(os.Args) == 3 && os.Args[1] == attachmentfile.PDFWorkerFlag {
 		if err := attachmentfile.RunPDFFileWorker(os.Args[2], os.Stdout); err != nil {
 			os.Exit(1)

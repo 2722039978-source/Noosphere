@@ -52,7 +52,11 @@ func TestRelativeRuntimeDataSupportsAgentDelivery(t *testing.T) {
 	if err != nil || data != want {
 		t.Fatal(data, want, err)
 	}
-	project := t.TempDir()
+	// macOS can return a temporary directory below the /var symlink.
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	draft, err := host.Open(t.Context(), data, "relative-run", project, "fixture-binding")
 	if err != nil || !filepath.IsAbs(draft.WorkingDir()) {
 		t.Fatal(draft, err)
