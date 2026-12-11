@@ -8,6 +8,27 @@ Noosphere 是本地优先的 AI 项目工作台。每个项目有自己的对话
 
 [下载稳定版](https://github.com/2722039978-source/Noosphere/releases/latest) · [模型使用指南](MODEL_GUIDE.md) · [更新记录](CHANGELOG.md) · [发行验收](CROSS_PLATFORM_ACCEPTANCE.md) · [反馈问题](https://github.com/2722039978-source/Noosphere/issues)
 
+## 运行预览
+
+以下画面截取自 Windows x64 桌面版 v1.2.0，使用示例项目、附件和本地演示连接。
+
+在「项目」中选择目录，三维档案墙会抬起对应的卡带。左侧列表也支持键盘选取和进入工作区。
+
+![Noosphere 的三维项目档案与最近项目列表，星图文档站已选中](screenshots/v1.2.0/project-archive.png)
+
+<details>
+<summary>查看项目对话与模型连接检查</summary>
+
+在对话中点击回答里的引文，右侧检查器会显示附件节选和对应行号。
+
+![Noosphere 项目对话中的附件引文与右侧检查器中的原文节选](screenshots/v1.2.0/workspace-sources.png)
+
+在「连接检查」里向本地模型单独发起试聊，核对返回内容。
+
+![Noosphere 模型空间的连接检查页面与本地演示模型的试聊记录](screenshots/v1.2.0/model-space.png)
+
+</details>
+
 ## 用 Noosphere 做什么
 
 ### 接手一个项目，找到代码入口
