@@ -1,13 +1,117 @@
-.ns-project-board,
-.ns-archive-crossfade {
-  --project-panel-width: clamp(360px, 28vw, 400px);
+.ns-project-board {
+  --project-panel-width: clamp(368px, 28vw, 404px);
+  grid-template-rows: minmax(0, 1fr) auto;
+  isolation: isolate;
+}
+
+.ns-stage-controls {
+  z-index: 10;
+  justify-self: end;
+  margin: 0 12px 12px;
+}
+
+.ns-specimen-console {
+  z-index: 10;
+  display: none;
+}
+
+.ns-stage-hud {
+  z-index: 9;
+  display: none;
+  pointer-events: none;
 }
 
 @media (min-width: 64rem) {
-  .ns-project-board { grid-template-columns: var(--project-panel-width) minmax(0, 1fr); }
+  .ns-project-board { grid-template-rows: minmax(0, 1fr); }
+
+  .ns-project-index {
+    width: var(--project-panel-width);
+    margin: 18px 0 18px 18px;
+  }
+
+  .ns-stage-controls {
+    position: absolute;
+    inset: auto 18px 18px auto;
+    margin: 0;
+  }
+
+  .ns-specimen-console {
+    position: absolute;
+    left: calc(var(--project-panel-width) + (100% - var(--project-panel-width)) / 2);
+    bottom: 18px;
+    transform: translateX(-50%);
+    display: inline-flex;
+  }
+
+  .ns-stage-hud {
+    position: absolute;
+    inset: 18px 22px 74px calc(var(--project-panel-width) + 34px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
 }
 
-.ns-project-wall { overflow: hidden; }
+.ns-reticle-panel {
+  position: relative;
+  border: 1px solid rgba(255, 244, 230, 0.14);
+  background: linear-gradient(150deg, rgba(26, 27, 30, 0.72) 0%, rgba(17, 18, 20, 0.56) 100%);
+  backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 230, 0.14), 0 16px 36px -14px rgba(0, 0, 0, 0.65);
+}
+
+.ns-reticle-dots > i {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  background: var(--text-1);
+  opacity: 0.72;
+}
+.ns-reticle-dots > i:nth-child(1) { top: -4px; left: -4px; }
+.ns-reticle-dots > i:nth-child(2) { top: -4px; right: -4px; background: var(--accent-amber); }
+.ns-reticle-dots > i:nth-child(3) { bottom: -4px; left: -4px; background: var(--accent-optics); }
+.ns-reticle-dots > i:nth-child(4) { bottom: -4px; right: -4px; }
+
+.ns-recent-project:not([aria-pressed='true'], [data-project-signal])::before {
+  opacity: .28;
+}
+
+.ns-recent-project[data-project-signal='running'] { --lightguide-color: var(--accent-optics); }
+.ns-recent-project[data-project-signal='approval'] { --lightguide-color: var(--accent-signal); }
+
+.ns-project-wall {
+  overflow: hidden;
+}
+
+/* Dynamic overhead warm studio light bloom + soft edge vignette harmonizing 3D with the dark dock */
+.ns-project-wall::before {
+  content: '';
+  position: absolute;
+  inset: -10%;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(ellipse 50% 36% at 62% 12%, rgba(255, 168, 84, 0.12) 0%, transparent 66%);
+  will-change: transform, opacity;
+  animation: ns-studio-drift 18s ease-in-out infinite alternate;
+}
+
+.ns-project-wall::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(17, 18, 20, 0.46) 0%, transparent 24%, transparent 86%, rgba(17, 18, 20, 0.36) 100%),
+    linear-gradient(180deg, rgba(17, 18, 20, 0.22) 0%, transparent 14%, transparent 86%, rgba(17, 18, 20, 0.44) 100%);
+}
+
+:root[data-motion='off'] .ns-project-wall::before,
+.ns-project-board[data-surface-quality='low'] .ns-project-wall::before,
+.ns-project-wall[data-state='fallback']::before {
+  animation: none;
+}
+
 .ns-project-wall > .ns-full-scene { position: absolute; inset: 0; }
 
 .ns-full-scene canvas {
@@ -25,12 +129,11 @@
 .ns-archive-crossfade {
   position: absolute;
   z-index: 30;
-  inset: 44px 0 0;
+  inset: 40px 0 0;
   background: var(--bg-app);
   pointer-events: none;
   animation: ns-archive-crossfade var(--archive-fade-time, var(--motion-fast)) var(--motion-ease) both;
 }
-
 
 .ns-handoff-image {
   position: absolute;
@@ -39,10 +142,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-@media (min-width: 64rem) {
-  .ns-handoff-image { width: calc(100% - var(--project-panel-width)); }
 }
 
 @keyframes ns-archive-crossfade { from { opacity: 1; } to { opacity: 0; } }

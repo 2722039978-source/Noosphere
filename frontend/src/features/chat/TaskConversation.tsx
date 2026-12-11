@@ -10,7 +10,7 @@ import { AgentResultView } from '@/components/AgentTaskRecord';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/ui/feedback';
 import { useInspector } from '@/components/workbench/Inspector';
-import { RunTimeline } from '@/components/workbench/RunTimeline';
+import { RunStatus, RunTimeline } from '@/components/workbench/RunTimeline';
 import { ViewHeader } from '@/components/workbench/ViewHeader';
 import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
 import { projectSourceKey } from '@/features/codelens/source-queries';
@@ -145,30 +145,30 @@ export function TaskConversation({ runId }: { runId: string }) {
       <Button asChild variant="ghost" size="sm"><Link to={NOTEBOOK_ROUTES.chat}><ArrowLeft aria-hidden="true" />返回对话</Link></Button>
       {showRun && <>
         <Button type="button" variant="outline" size="sm" onClick={event => inspectRun(event.currentTarget)}>查看任务详情</Button>
-        <span role="status" className={showRun.status === 'failed' ? 'text-label text-signal' : 'text-label text-text-2'}>{RUN_STATUS_LABEL[showRun.status]}</span>
+        <span role="status"><RunStatus status={showRun.status} /></span>
       </>}
     </>} />
     <div className="min-h-0 flex-1 overflow-y-auto" aria-label="任务对话">
-      <div className="mx-auto max-w-[720px] p-4 sm:p-6">
+      <div className="mx-auto max-w-4xl p-4 sm:p-6">
         {error && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-ui text-signal">{error}
           <Button size="sm" variant="ghost" onClick={() => refresh()}>重试读取</Button></div>}
         {!showRun && !error && <LoadingState label="正在读取任务…" />}
         {showRun && <RunTimeline run={showRun} events={events} goal={goal}
-          approvals={showRun.engine_version === 2 ? <><AgentDeliveryPanel run={showRun} events={events} controls showAnswer={false} />{events.length > 0 && <details><summary className="cursor-pointer">过程与产物</summary><AgentRunTimeline events={events} /></details>}</> : showRun.kind === 'agent' && <AgentActions key={runId} workspaceId={workspaceId} runId={runId} taskActive={active} projectPath={showRun.project?.path} />}
+          approvals={showRun.engine_version === 2 ? <><AgentDeliveryPanel run={showRun} events={events} controls showAnswer={false} />{events.length > 0 && <details className="ns-well min-w-0 rounded-control border border-border-seam p-3"><summary className="cursor-pointer">过程与产物</summary><AgentRunTimeline events={events} /></details>}</> : showRun.kind === 'agent' && <AgentActions key={runId} workspaceId={workspaceId} runId={runId} taskActive={active} projectPath={showRun.project?.path} />}
           progressAction={showRun.engine_version !== 2 && active && <div><Button variant="outline" size="sm" disabled={stopping} onClick={() => void cancelRun()}>取消任务</Button></div>}
           result={<>
             {answer && <p className="text-answer whitespace-pre-wrap wrap-anywhere">{answer}</p>}
             {showRun.error && <p role="alert" className="text-ui text-signal">{showRun.error}</p>}
             {!answer && !showRun.error && <p className="text-ui text-text-2">{active ? '任务完成后在这里显示结果。' : RUN_STATUS_LABEL[showRun.status]}</p>}
             {destination && <Button asChild variant="link" size="sm" className="w-fit px-0"><Link to={destination}>打开产物 <ArrowUpRight aria-hidden="true" /></Link></Button>}
-            {showRun.engine_version !== 2 && showRun.kind === 'agent' && (events.length > 0 || showRun.result != null) && <details className="rounded-panel border border-border-soft p-3">
+            {showRun.engine_version !== 2 && showRun.kind === 'agent' && (events.length > 0 || showRun.result != null) && <details className="ns-shell rounded-control border border-border-seam p-3">
               <summary className="cursor-pointer text-ui">调用记录与证据</summary>
               <AgentResultView result={showRun.result} events={events} showAnswer={false} showSteps={false}
                 workspaceId={showRun.project && !pathChanged && !indexChanged ? workspaceId : undefined} />
             </details>}
-            {showRun.result != null && showRun.kind !== 'agent' && <details className="rounded-panel border border-border-soft p-3">
+            {showRun.result != null && showRun.kind !== 'agent' && <details className="ns-shell rounded-control border border-border-seam p-3">
               <summary className="cursor-pointer text-ui">查看结果记录</summary>
-              <pre className="mt-3 max-h-60 overflow-auto rounded-panel bg-bg-panel p-3 font-mono text-label whitespace-pre-wrap wrap-anywhere">{JSON.stringify(showRun.result, null, 2)}</pre>
+              <pre className="ns-well mt-3 max-h-60 overflow-auto rounded-control p-3 font-mono text-label whitespace-pre-wrap wrap-anywhere">{JSON.stringify(showRun.result, null, 2)}</pre>
             </details>}
             {!active && <div className="mt-2 space-y-2">
               <p className="text-label text-text-2">{pathChanged ? '项目目录已变化。此处保留原始记录，继续前请恢复原项目目录。' : session ? '继续使用原对话。文件内容以对话中的附件快照及当前项目版本为准。' : '继续时带入任务目标与回答摘要。附件及审批需重新确认。'}</p>

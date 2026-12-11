@@ -1,10 +1,11 @@
 @theme {
-  --font-sans: "MiSans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "Cascadia Code", Consolas, monospace;
+  --font-sans: "MiSans", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
 
   --radius-control: 4px;
-  --radius-panel: 8px;
-  --radius-dot: 9999px;
+  --radius-card: 8px;
+  --radius-float: 10px;
+  --radius-pill: 9999px;
 
   --text-meta: 11px;
   --text-meta--line-height: 16px;
@@ -14,20 +15,41 @@
   --text-ui--line-height: 20px;
   --text-answer: 15px;
   --text-answer--line-height: 26px;
-  --text-view: 18px;
+  --text-view: 19px;
   --text-view--line-height: 26px;
-  --text-launch: 24px;
+  --text-launch: 26px;
   --text-launch--line-height: 32px;
 }
 
 @theme inline {
+  --radius-panel: var(--radius-card);
+  --radius-dot: var(--radius-pill);
+  --color-surface-chassis: var(--surface-chassis);
+  --color-surface-shell: var(--surface-shell);
+  --color-surface-card: var(--surface-card);
+  --color-surface-well: var(--surface-well);
+  --color-border-hairline: var(--border-hairline);
+  --color-border-seam: var(--border-seam);
+  --color-border-active: var(--border-active);
+  --color-control-edge: var(--control-edge);
+  --color-amber: var(--accent-amber);
+  --color-amber-ink: var(--accent-amber-ink);
+  --color-amber-tint: var(--accent-amber-tint);
+  --color-amber-edge: var(--accent-amber-edge);
+  --color-optics: var(--accent-optics);
+  --color-optics-ink: var(--accent-optics-ink);
+  --color-optics-tint: var(--accent-optics-tint);
+  --color-optics-edge: var(--accent-optics-edge);
+  --color-signal-edge: var(--accent-signal-edge);
+  --color-signal-light: var(--accent-signal);
+  --color-ok-light: var(--accent-ok);
   --color-bg-app: var(--bg-app);
   --color-bg-panel: var(--bg-panel);
   --color-bg-elevated: var(--bg-elevated);
   --color-bg-input: var(--bg-input);
   --color-text-1: var(--text-1);
   --color-text-2: var(--text-2);
-  --color-text-3: var(--text-3);
+  --color-text-3: var(--text-3-ink);
   --color-border-subtle: var(--border-subtle);
   --color-border-soft: var(--border-soft);
   --color-border-strong: var(--border-strong);
@@ -51,6 +73,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -63,78 +86,94 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --shadow-pop: var(--ns-shadow-pop);
 }
 
-:root, .light {
-  --notebook-color-scheme: light;
-  --bg-app: #F7F5F0;
-  --bg-panel: #FBFAF7;
-  --bg-elevated: #FDFCF9;
-  --bg-input: #FBFAF7;
-  --text-1: #1A1A18;
-  --text-2: #57544E;
-  --text-3: #68625A;
-  --border-subtle: #1A1A1814;
-  --border-soft: #1A1A181F;
-  --border-strong: #1A1A187A;
-  --secondary: #1A1A180C;
-  --muted: #1A1A1808;
-
-  --signal: #C2412D;
-  --signal-hover: #A8361F;
-  --signal-tint: #C2412D14;
-  --signal-tint-ink: #A8361F;
-  --signal-fill: #C2412D;
-  --signal-fill-hover: #A8361F;
-  --signal-on: #FFFFFF;
-  --ok: #466655;
-  --warn: #775828;
-  --dialog-overlay: #1A1A1852;
-  --ns-shadow-pop: 0 16px 48px #1A1A1829;
-}
-
-.dark {
+/* Dark-only warm charcoal & amber-specimen palette aligned with Sakiko Portfolio 2.0 */
+:root, .dark, [data-theme='dark'] {
   --notebook-color-scheme: dark;
-  --bg-app: #161615;
-  --bg-panel: #1D1D1B;
-  --bg-elevated: #242422;
-  --bg-input: #1D1D1B;
-  --text-1: #F3F0E9;
-  --text-2: #B8B1A6;
-  --text-3: #A49C90;
-  --border-subtle: #F3F0E914;
-  --border-soft: #F3F0E91F;
-  --border-strong: #F3F0E969;
-  --secondary: #F3F0E911;
-  --muted: #F3F0E909;
+  --surface-chassis: #111214;
+  --surface-shell: #1A1B1E;
+  --surface-card: #232427;
+  --surface-well: #0C0D0F;
+  --surface-frosted: rgba(26, 27, 30, 0.86);
+  --frosted-saturation: 120%;
 
-  --signal: #E06A52;
-  --signal-hover: #EA8470;
-  --signal-tint: #E06A521F;
-  --signal-tint-ink: #EA8470;
-  --signal-fill: #B63E2C;
-  --signal-fill-hover: #A8361F;
+  --text-1: #F3EFE6;
+  --text-2: #BCB8B0;
+  --text-3: #969188;
+  --text-3-ink: var(--text-3);
+
+  --border-hairline: rgba(255, 244, 230, 0.08);
+  --border-seam: rgba(255, 244, 230, 0.14);
+  --border-active: rgba(255, 244, 230, 0.26);
+  --control-edge: #6C6962;
+
+  --specular-top: inset 0 1px 0 rgba(255, 246, 230, 0.14);
+  --key-top: inset 0 1px 0 rgba(255, 246, 230, 0.22);
+  --well-inset: inset 0 1px 3px rgba(0, 0, 0, 0.52);
+
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.36), 0 10px 26px -10px rgba(0, 0, 0, 0.56);
+  --shadow-dock: 0 4px 12px rgba(0, 0, 0, 0.44), 0 22px 46px -16px rgba(0, 0, 0, 0.76);
+  --shadow-pop: 0 8px 20px rgba(0, 0, 0, 0.52), 0 26px 64px -14px rgba(0, 0, 0, 0.84);
+
+  --secondary: rgba(255, 244, 230, 0.08);
+  --muted: rgba(255, 244, 230, 0.045);
+
+  /* Signature warm tangerine-amber accent (#ff9442) */
+  --accent-amber: #FF9442;
+  --accent-amber-glow: #FFB273;
+  --accent-amber-energy: #FF6E00;
+  --accent-amber-tint: rgba(255, 148, 66, 0.14);
+  --accent-amber-edge: rgba(255, 148, 66, 0.36);
+  --accent-amber-ink: #FFA55E;
+
+  /* Noosphere specimen lime (#b9e432) for citations, indexing & live telemetry */
+  --accent-optics: #B9E432;
+  --accent-optics-ink: #C5EC4B;
+  --accent-optics-tint: rgba(185, 228, 50, 0.11);
+  --accent-optics-edge: rgba(185, 228, 50, 0.30);
+
+  /* Coral-vermilion signal strictly for approvals, errors & destructive actions */
+  --accent-signal: #FF7B68;
+  --accent-signal-tint: rgba(255, 107, 87, 0.16);
+  --accent-signal-edge: rgba(255, 107, 87, 0.38);
+  --signal: #FF8776;
+  --signal-hover: #FFA294;
+  --signal-tint-ink: #FFA598;
+  --signal-fill: #B53425;
+  --signal-fill-hover: #99291C;
   --signal-on: #FFFFFF;
-  --ok: #A1B8A7;
-  --warn: #D6B985;
-  --dialog-overlay: #0C0C0BA8;
-  --ns-shadow-pop: 0 16px 48px #00000070;
-}
 
-:root, .light, .dark {
-  --motion-ease: cubic-bezier(.2, 0, 0, 1);
-  --motion-fast: 120ms;
-  --motion-normal: 200ms;
+  /* Verified / Ready organic lime-emerald */
+  --accent-ok: #9AD94C;
+  --ok: var(--accent-ok);
+
+  --dialog-overlay: rgba(8, 9, 11, 0.74);
+
+  /* Signature warm-cream solid CTA */
+  --primary: #F3EFE6;
+  --primary-hover: #FF9442;
+  --primary-foreground: #111214;
+
+  --bg-app: var(--surface-chassis);
+  --bg-panel: var(--surface-shell);
+  --bg-elevated: var(--surface-card);
+  --bg-input: var(--surface-well);
+  --border-subtle: var(--border-hairline);
+  --border-soft: var(--border-seam);
+  --border-strong: var(--control-edge);
+  --signal-tint: var(--accent-signal-tint);
+  --ns-shadow-pop: var(--shadow-pop);
+  --motion-ease: cubic-bezier(.22, 1, .36, 1);
+  --motion-fast: 140ms;
+  --motion-normal: 220ms;
   --radius: var(--radius-control);
   --background: var(--bg-app);
   --foreground: var(--text-1);
-  --card: var(--bg-panel);
+  --card: var(--surface-card);
   --card-foreground: var(--text-1);
   --popover: var(--bg-elevated);
   --popover-foreground: var(--text-1);
-  --primary: var(--text-1);
-  --primary-foreground: var(--bg-panel);
   --secondary-foreground: var(--text-1);
   --muted-foreground: var(--text-2);
   --accent: var(--secondary);
@@ -143,8 +182,9 @@
   --destructive-foreground: var(--signal-on);
   --border: var(--border-soft);
   --input: var(--border-strong);
-  --ring: var(--signal);
+  --ring: var(--accent-amber);
 
   --err: var(--signal);
-  --info: var(--text-2);
+  --info: var(--accent-optics);
+  --warn: var(--accent-amber-ink);
 }

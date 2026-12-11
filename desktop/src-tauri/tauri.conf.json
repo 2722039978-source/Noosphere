@@ -15,6 +15,7 @@
       "dragDropEnabled": false,
       "decorations": false,
       "transparent": false,
+      "backgroundColor": "#111214",
       "width": 1280,
       "height": 800,
       "minWidth": 900,

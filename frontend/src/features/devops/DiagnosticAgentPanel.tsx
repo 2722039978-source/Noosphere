@@ -51,16 +51,21 @@ export function DiagnosticAgentPanel() {
     setError('');
     setResult(undefined);
     setTask(undefined);
+    let cancelled = false;
     try {
       const submitted = checkTask(await api.submitWorkspaceRun(workspaceId, 'diagnosis', '诊断 · ' + question.slice(0, 60), { issue: question }));
       if (controller.signal.aborted || !isCurrent()) return;
       setTask(submitted);
       const completed = await waitForWorkspaceRun(submitted.id, async id => checkTask(await api.getWorkspaceRun(id), id), {
-        signal: controller.signal, onUpdate: next => { if (isCurrent()) setTask(next); },
+        signal: controller.signal,
+        onUpdate: next => {
+          cancelled = next.status === 'cancelled';
+          if (isCurrent()) setTask(next);
+        },
       });
       if (isCurrent()) setResult(completed.result as DiagnosisResult);
     } catch (problem) {
-      if (!controller.signal.aborted && isCurrent()) setError(errMessage(problem));
+      if (!cancelled && !controller.signal.aborted && isCurrent()) setError(errMessage(problem));
     } finally {
       if (observation.current === controller) {
         observation.current = null;
@@ -94,7 +99,9 @@ export function DiagnosticAgentPanel() {
       </Button>}
     </form>
     {error && <p role="alert" className="text-label text-signal">{error}</p>}
-    {busy && <p role="status" className="text-label text-text-3">{task ? RUN_STATUS_LABEL[task.status] : '正在提交'}</p>}
+    {(busy || task?.status === 'cancelled') && <p role="status" className="text-label text-text-3">
+      {task?.status === 'cancelled' ? '诊断已取消。' : task ? RUN_STATUS_LABEL[task.status] : '正在提交'}
+    </p>}
     {task && <Button variant="link" size="sm" className="justify-self-start px-0" asChild>
       <Link to={NOTEBOOK_ROUTES.tasks + '?task=' + encodeURIComponent(task.id)}>查看任务记录</Link>
     </Button>}

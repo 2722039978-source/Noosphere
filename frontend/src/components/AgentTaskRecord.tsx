@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { ChevronDown, Wrench } from 'lucide-react';
 import { taskRecordPath } from '@/lib/task-client';
 import { AgentDeliveryPanel } from './AgentDeliveryPanel';
 import { AgentRunTimeline } from './AgentRunTimeline';
@@ -8,6 +9,7 @@ import { isRunActive, RUN_STATUS_LABEL } from '@/lib/task-client';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { AgentActions } from './AgentActions';
 import { Button } from './ui/button';
+import { StatusDot } from './ui/status-dot';
 import { SourceEvidenceButton } from './CodeLensEvidence';
 
 interface Evidence { id: string; kind: string; title: string; file?: string; start_line?: number; end_line?: number; source_hash?: string; memory_id?: string; revision?: number; excerpt: string; observed_at: string }
@@ -35,9 +37,14 @@ export function AgentResultView({ result, events = [], showAnswer = true, showSt
     {modelSteps.length > 0 && <ul aria-label="模型请求耗时">{modelSteps.map(step => (
       <li key={step.number}>第 {step.number} 次模型请求 · <span className="font-mono">{(step.duration_ms / 1000).toFixed(1)} 秒</span> · {modelStatus[step.status] ?? step.status}</li>
     ))}</ul>}
-    {showSteps && steps.map(step => <details className={detailClass} key={step.number}>
-      <summary className={summaryClass}>{step.number}. {step.tool} · {step.result.success ? '完成' : '失败'} · <span className="font-mono">{step.duration_ms} ms</span></summary>
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap px-3 pb-3 font-mono">{step.result.output || step.result.error || '结果见下方证据'}</pre>
+    {showSteps && steps.map(step => <details className="group rounded-control border border-border-hairline" key={step.number}>
+      <summary className="ns-well flex min-h-9 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-control px-3 py-1.5 [&::-webkit-details-marker]:hidden">
+        <Wrench aria-hidden="true" className="size-3.5 shrink-0 text-text-3" /><code className="min-w-0 flex-1 wrap-anywhere">{step.tool}</code>
+        <span className="inline-flex items-center gap-1.5"><StatusDot status={step.result.success ? 'ok' : 'err'} className="size-1.5" />{step.result.success ? '完成' : '失败'}</span>
+        {Number.isFinite(step.duration_ms) && <span className="font-mono">{step.duration_ms} ms</span>}
+        <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 group-open:rotate-180" />
+      </summary>
+      <pre className="max-h-48 overflow-auto whitespace-pre-wrap px-3 py-2 font-mono">{step.result.output || step.result.error || '结果见下方证据'}</pre>
     </details>)}
     <h4 className="font-semibold">工具采集的证据 · {evidence.length} 条</h4>
     {evidence.map(item => <details className={detailClass} key={item.id}>

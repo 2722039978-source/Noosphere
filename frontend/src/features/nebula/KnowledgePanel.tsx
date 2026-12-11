@@ -1,6 +1,6 @@
 import { localMinute, expiryInstant } from './local-expiry';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Plus } from 'lucide-react';
+import { ArrowUpRight, FileCode2, GitBranch, ListChecks, MessageSquare, Plus, Terminal } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errMessage, type KnowledgeMemory, type KnowledgeSource } from '@/lib/api';
@@ -13,16 +13,17 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 
 const categories = { convention: '项目约定', decision: '设计决策', preference: '稳定偏好', solution: '已验证方案' };
 const statuses = { proposed: '待确认', confirmed: '已确认', paused: '已暂停', rejected: '已拒绝', superseded: '已被替代' };
 const field = 'min-w-0 max-w-full rounded-control border border-border-strong bg-bg-input px-3 py-2 text-ui text-text-1';
 const summary = 'w-fit cursor-pointer rounded-control px-1 py-1 text-label font-medium text-text-2';
 const groups = [
-  { id: 'commands', title: '命令', empty: '暂无命令。' },
-  { id: 'convention', title: '约定', empty: '暂无约定。' },
-  { id: 'decision', title: '决策', empty: '暂无决策。' },
-  { id: 'other', title: '其他记忆', empty: '' },
+  { id: 'commands', title: '命令', empty: '暂无命令。', icon: Terminal, tone: 'text-optics-ink [--lightguide-color:var(--accent-optics)]' },
+  { id: 'convention', title: '约定', empty: '暂无约定。', icon: ListChecks, tone: 'text-amber-ink' },
+  { id: 'decision', title: '决策', empty: '暂无决策。', icon: GitBranch, tone: 'text-text-2 [--lightguide-color:var(--text-3)]' },
+  { id: 'other', title: '其他记忆', empty: '', icon: MessageSquare, tone: 'text-text-2 [--lightguide-color:var(--border-strong)]' },
 ] as const;
 type KnowledgeInput = Parameters<typeof api.saveKnowledge>[1];
 
@@ -234,7 +235,7 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
         setEditor(freshEditor()); setError(''); setNotice('');
       }}><Plus aria-hidden="true" />新建记忆</Button>
     </div>
-    {editor && <form className="rounded-panel border border-border-soft bg-bg-panel p-4" onSubmit={event => { event.preventDefault(); saveEditor(); }}>
+    {editor && <form className="ns-card rounded-panel border border-border-seam p-4" onSubmit={event => { event.preventDefault(); saveEditor(); }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
         <legend className="sr-only">{editor.mode === 'replace' ? '替代记忆' : editor.mode === 'edit' ? '编辑记忆' : '新建记忆'}</legend>
         <label className="grid min-w-0 gap-1 text-label text-text-2">记忆内容
@@ -282,7 +283,7 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
       <Button variant="outline" size="sm" onClick={() => void load()} disabled={busy || loading}>重新读取</Button>
     </div>}
     {notice && <p role="status" className="text-label text-text-2">{notice}</p>}
-    {(items.length > 0 || filtered) && <div className="grid min-w-0 gap-2">
+    {(items.length > 0 || filtered) && <div className="ns-shell grid min-w-0 gap-2 rounded-panel border border-border-seam p-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Input type="search" aria-label="筛选长期记忆" placeholder="搜索记忆…" value={filter}
           className="min-w-0 flex-[1_1_14rem]" onChange={event => setFilter(event.target.value)} />
@@ -306,22 +307,25 @@ function WorkspaceKnowledge({ workspaceId, projectPath, name }: { workspaceId: s
     )}
     {!loading && filtered && !visibleItems.length && <p className="py-2 text-ui text-text-2">没有匹配的记忆。</p>}
     {(!loading || items.length > 0) && (items.length > 0 || !error) && (
-      <div className="grid min-w-0 gap-4">
+      <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2">
         {groups.map(group => {
           const records = grouped[group.id];
+          const Icon = group.icon;
           if (!records.length && (filtered || group.id === 'other')) return null;
-          return <section key={group.id} className="min-w-0 border-t border-border-soft" aria-labelledby={'notebook-memory-' + group.id}>
-            <div className="flex items-baseline gap-2 pt-3">
-              <h3 id={'notebook-memory-' + group.id} className="text-ui font-semibold">{group.title}</h3>
-              {records.length > 0 && <span aria-label={records.length + ' 条'} className="font-mono text-meta text-text-3">{records.length}</span>}
+          return <section key={group.id} className={cn('ns-card min-w-0 rounded-panel border border-border-seam p-3 sm:p-4',
+            (group.id === 'commands' || group.id === 'other') && 'sm:col-span-2')} aria-labelledby={'notebook-memory-' + group.id}>
+            <div className={'ns-lightguide flex min-w-0 items-center gap-2 rounded-control py-1 pl-3 ' + group.tone}>
+              <Icon aria-hidden="true" className="size-4 shrink-0 stroke-[1.6]" />
+              <h3 id={'notebook-memory-' + group.id} className="min-w-0 flex-1 text-ui font-semibold">{group.title}</h3>
+              <span aria-label={records.length + ' 条'} className="font-mono tabular-nums text-meta text-text-3">{records.length}</span>
             </div>
             {!records.length ? <p className="pt-2 text-label text-text-3">{group.empty}</p> : (
-              <ul className="divide-y divide-border-soft" aria-label={group.title + '记录'}>
+              <ul className="mt-3 grid gap-2" aria-label={group.title + '记录'}>
                 {records.map(item => {
                   const inactiveReason = item.status === 'confirmed' ? item.inactive_reason : '';
                   const liveRecord = item.status !== 'superseded' && item.status !== 'rejected';
                   return <li key={item.id} className="min-w-0">
-                    <article id={memoryAnchor(item.id)} tabIndex={-1} className="grid min-w-0 gap-2 rounded-control px-1 py-3"
+                    <article id={memoryAnchor(item.id)} tabIndex={-1} className="ns-well grid min-w-0 gap-2 rounded-panel border border-border-seam p-3"
                       data-memory-id={item.id}>
                       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                         <p className="min-w-0 flex-[1_1_16rem] wrap-anywhere whitespace-pre-wrap text-answer">{item.content}</p>
@@ -391,14 +395,14 @@ function MemorySource({ item, workspaceId, projectPath }: { item: KnowledgeMemor
   const file = source.kind === 'file' && source.file && source.start_line && source.end_line ? {
     file: source.file, start_line: source.start_line, end_line: source.end_line, source_hash: source.source_hash,
   } : null;
-  const linkClass = 'rounded-control text-text-1 underline underline-offset-4';
+  const linkClass = 'inline-flex max-w-full items-center gap-1 rounded-control border border-optics-edge bg-optics-tint px-2 py-0.5 font-medium wrap-anywhere text-optics-ink hover:underline';
 
-  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-label text-text-3">
+  return <div className="flex min-w-0 flex-wrap items-baseline gap-2 text-label text-text-3">
     <p className="min-w-0 wrap-anywhere">
       来源{' '}
       {source.kind === 'chat'
-        ? original && session ? <Link className={linkClass} to="/chat" state={sourceState}>{session.title}</Link> : '对话记录'
-        : source.kind === 'file' ? file ? <code>{file.file}:{file.start_line}</code> : '项目文件'
+        ? original && session ? <Link className={linkClass} to="/chat" state={sourceState}><MessageSquare aria-hidden="true" className="size-3 shrink-0" /><span className="min-w-0">{session.title}</span></Link> : '对话记录'
+        : source.kind === 'file' ? file ? <Badge variant="outline" className="max-w-full whitespace-normal wrap-anywhere"><FileCode2 aria-hidden="true" className="shrink-0" /><code className="min-w-0">{file.file}:{file.start_line}</code></Badge> : '项目文件'
         : '手动记录'}
     </p>
     <details className="min-w-0 open:basis-full">
@@ -406,12 +410,13 @@ function MemorySource({ item, workspaceId, projectPath }: { item: KnowledgeMemor
       <div className="mt-1 grid min-w-0 justify-items-start gap-2 border-l border-border-soft pl-3 text-text-2">
         {source.kind === 'chat' && <>
           {(source.excerpt || original?.content) && <blockquote aria-label="原始对话内容"
-            className="max-h-32 overflow-y-auto wrap-anywhere whitespace-pre-wrap">{source.excerpt || original?.content}</blockquote>}
+            className="ns-shell w-full max-h-32 overflow-y-auto rounded-control border border-border-seam p-2 wrap-anywhere whitespace-pre-wrap">{source.excerpt || original?.content}</blockquote>}
           {original ? <Link className={linkClass} to="/chat" state={sourceState}>回到原对话</Link>
             : <span>原消息已不在本机对话中。</span>}
         </>}
         {file && <>
           <code className="wrap-anywhere">{file.file}:{file.start_line}–{file.end_line}{file.source_hash && ' · ' + file.source_hash.slice(0, 12)}</code>
+          {source.excerpt && <pre className="ns-shell w-full max-h-40 overflow-auto rounded-control border border-border-seam p-2 font-mono text-meta whitespace-pre-wrap wrap-anywhere">{source.excerpt}</pre>}
           {inspector ? <Button type="button" size="sm" variant="outline" onClick={event => inspector.openInspection({
             title: file.file,
             description: '第 ' + file.start_line + ' 至 ' + file.end_line + ' 行',

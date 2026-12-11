@@ -3,9 +3,9 @@ import { cn } from "@/lib/utils";
 export type DotStatus = "ok" | "warn" | "err" | "idle";
 
 const DOT_COLOR: Record<DotStatus, string> = {
-  ok: "bg-ok",
-  warn: "bg-warn",
-  err: "bg-signal",
+  ok: "bg-ok-light",
+  warn: "bg-amber",
+  err: "bg-signal-light",
   idle: "bg-text-3",
 };
 

@@ -18,8 +18,12 @@ package=noosphere-desktop
 desktop=/usr/bin/noosphere-desktop
 candidate="$packages/Noosphere-$version-linux-x64.deb"
 previous_version=1.0.2
-previous_name="Noosphere-$previous_version-linux-x64.deb"
 previous_sha256=26e271025862a83bba55ebfcfb521c700304a2451513244240bbd3519d26c77e
+if [[ "$version" == 1.2.0 ]]; then
+  previous_version=1.1.0
+  previous_sha256=0e13c22a94920d71da3fba5832788bbe3dbbfee11e508e208b2402b26fcab1c3
+fi
+previous_name="Noosphere-$previous_version-linux-x64.deb"
 dpkg --compare-versions "$previous_version" lt "$deb_version"
 if dpkg-query -W "$package" &>/dev/null; then
   echo 'Debian upgrade verification requires a runner without an existing Noosphere package registration.' >&2

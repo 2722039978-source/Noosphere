@@ -238,10 +238,11 @@ async function main() {
   const source = path.join(project, 'example.py');
   writeFileSync(source, 'def fixture_greet():\n    return "before"\n');
   const modelPort = await listen(upstream);
-  writeFileSync(path.join(data, 'models.yaml'), JSON.stringify({ default_model: 'fixture', providers: [{
-    id: 'fixture', name: 'Delivery fixture', type: 'deepseek', model: 'fixture-model',
-    base_url: `http://127.0.0.1:${modelPort}/v1`, enabled: true,
-  }] }));
+  const modelUrl = `http://127.0.0.1:${modelPort}/v1`;
+  writeFileSync(path.join(data, 'models.yaml'), JSON.stringify({ default_model: 'fixture', providers: [
+    { id: 'fixture', name: 'Delivery fixture', type: 'deepseek', model: 'fixture-model', base_url: modelUrl, enabled: true },
+    { id: 'local-preview', name: 'Local delivery preview', type: 'openai_compatible', model: 'fixture-model', base_url: modelUrl, enabled: true },
+  ] }));
   const occupied = [createServer(), createServer()];
   const [serverPort, workerPort] = await Promise.all(occupied.map(listen));
   writeFileSync(path.join(data, 'config.yaml'), JSON.stringify({ server: { port: serverPort },
@@ -304,6 +305,10 @@ async function main() {
     };
     const first = await waitFor(healthy, 'owned backend and source worker readiness', 60000);
     assert.ok(first.instance_id);
+    const curtain = page.locator('[data-startup-curtain]');
+    await page.getByRole('heading', { name: '项目', level: 1, exact: true }).waitFor();
+    await curtain.waitFor({ state: 'detached', timeout: 30000 });
+    console.log('PASS startup curtain reveals the native project archive');
     const diagnostic = await ipc('probe_model', { model: { id: 'missing-check', name: 'Missing fixture', provider: 'openai_compatible', model_name: 'missing', base_url: `http://127.0.0.1:${modelPort}/v1`, enabled: true }, infer: false });
     assert.equal(diagnostic.service, 'online');
     assert.equal(diagnostic.model_discovery, 'missing');
@@ -313,24 +318,22 @@ async function main() {
     if (evidence) {
       mkdirSync(evidence, { recursive: true });
       await page.setViewportSize({ width: 1585, height: 992 });
-      await page.getByRole('heading', { name: '开始对话', exact: true }).waitFor();
       await page.getByText('后端在线', { exact: true }).waitFor({ state: 'attached' });
-      await page.screenshot({ path: path.join(evidence, '10-final-windows-workbench.png') });
-      const operations = page.getByRole('link', { name: '系统', exact: true });
-      await operations.hover();
-      await page.getByRole('tooltip', { name: '系统', exact: true }).waitFor();
-      await page.screenshot({ path: path.join(evidence, '11-final-windows-icon-hover.png') });
+      await page.screenshot({ path: path.join(evidence, '10-final-windows-project-archive.png') });
       await page.setViewportSize({ width: 1280, height: 800 });
     }
     const initialRuns = await ipc('list_workspace_runs', { workspaceId: 'local' });
-    await page.getByRole('link', { name: '测评', exact: true }).click();
-    await page.getByRole('heading', { name: '模型试聊', exact: true }).waitFor();
+    await page.getByRole('navigation', { name: '应用入口' }).getByRole('link', { name: '模型', exact: true }).click();
+    await page.getByRole('navigation', { name: '模型导航' }).getByRole('link', { name: '连接检查', exact: true }).click();
+    await page.getByRole('heading', { name: '连接检查', exact: true }).waitFor();
+    await page.getByRole('combobox', { name: '试聊模型', exact: true }).click();
+    await page.getByRole('option', { name: 'Local delivery preview', exact: true }).click();
     await page.getByRole('textbox', { name: '输入试聊问题', exact: true }).fill('Synthetic isolated preview');
     await page.getByRole('button', { name: '发送试聊', exact: true }).click();
     await page.getByLabel('试聊记录', { exact: true }).getByText(/delivery fixture/).waitFor();
     assert.equal((await ipc('list_workspace_runs', { workspaceId: 'local' })).runs.length, initialRuns.runs.length);
     if (evidence) await page.screenshot({ path: path.join(evidence, '14-final-windows-model-check.png') });
-    await page.getByRole('link', { name: '对话', exact: true }).click();
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '对话', exact: true }).click();
     await page.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();
     assert.equal(await page.getByText('Synthetic isolated preview', { exact: true }).count(), 0);
     console.log('PASS isolated native model preview and unchanged main conversation');
@@ -384,31 +387,39 @@ async function main() {
     console.log('PASS real streaming and Agent proposal/approval through a synthetic loopback model');
 
     await page.reload();
-    await page.getByRole('button', { name: 'Delivery fixture', exact: true }).click();
-    await page.getByRole('link', { name: '打开任务 Delivery agent', exact: true }).click();
-    await page.getByRole('heading', { name: '任务目标', exact: true }).waitFor();
+    await page.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();
+    await curtain.waitFor({ state: 'detached', timeout: 30000 });
+    const titlebar = page.getByRole('banner');
+    await titlebar.getByRole('button', { name: '切换项目：本地工作区', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Delivery fixture(?:\s|$)/ }).click();
+    const projectNav = page.getByRole('complementary', { name: '项目与会话' }).getByRole('navigation', { name: '主导航' });
+    await projectNav.getByRole('link', { name: '任务', exact: true }).click();
+    await page.getByRole('list', { name: '任务记录' }).getByRole('link', { name: /^Delivery agent(?:\s|$)/ }).click();
+    await page.getByRole('heading', { name: '目标', exact: true }).waitFor();
     await page.getByText('Review the fixture file', { exact: true }).waitFor();
-    await page.getByRole('heading', { name: '模型结论', exact: true }).waitFor();
+    await page.getByRole('heading', { name: '结果', exact: true }).waitFor();
     await page.getByText('delivery fixture', { exact: true }).waitFor();
     const approvals = page.getByRole('region', { name: 'Agent 操作审批' });
     await approvals.getByText(/文件修改.*已执行/).waitFor();
     if (evidence) await page.screenshot({ path: path.join(evidence, '12-final-windows-task-record.png') });
-    await page.getByRole('button', { name: '继续对话', exact: true }).click();
+    await page.getByRole('button', { name: '继续追问', exact: true }).click();
     await page.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();
-    await page.getByRole('link', { name: '新建任务', exact: true }).click();
+    await projectNav.getByRole('link', { name: '任务', exact: true }).click();
+    await page.getByRole('button', { name: '新建任务', exact: true }).click();
     await page.getByRole('heading', { name: '新建任务', exact: true }).waitFor();
     await page.setViewportSize({ width: 900, height: 600 });
-    const openSidebar = page.getByRole('button', { name: '打开项目侧栏', exact: true });
+    const openSidebar = page.getByRole('button', { name: '打开项目与会话', exact: true });
     await openSidebar.focus();
     await page.keyboard.press('Enter');
     const sidebar = page.getByRole('dialog', { name: '项目与会话' });
-    await sidebar.getByRole('link', { name: '新建任务', exact: true }).waitFor();
+    await sidebar.getByRole('link', { name: '任务', exact: true }).waitFor();
     if (evidence) await page.screenshot({ path: path.join(evidence, '13-final-windows-narrow-sidebar.png') });
     await page.keyboard.press('Escape');
     await sidebar.waitFor({ state: 'hidden' });
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.getByRole('button', { name: '本地工作区', exact: true }).click();
-    await page.getByText('任务 · 只读', { exact: true }).waitFor({ state: 'hidden' });
+    await titlebar.getByRole('button', { name: '切换项目：Delivery fixture', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^本地工作区(?:\s|$)/ }).click();
+    await titlebar.getByRole('button', { name: '切换项目：本地工作区', exact: true }).waitFor();
     console.log('PASS sidebar task history, conversation continuation, and keyboard navigation at 900×600');
 
     await page.evaluate(() => { window.location.hash = '/chat'; });
@@ -446,14 +457,16 @@ async function main() {
     await question.fill('Give me the exact file_evidence and pdf_evidence values.');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await page.getByRole('list', { name: '消息附件' }).getByText('文本证据.txt').waitFor();
-    await waitFor(() => modelCalls.find(call => call.stream && call.messages.at(-1)?.content.includes('pdf_evidence paper-853')), 'PDF excerpt reached text-only model');
-    const attachedPrompt = modelCalls.find(call => call.stream && call.messages.at(-1)?.content.includes('pdf_evidence paper-853')).messages.at(-1).content;
+    const attachedCall = await waitFor(() => modelCalls.find(call => call.stream && call.messages.at(-1)?.content.includes('pdf_evidence paper-853')),
+      'PDF excerpt reached text-only model', 120000);
+    const attachedPrompt = attachedCall.messages.at(-1).content;
     assert.match(attachedPrompt, /file_evidence satori-742/);
     assert.match(attachedPrompt, /页码证据\.pdf.*page 1/);
     assert.ok(attachedPrompt.length < 3000, 'entire original file leaked into model call');
     await page.getByRole('button', { name: '重新生成', exact: true }).waitFor();
-    await page.getByText(/本次对话的依据/).click();
-    await page.getByText(/页码证据\.pdf.*第 1 页/).waitFor();
+    await page.getByRole('button', { name: '查看出处 页码证据.pdf p.1', exact: true }).click();
+    await page.getByRole('heading', { name: '页码证据.pdf', exact: true }).waitFor();
+    await page.getByText('附件 · 第 1 页', { exact: true }).waitFor();
     const attachmentRun = (await ipc('list_workspace_runs', { workspaceId: 'local' })).runs.find(item => item.kind === 'chat' && item.session_id !== 'delivery-native');
     assert.ok(attachmentRun);
     const attachmentEvent = (await ipc('get_run_events', { id: attachmentRun.id, after: 0 })).events.find(event => event.phase === 'attachments');

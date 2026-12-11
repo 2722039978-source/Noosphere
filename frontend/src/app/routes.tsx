@@ -1,14 +1,17 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppLayout } from "./layout";
 import { LaunchGate } from "./LaunchGate";
 import { NOTEBOOK_ROUTES, WORKSPACE_ROUTE_ALIASES } from "./notebook-routes";
-import { preloadWorkspace } from "./workspace-loaders";
+import { getWorkspacePage, preloadWorkspace } from "./workspace-loaders";
 import { LoadingState } from "@/components/ui/feedback";
 
 const ChatPage = lazy(() => preloadWorkspace().then((m) => ({ default: m.ChatPage })));
 const TasksPage = lazy(() => import("@/features/chat/TasksPage").then((m) => ({ default: m.TasksPage })));
-const HomePage = lazy(() => import("@/features/home/HomePage").then((m) => ({ default: m.HomePage })));
+const HomePage = lazy(() => {
+  void preloadWorkspace().catch(() => undefined);
+  return import("@/features/home/HomePage").then((m) => ({ default: m.HomePage }));
+});
 const NebulaPage = lazy(() => import("@/features/nebula/NebulaPage").then((m) => ({ default: m.NebulaPage })));
 const CodeLensPage = lazy(() => import("@/features/codelens/CodeLensPage").then((m) => ({ default: m.CodeLensPage })));
 const DevOpsPage = lazy(() => import("@/features/devops/DevOpsPage").then((m) => ({ default: m.DevOpsPage })));
@@ -34,10 +37,15 @@ function PageAnchor() {
   return null;
 }
 
-function Screen({ children }: { children: ReactNode }) {
+function Screen({ children, animate = true }: { children: ReactNode; animate?: boolean }) {
+  const { pathname } = useLocation();
   return (
     <Suspense fallback={<LoadingState className="h-full" label="正在打开工作区…" />}>
-      {children}
+      {animate ? (
+        <div key={pathname} className="ns-view-enter flex min-h-0 min-w-0 flex-1 flex-col">
+          {children}
+        </div>
+      ) : children}
       <PageAnchor />
     </Suspense>
   );
@@ -54,9 +62,10 @@ function RouteRedirect({ to, preserveRecord }: { to: string; preserveRecord?: bo
 
 function ConversationRoute() {
   const { search } = useLocation();
+  const [Page] = useState(() => getWorkspacePage() ?? ChatPage);
   return new URLSearchParams(search).get('task')
     ? <RouteRedirect to={NOTEBOOK_ROUTES.tasks} />
-    : <Screen><ChatPage /></Screen>;
+    : <Screen><Page /></Screen>;
 }
 
 export function AppRoutes() {

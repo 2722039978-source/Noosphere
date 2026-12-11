@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button';
+import { Bookmark } from 'lucide-react';
 
 interface MemoryHintProps {
   content: string;
@@ -12,8 +13,8 @@ export function MemoryHint({ content, pending, error, onRemember, onIgnore }: Me
   const prompt = content.replace(/[。.!！?？]+$/u, '') || content;
   return (
     <div role="group" aria-label="记忆候选" aria-busy={pending}
-      className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-label text-text-2">
-      <p className="min-w-0 wrap-anywhere">记下：<span>{prompt}</span>？</p>
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-amber-edge bg-amber-tint px-3 py-1.5 text-label text-text-2">
+      <p className="flex min-w-0 flex-1 items-baseline gap-2 wrap-anywhere"><Bookmark aria-hidden="true" className="size-3.5 shrink-0 self-center text-amber-ink" /><span>记下「<span>{prompt}</span>」？</span></p>
       <div className="inline-flex shrink-0 items-center gap-1">
         <Button type="button" size="sm" variant="link" className="h-6 px-1 text-label" onClick={onRemember} disabled={pending}>
           {pending ? '正在记住…' : '记住'}

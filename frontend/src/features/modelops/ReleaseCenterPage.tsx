@@ -14,12 +14,30 @@ import { LiveCanaryPanel } from './LiveCanaryPanel';
 export function ReleaseCenterPage(){
  const workspace=useWorkspaceStore(s=>s.activeId),navigate=useNavigate(),[query,setQuery]=useSearchParams();
  const live=query.get('mode')==='live';
- const [reportID,setReportID]=useState(query.get('report')||''),[releases,setReleases]=useState<Release[]>([]),[cursor,setCursor]=useState(''),[policies,setPolicies]=useState<ReleasePolicy[]>([]);
+ const linkedReportID = query.get('report') || '';
+ const [reportID,setReportID]=useState(linkedReportID),[releases,setReleases]=useState<Release[]>([]),[cursor,setCursor]=useState(''),[policies,setPolicies]=useState<ReleasePolicy[]>([]);
  const [report,setReport]=useState<ModelEngineeringResponses['get_report']|null>(null),[error,setError]=useState<unknown>(),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0),[failed,setFailed]=useState<ModelEngineeringRequest|null>(null);
  const epoch=useRef(0),mutation=useRef(false),reportEpoch=useRef(0);
  useEffect(()=>{const e=++epoch.current;setLoading(true);setReleases([]);setPolicies([]);setError(undefined);setFailed(null);mutation.current=false;setBusy(false);
  Promise.allSettled([modelEngineering({operation:'list_releases',workspace_id:workspace,limit:20}),modelEngineering({operation:'list_policies'})]).then(([r,p])=>{if(epoch.current!==e)return;if(r.status==='fulfilled'){setReleases(r.value.releases);setCursor(r.value.next_cursor);}if(p.status==='fulfilled')setPolicies(p.value.policies);const fail=[r,p].find(x=>x.status==='rejected');if(fail?.status==='rejected')setError(fail.reason);setLoading(false);});return()=>{epoch.current++;};},[workspace,refresh]);
- useEffect(()=>{const e=++reportEpoch.current;setReport(null);setFailed(null);if(!reportID)return;modelEngineering({operation:'get_report',workspace_id:workspace,id:reportID}).then(r=>{if(reportEpoch.current===e)setReport(r);}).catch(e2=>{if(reportEpoch.current===e)setError(e2);});return()=>{reportEpoch.current++;};},[workspace,reportID]);
+ useEffect(() => {
+   setReportID(linkedReportID);
+   setError(undefined);
+ }, [linkedReportID]);
+ useEffect(() => {
+   const request = ++reportEpoch.current;
+   setReport(null);
+   setFailed(null);
+   if (!reportID || live) return;
+   const timer = setTimeout(() => {
+     void modelEngineering({ operation: 'get_report', workspace_id: workspace, id: reportID }).then(result => {
+       if (reportEpoch.current === request) setReport(result);
+     }).catch(problem => {
+       if (reportEpoch.current === request) setError(problem);
+     });
+   }, reportID === linkedReportID ? 0 : 300);
+   return () => { clearTimeout(timer); reportEpoch.current++; };
+ }, [workspace, reportID, linkedReportID, live]);
  const create=async(request:ModelEngineeringRequest)=>{if(mutation.current)return;mutation.current=true;setBusy(true);setError(undefined);setFailed(null);const e=epoch.current,re=reportEpoch.current;try{const r=await modelEngineering(request) as Release;if(e===epoch.current&&re===reportEpoch.current)navigate(NOTEBOOK_ROUTES.releases + "/" + encodeURIComponent(r.id));}catch(err){if(e===epoch.current&&re===reportEpoch.current){setError(err);setFailed(request);}}finally{if(e===epoch.current){mutation.current=false;setBusy(false);}}};
  return <ModelSpacePage title="发布"
   actions={<div className={releaseActions} role="group" aria-label="发布方式">
@@ -45,7 +63,7 @@ export function ReleaseCenterPage(){
         <Link className={releaseLink} to={NOTEBOOK_ROUTES.reports + '/' + encodeURIComponent(report.report.id)}>核对报告和失败案例</Link>
       </div> : <p className="text-label text-text-3">从已保存的评测报告选择证据。</p>}
       <div className={releaseActions}>
-        <Button type="button" disabled={busy || !report || !policies.some(policy => policy.id === 'simulation-demo-v1')}
+        <Button type="button" disabled={busy || report?.report.id !== reportID || !policies.some(policy => policy.id === 'simulation-demo-v1')}
           onClick={() => void create({operation: 'create_release', workspace_id: workspace, mode: 'simulation', workflow_id: 'codelens.codetask.go.v1', task_type_filter: 'codetask_go', policy_id: 'simulation-demo-v1', report_id: reportID, idempotency_key: crypto.randomUUID()})}>
           {busy ? '正在保存…' : '创建模拟发布草稿'}
         </Button>

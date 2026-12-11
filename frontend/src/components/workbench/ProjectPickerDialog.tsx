@@ -7,6 +7,7 @@ import { useChatStore } from '@/features/chat/chat-store';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { ProjectArchiveThumbnail } from './ProjectArchiveThumbnail';
 
 export function ProjectPickerDialog({ open, onOpenChange, onProjectSaved }: {
   open: boolean;
@@ -45,8 +46,9 @@ function ProjectPanel({ onOpen }: { onOpen: (id: string) => void }) {
   const workspaces = useWorkspaceStore(state => state.workspaces);
   const activeId = useWorkspaceStore(state => state.activeId);
   const [candidate, setCandidate] = useState('');
-  const projectPath = workspaces.find(workspace => workspace.id === activeId)?.project_path;
-  const [draft, setDraft] = useState<WorkspaceInput>(workspaces.find(workspace => workspace.id === activeId) ?? EMPTY);
+  const activeProject = workspaces.find(workspace => workspace.id === activeId);
+  const projectPath = activeProject?.project_path;
+  const [draft, setDraft] = useState<WorkspaceInput>(activeProject ?? EMPTY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(true);
@@ -93,7 +95,14 @@ function ProjectPanel({ onOpen }: { onOpen: (id: string) => void }) {
     });
   }
 
-  return <div className="space-y-3">
+  return <div className="grid gap-3">
+    {activeProject && projectPath && <div className="ns-card flex min-w-0 items-center gap-3 rounded-card border border-border-seam p-3">
+      <ProjectArchiveThumbnail project={{ id: activeProject.id, path: projectPath }} className="h-12 w-20" />
+      <div className="grid min-w-0 gap-1">
+        <p className="truncate font-semibold">{activeProject.name}</p>
+        <code className="truncate text-meta text-text-2" title={projectPath}>{projectPath}</code>
+      </div>
+    </div>}
     <Button className="w-full justify-start" disabled={busy} onClick={() => openFolder()}><FolderOpen aria-hidden="true" />选择文件夹…</Button>
     {projectPath && <Button variant="outline" disabled={busy} onClick={() => void perform(() => api.revealProjectFolder(projectPath))}>在文件管理器中显示项目</Button>}
     {candidate && <Button type="button" variant="outline" disabled={busy} onClick={() => openFolder(candidate)} className="h-auto w-full justify-start px-3 py-2 text-left">

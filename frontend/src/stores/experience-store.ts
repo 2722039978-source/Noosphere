@@ -20,6 +20,7 @@ export const useExperienceStore = create<Preferences & { update: (value: Partial
 function reflect(prefs: Preferences) {
   document.documentElement.dataset.glass = prefs.glass;
   document.documentElement.dataset.motion = prefs.motion;
+  document.documentElement.dataset.surfaceQuality = prefs.graphics === 'off' ? 'low' : prefs.graphics;
 }
 reflect(useExperienceStore.getState());
 const unsubscribe = useExperienceStore.subscribe(reflect);

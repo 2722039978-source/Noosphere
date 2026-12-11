@@ -1,5 +1,6 @@
 // Sample the background behind visible glyphs with text paint disabled for one capture.
 // Record details for investigation when illustration, blur or alpha alters a nominal token color.
+const assert=require('node:assert/strict');
 const { chromium }=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { createContext }=require('./ui-regression.cjs');
 const path=require('node:path');
@@ -14,13 +15,24 @@ const { PNG }=require(path.join(path.dirname(require.resolve('playwright-core/pa
    const original=window.__TAURI_INTERNALS__.invoke;
    window.__TAURI_INTERNALS__.invoke=(cmd,args)=>cmd==='model_engineering'?Promise.resolve({models:[],datasets:[],environment:{},next_cursor:''}):original(cmd,args);
   });
-  await page.goto((process.env.QA_URL||'http://127.0.0.1:1420/')+'#/settings');
-  for(const route of ['settings','devops','model-hub/config','model-lab/datasets']){
-   await page.evaluate(route=>{location.hash='/'+route},route);await page.waitForTimeout(320);
-   for(const dark of [false,true]) for(const glass of ['rich','subtle','solid']){
-    await page.evaluate(({dark,glass})=>{
-     document.documentElement.classList.toggle('dark',dark);document.documentElement.dataset.glass=glass;
-    },{dark,glass});await page.waitForTimeout(350);
+  await page.emulateMedia({colorScheme:'light'});
+  const base=process.env.QA_URL||'http://127.0.0.1:1420/';
+  await page.goto(base+'#/settings');
+  await page.locator('[data-startup-curtain]').waitFor({state:'detached'});
+  for(const [route,heading] of [
+   ['settings','设置'], ['models/status','运行状态'],
+   ['models/api','API 连接'], ['models/lab/datasets','数据集'],
+  ]){
+   await page.evaluate(route=>{location.hash='/'+route},route);
+   await page.getByRole('heading',{level:1,name:heading,exact:true}).waitFor();
+   await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await Promise.allSettled(document.getAnimations().filter(animation =>
+     animation.effect?.getComputedTiming().endTime < Infinity).map(animation=>animation.finished));
+   });
+   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+   for(const glass of ['rich','subtle','solid']){
+    await page.evaluate(glass=>{ document.documentElement.dataset.glass=glass; },glass);
     const samples=await page.evaluate(()=>{
       const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT), values=[];
       let n;
@@ -41,6 +53,7 @@ const { PNG }=require(path.join(path.dirname(require.resolve('playwright-core/pa
       }
       return values;
     });
+    assert.ok(samples.length>0, route+' has visible text to measure');
     const hidden=await page.addStyleTag({content:'*{-webkit-text-fill-color:transparent!important;text-shadow:none!important;caret-color:transparent!important}'});
     const image=PNG.sync.read(await page.screenshot());
     await hidden.evaluate(el=>el.remove());
@@ -49,9 +62,9 @@ const { PNG }=require(path.join(path.dirname(require.resolve('playwright-core/pa
     for(const s of samples){
      const i=(s.y*image.width+s.x)*4,bg=[...image.data.slice(i,i+3)], fg=s.color.slice(0,3).map((x,j)=>x*s.alpha+bg[j]*(1-s.alpha));
      const a=lum(fg),b=lum(bg),ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
-     min=Math.min(min,ratio);if(ratio<s.threshold)failures.push({route,dark,glass,label:s.label,selector:s.selector,color:s.color,bg,alpha:s.alpha,ratio:+ratio.toFixed(2)});
+     min=Math.min(min,ratio);if(ratio<s.threshold)failures.push({route,glass,label:s.label,selector:s.selector,color:s.color,bg,alpha:s.alpha,ratio:+ratio.toFixed(2)});
     }
-    console.log(route,dark?'dark':'light',glass,samples.length,min.toFixed(2));
+    console.log(route,'dark',glass,samples.length,min.toFixed(2));
    }
   }
  } finally {await browser.close();}

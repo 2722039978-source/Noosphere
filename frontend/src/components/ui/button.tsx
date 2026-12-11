@@ -5,16 +5,16 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control text-ui font-medium disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control text-ui font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-(--motion-fast) ease-(--motion-ease) active:scale-[0.975] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/85",
-        destructive: "bg-signal-fill text-signal-on hover:bg-signal-fill-hover",
-        outline: "border border-border-soft bg-bg-panel text-text-1 hover:border-border-strong hover:bg-secondary",
-        secondary: "bg-secondary text-text-1 hover:bg-bg-elevated",
-        ghost: "text-text-1 hover:bg-secondary aria-pressed:bg-secondary aria-pressed:underline",
-        link: "text-text-1 underline underline-offset-4 hover:decoration-2",
+        default: "ns-key border border-transparent bg-primary text-primary-foreground font-semibold hover:bg-primary-hover hover:text-primary-foreground active:shadow-none",
+        destructive: "ns-key border border-signal-edge bg-signal-fill text-signal-on hover:bg-signal-fill-hover active:shadow-none",
+        outline: "ns-shell border border-border-seam text-text-1 hover:border-amber hover:bg-surface-card active:shadow-none",
+        secondary: "ns-shell border border-border-hairline text-text-1 hover:border-border-active hover:bg-surface-card",
+        ghost: "text-text-2 hover:bg-secondary hover:text-text-1 aria-pressed:bg-secondary aria-pressed:text-text-1",
+        link: "text-amber-ink underline underline-offset-4 hover:text-text-1 hover:decoration-2",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",

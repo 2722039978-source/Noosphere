@@ -77,7 +77,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         className="pointer-events-none fixed bottom-10 left-1/2 z-[100] flex w-max max-w-[94vw] -translate-x-1/2 flex-col gap-2"
       >
         {items.map((t) => (
-          <div role={t.variant === 'err' ? 'alert' : 'status'} className={"pointer-events-auto flex items-center gap-2 rounded-panel border border-border-soft bg-bg-panel px-4 py-2 text-label " + (t.variant === 'err' ? 'text-signal' : t.variant === 'ok' ? 'text-ok' : 'text-text-1')} data-variant={t.variant} data-leaving={t.leaving || undefined} key={t.id}>
+          <div role={t.variant === 'err' ? 'alert' : 'status'} className={"ns-frosted pointer-events-auto flex items-center gap-2 rounded-float border border-border-seam px-4 py-2 text-label shadow-pop " + (t.variant === 'err' ? 'text-signal' : t.variant === 'ok' ? 'text-ok' : 'text-text-1')} data-variant={t.variant} data-leaving={t.leaving || undefined} key={t.id}>
             <span>{t.message}</span>
             {t.action && (
               <button

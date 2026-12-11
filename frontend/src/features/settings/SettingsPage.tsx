@@ -1,4 +1,3 @@
-import { Moon, Sun } from "lucide-react";
 import { Link } from 'react-router-dom';
 import { useBackend } from "@/hooks/useBackend";
 import { Button } from "@/components/ui/button";
@@ -6,7 +5,6 @@ import { Surface } from "@/components/ui/surface";
 import { ViewHeader } from "@/components/workbench/ViewHeader";
 import { selectedChatModel } from '@/lib/model-capabilities';
 import { useWorkspaceStore } from '@/stores/workspace-store';
-import { useThemeStore } from "@/stores/theme-store";
 import { ChatBackupPanel } from './ChatBackupPanel';
 import { ExperienceSettings } from './ExperienceSettings';
 import { AgentToolpackPanel } from './AgentToolpackPanel';
@@ -21,22 +19,10 @@ export function SettingsPage() {
   const modelLabel = backend.modelsError || (!backend.modelsReady ? '正在读取模型…'
     : defaultModel ? (defaultModel.name || defaultModel.model_name) + (defaultModel.enabled === false ? '（已停用）' : '')
     : workspaceModel ? '工作区模型不可用' : '尚未连接模型');
-  const theme = useThemeStore((s) => s.resolved);
-  const toggleTheme = useThemeStore((s) => s.toggle);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <ViewHeader title="设置" />
       <div id="settings-start" className="mx-auto w-full max-w-5xl space-y-4 px-4 py-5 sm:px-6 sm:py-6">
-        <Surface className="flex items-center gap-4 p-4 sm:p-6">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-answer font-semibold text-text-1">外观</h2>
-            <p className="mt-1 text-ui text-text-3">{theme === "light" ? "浅色模式" : "深色模式"}</p>
-          </div>
-          <Button variant="outline" onClick={toggleTheme}>
-            {theme === "dark" ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
-            {theme === "dark" ? "切换浅色" : "切换深色"}
-          </Button>
-        </Surface>
         <Surface className="flex flex-wrap items-center gap-3 p-4 sm:p-6">
           <div className="min-w-0 flex-1 basis-48">
             <h2 className="text-answer font-semibold text-text-1">模型连接</h2>
@@ -82,7 +68,7 @@ export function SettingsPage() {
   );
 }
 
-function InfoRow({ label, value, fullWidth }: { label: string; value: string; fullWidth?: boolean }) {
+function InfoRow({ label, value }: { label: string; value: string; fullWidth?: boolean }) {
   return (
     <div className="flex min-w-0 items-start justify-between gap-4 border-b border-border-subtle py-2 text-ui">
       <span className="shrink-0 text-text-3">{label}</span>

@@ -22,9 +22,17 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: MiSans;
+  src: url('/fonts/MiSans-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
 @layer base {
-  :root, .light, .dark {
-    color-scheme: var(--notebook-color-scheme);
+  :root, .dark {
+    color-scheme: dark;
   }
 
   *, *::before, *::after {
@@ -44,9 +52,12 @@
   body {
     margin: 0;
     overflow: hidden;
-    background: var(--bg-app);
+    background-color: var(--bg-app);
+    /* Signature Sakiko micro-dot archival matte grain */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='11' viewBox='0 0 9 11'%3E%3Crect width='1' height='1' x='1' y='2' fill='%237b736a' opacity='.13'/%3E%3Crect width='1' height='1' x='6' y='7' fill='%237b736a' opacity='.13'/%3E%3C/svg%3E");
     color: var(--text-1);
     font: var(--text-ui) / var(--text-ui--line-height) var(--font-sans);
+    font-variant-numeric: tabular-nums;
     font-synthesis: none;
     text-rendering: optimizeLegibility;
   }
@@ -83,7 +94,7 @@
   }
 
   input:is([type='checkbox'], [type='radio'], [type='range']), progress {
-    accent-color: var(--text-1);
+    accent-color: var(--accent-amber);
   }
 
   code, pre, kbd, samp {
@@ -91,23 +102,280 @@
   }
 
   ::selection {
-    background: var(--primary);
-    color: var(--primary-foreground);
+    background: var(--accent-amber);
+    color: #111214;
   }
 
   :focus-visible {
-    outline: 2px solid var(--signal);
+    outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 }
 
+@utility ns-shell {
+  background-color: var(--surface-shell);
+  box-shadow: var(--specular-top);
+}
+
+@utility ns-card {
+  background-color: var(--surface-card);
+  background-image: linear-gradient(155deg, rgba(255, 246, 232, 0.055) 0%, rgba(255, 168, 92, 0.015) 26%, transparent 52%);
+  box-shadow: var(--specular-top), var(--shadow-card);
+}
+
+@utility ns-well {
+  background-color: var(--surface-well);
+  box-shadow: var(--well-inset);
+}
+
+@utility ns-frosted {
+  background-color: var(--surface-shell);
+  background-image: linear-gradient(160deg, rgba(255, 246, 232, 0.06) 0%, transparent 42%);
+  @supports (backdrop-filter: blur(18px)) {
+    background-color: var(--surface-frosted);
+    backdrop-filter: blur(18px) saturate(var(--frosted-saturation));
+  }
+  &:where([data-surface-quality='low'], [data-glass='solid'], [data-surface-quality='low'] *, [data-glass='solid'] *) {
+    background-color: var(--surface-shell);
+    backdrop-filter: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    background-color: var(--surface-shell);
+    backdrop-filter: none;
+  }
+}
+
+@utility shadow-dock {
+  box-shadow: var(--specular-top), var(--shadow-dock);
+}
+
+@utility shadow-pop {
+  box-shadow: var(--specular-top), var(--shadow-pop);
+}
+
+@utility ns-key {
+  box-shadow: var(--key-top), 0 1px 1px rgba(0, 0, 0, 0.55);
+}
+
+/* Signature Sakiko active left orange bar + soft amber gradient wash */
+@utility ns-lightguide {
+  position: relative;
+  &::before {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset-block: 4px;
+    inset-inline-start: 0;
+    inline-size: 2.5px;
+    border-radius: var(--radius-pill);
+    background-color: var(--lightguide-color, var(--accent-amber));
+    box-shadow: 0 0 10px color-mix(in srgb, var(--lightguide-color, var(--accent-amber)) 55%, transparent);
+  }
+}
+
+@utility ns-active-wash {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--lightguide-color, var(--accent-amber)) 15%, transparent) 0%,
+    color-mix(in srgb, var(--lightguide-color, var(--accent-amber)) 3%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+@utility ns-dossier-frame {
+  position: relative;
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -6px -6px 6px 6px;
+    border: 1px solid rgba(255, 244, 230, 0.08);
+    border-radius: var(--radius-float);
+    pointer-events: none;
+    z-index: -1;
+  }
+}
+
+@utility ns-engineering-grid {
+  background-image: radial-gradient(circle, rgba(255, 244, 230, 0.055) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+@utility ns-brand-dot {
+  color: var(--accent-amber);
+}
+
+/* Dynamic warm overhead studio light cone + pointer-tracking specular + subtle bottom-right bounce */
+@keyframes ns-studio-drift {
+  0% {
+    transform: translate3d(-2.5%, -1.5%, 0) scale(1);
+    opacity: 0.84;
+  }
+  50% {
+    transform: translate3d(2.2%, 1.2%, 0) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-1.2%, 2.0%, 0) scale(1.02);
+    opacity: 0.9;
+  }
+}
+
+.ns-stage-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(460px circle at var(--pointer-x, 54%) var(--pointer-y, 24%), rgba(255, 162, 78, 0.068) 0%, transparent 66%),
+    radial-gradient(ellipse 52% 40% at 6% 104%, rgba(0, 0, 0, 0.36) 0%, transparent 72%);
+}
+
+.ns-stage-glow::before {
+  content: '';
+  position: absolute;
+  inset: -12%;
+  background:
+    radial-gradient(ellipse 64% 40% at 52% 2%, rgba(255, 158, 76, 0.13) 0%, rgba(255, 134, 48, 0.04) 44%, transparent 74%),
+    radial-gradient(ellipse 40% 30% at 88% 96%, rgba(185, 228, 50, 0.055) 0%, transparent 68%);
+  will-change: transform, opacity;
+  animation: ns-studio-drift 16s ease-in-out infinite alternate;
+}
+
+:root[data-motion='off'] .ns-stage-glow::before {
+  animation: none;
+}
+
+/* Focused composer dock casts a warm amber halo onto the dark desk */
+.ns-composer-dock {
+  transition: border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-normal) var(--motion-ease);
+}
+
+.ns-composer-dock:focus-within {
+  border-color: rgba(255, 148, 66, 0.48);
+  box-shadow:
+    var(--specular-top),
+    0 0 0 1px rgba(255, 148, 66, 0.24),
+    0 16px 42px -12px rgba(255, 148, 66, 0.22),
+    var(--shadow-dock);
+}
+
+/* Startup curtain studio halo & reveal transitions */
+.ns-startup-curtain {
+  background-color: var(--surface-chassis);
+  background-image:
+    radial-gradient(ellipse 56% 40% at 50% 24%, rgba(255, 152, 68, 0.13) 0%, rgba(255, 132, 46, 0.035) 45%, transparent 72%),
+    radial-gradient(ellipse 36% 28% at 78% 82%, rgba(185, 228, 50, 0.05) 0%, transparent 68%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='11' viewBox='0 0 9 11'%3E%3Crect width='1' height='1' x='1' y='2' fill='%237b736a' opacity='.13'/%3E%3Crect width='1' height='1' x='6' y='7' fill='%237b736a' opacity='.13'/%3E%3C/svg%3E");
+  transition: opacity 420ms var(--motion-ease), transform 420ms var(--motion-ease);
+}
+
+.ns-startup-curtain[data-state='revealing'] {
+  opacity: 0;
+  transform: scale(1.015);
+  pointer-events: none;
+}
+
+@keyframes ns-beam-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.ns-beam-pulse {
+  animation: ns-beam-pulse 1.6s ease-in-out infinite;
+}
+
+/* Fluid page & view transitions eliminating abrupt route cuts */
+@keyframes ns-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ns-reticle-in {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ns-rule-draw {
+  from {
+    transform: scaleX(0);
+    opacity: 0.3;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.ns-view-enter {
+  animation: ns-view-in 280ms var(--motion-ease) backwards;
+}
+
+.ns-view-enter .ns-surface,
+.ns-view-enter [data-project-brief] {
+  animation: ns-view-in 320ms var(--motion-ease) backwards;
+}
+
+.ns-view-enter .ns-surface:nth-of-type(2) { animation-delay: 40ms; }
+.ns-view-enter .ns-surface:nth-of-type(3) { animation-delay: 80ms; }
+.ns-view-enter .ns-surface:nth-of-type(4) { animation-delay: 120ms; }
+.ns-view-enter .ns-surface:nth-of-type(5) { animation-delay: 160ms; }
+
+.ns-reticle-enter {
+  animation: ns-reticle-in 320ms var(--motion-ease) backwards;
+}
+
+.ns-rule-enter {
+  transform-origin: left center;
+  animation: ns-rule-draw 400ms var(--motion-ease) backwards;
+}
+
+[data-slot='tabs-content'][data-state='active'] {
+  animation: ns-view-in 220ms var(--motion-ease) backwards;
+}
+
+/* Subtle Rhine Lab dark hexagonal optical grid accent (for hero/brief cards) */
+.ns-hex-optical {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='49' viewBox='0 0 28 49'%3E%3Cg fill='none' stroke='%23f3efe6' stroke-opacity='.045' stroke-width='1'%3E%3Cpath d='M13.99 9.25l13 7.5v15l-13 7.5L1 31.75v-15l12.99-7.5zM3 17.9v12.7l10.99 6.34 11-6.35V17.9l-11-6.34L3 17.9z'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+:root[data-motion='off'] .ns-view-enter,
+:root[data-motion='off'] .ns-view-enter .ns-surface,
+:root[data-motion='off'] .ns-view-enter [data-project-brief],
+:root[data-motion='off'] .ns-reticle-enter,
+:root[data-motion='off'] .ns-rule-enter,
+:root[data-motion='off'] [data-slot='tabs-content'][data-state='active'] {
+  animation: none !important;
+}
+
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 *::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: rgba(255, 244, 230, 0.16);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 148, 66, 0.45);
 }
 
 @media (prefers-reduced-motion: reduce) {

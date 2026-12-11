@@ -63,8 +63,9 @@ export function useOpenMessageCitation(message: Pick<ChatMessage, 'evidenceSnaps
     openInspection({
       title: title || citationLabel(citation),
       description: citationDescription(citation),
+      projectDirectory: original ? active?.project_path : undefined,
       content: original && workspaceId ? <SourceEvidence key={`${workspaceId}:${original.file}:${original.start_line}:${original.end_line}:${original.source_hash}`}
-        workspaceId={workspaceId} location={original} snapshot={citation.excerpt} />
+        workspaceId={workspaceId} location={original} snapshot={citation.excerpt} focusCited />
         : live && workspaceId && id ? <>
           <ArtifactEvidence key={`${workspaceId}:${id}`} workspaceId={workspaceId} id={id} />
           <SavedEvidence citation={citation} snapshotOnly={false} />

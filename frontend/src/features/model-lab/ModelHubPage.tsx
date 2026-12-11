@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Grid2X2, List, MoreHorizontal, Plus } from 'lucide-react';
+import { Cpu, Grid2X2, List, MoreHorizontal, Network, Plus } from 'lucide-react';
 import { useBackend } from '@/hooks/useBackend';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { api, errMessage, type ModelConfig, type ModelDiagnostic } from '@/lib/api';
@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { modelEngineering } from '@/lib/model-engineering-client';
 import type { EnvironmentSnapshot, ModelDiscovery, ModelRevision } from '@/lib/model-engineering-types';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ModelForm } from '@/features/gateway/ModelForm';
 import { useLocalEngines } from '@/features/gateway/local-engine';
@@ -45,7 +46,7 @@ export function ModelHubPage() {
   const [revisionCursor, setRevisionCursor] = useState('');
   const [metadataError, setMetadataError] = useState<unknown>(), [selectedID, setSelectedID] = useState('');
   const [filter, setFilter] = useState<DeploymentFilter>('all'), [query, setQuery] = useState('');
-  const [sort, setSort] = useState<'name' | 'provider'>('name'), [view, setView] = useState<'list' | 'grid'>('list');
+  const [sort, setSort] = useState<'name' | 'provider'>('name'), [view, setView] = useState<'list' | 'grid'>('grid');
   const [addOpen, setAddOpen] = useState(false), [detailsOpen, setDetailsOpen] = useState(false);
   const [editing, setEditing] = useState(false), [deleting, setDeleting] = useState<ModelConfig>();
   const [actionError, setActionError] = useState(''), [actionStatus, setActionStatus] = useState(''), [busy, setBusy] = useState(false);
@@ -175,9 +176,10 @@ export function ModelHubPage() {
     <section aria-labelledby="hub-catalog-title" className="grid min-w-0 gap-3">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <h2 id="hub-catalog-title" className="text-ui font-semibold">模型连接</h2>
-        <div className="flex flex-wrap items-center gap-1" aria-label="部署方式筛选">
+        <div className="ns-well flex flex-wrap items-center gap-1 rounded-control border border-border-seam p-1" role="group" aria-label="部署方式筛选">
           {([['all', '全部'], ['local', '本地'], ['api', 'API']] as const).map(([value, label]) => (
-            <Button key={value} type="button" variant="ghost" size="sm" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+            <Button key={value} type="button" variant="ghost" size="sm" aria-pressed={filter === value} onClick={() => setFilter(value)}
+              className="aria-pressed:ns-key aria-pressed:bg-surface-card aria-pressed:text-amber-ink">
               {label}<span className="font-mono text-meta text-text-3">{counts[value]}</span>
             </Button>
           ))}
@@ -189,9 +191,9 @@ export function ModelHubPage() {
         <select aria-label="模型排序" className="ns-model-select !w-auto" value={sort} onChange={event => setSort(event.target.value as 'name' | 'provider')}>
           <option value="name">按模型名称</option><option value="provider">按接入协议</option>
         </select>
-        <div className="flex gap-1" aria-label="模型视图">
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="网格视图" aria-pressed={view === 'grid'} onClick={() => setView('grid')}><Grid2X2 aria-hidden="true" /></Button>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="列表视图" aria-pressed={view === 'list'} onClick={() => setView('list')}><List aria-hidden="true" /></Button>
+        <div className="ns-well flex gap-1 rounded-control border border-border-seam p-1" role="group" aria-label="模型视图">
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="网格视图" aria-pressed={view === 'grid'} className="aria-pressed:bg-surface-card aria-pressed:text-amber-ink" onClick={() => setView('grid')}><Grid2X2 aria-hidden="true" /></Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="列表视图" aria-pressed={view === 'list'} className="aria-pressed:bg-surface-card aria-pressed:text-amber-ink" onClick={() => setView('list')}><List aria-hidden="true" /></Button>
         </div>
       </div>
       {modelsError && <div role="alert" className="flex flex-wrap items-center gap-2 text-label text-signal">
@@ -199,8 +201,8 @@ export function ModelHubPage() {
         <Button type="button" variant="outline" size="sm" onClick={() => void loadModels()}>重试</Button>
       </div>}
       <div className={view === 'grid'
-        ? 'ns-hub-models is-grid grid min-w-0 gap-3 lg:grid-cols-2'
-        : 'ns-hub-models is-list divide-y divide-border-soft border-y border-border-soft'}>
+        ? 'ns-hub-models is-grid grid min-w-0 gap-3 sm:grid-cols-2'
+        : 'ns-hub-models is-list ns-shell divide-y divide-border-soft rounded-panel border border-border-seam'}>
         {visible.map(item => (
           <HubModelRow key={item.id} model={item} revision={matchingRevision(item, revisions)} card={view === 'grid'}
             defaultLabel={item.id === workspaceDefault ? '工作区默认' : item.is_default ? '全局默认' : ''}
@@ -216,16 +218,20 @@ export function ModelHubPage() {
         {discoveredVisible.map(item => (
           <article key={item.key} className={modelRowClass(view === 'grid')}>
             <div className="grid min-w-0 gap-1">
-              <h3 className="wrap-anywhere text-ui font-semibold">{item.name}</h3>
+              <h3 className="flex min-w-0 items-center gap-2 text-ui font-semibold"><Cpu aria-hidden="true" className="size-4 shrink-0 text-optics-ink" /><span className="min-w-0 wrap-anywhere">{item.name}</span></h3>
               <p className="wrap-anywhere font-mono text-meta text-text-3">{item.target.model_name}</p>
             </div>
-            <p className="text-label text-text-2">{item.engine?.name} · 本地 · {modelChoiceStatus(item)}</p>
+            <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-label text-text-2">
+              <Badge variant="info">本地</Badge>
+              {item.engine?.name && <span className="wrap-anywhere">{item.engine.name}</span>}
+              <Badge variant={modelIsOnline(item) ? 'info' : 'outline'} className="rounded-pill">{modelChoiceStatus(item)}</Badge>
+            </p>
             <Button asChild variant="outline" size="sm" className="w-fit">
               <Link to={'/models/local?target=' + encodeURIComponent(item.key)}>设置并使用</Link>
             </Button>
           </article>
         ))}
-        {!visible.length && !discoveredVisible.length && <div className="flex flex-wrap items-center gap-2 py-4 text-ui text-text-3" role="status">
+        {!visible.length && !discoveredVisible.length && <div className="ns-well col-span-full flex flex-wrap items-center gap-2 rounded-panel border border-border-seam px-3 py-4 text-ui text-text-3" role="status">
           {!modelsReady ? '正在读取模型连接…' : configs.length ? '没有匹配的模型。' : '暂无模型连接。'}
           {configs.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={() => { setFilter('all'); setQuery(''); }}>清除筛选</Button>}
         </div>}
@@ -334,8 +340,8 @@ export function ModelHubPage() {
 }
 
 function modelRowClass(card: boolean) {
-  return 'ns-hub-model-row grid min-w-0 items-start gap-3 px-3 py-3 text-ui ' + (card
-    ? 'rounded-panel border border-border-soft bg-bg-panel'
+  return 'ns-hub-model-row grid min-w-0 items-start gap-3 px-4 py-3 text-ui data-[selected=true]:ns-lightguide ' + (card
+    ? 'ns-card grid-rows-[auto_1fr_auto] rounded-panel border border-border-seam data-[selected=true]:border-amber-edge'
     : 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]');
 }
 
@@ -369,15 +375,22 @@ function HubModelRow({ model, revision, card, defaultLabel, selected, disabled, 
   try { endpoint = new URL(model.base_url).host; } catch { /* Keep the configured address. */ }
   const parameters = revision?.parameter_size || model.metadata?.parameter_size;
   const quantization = revision?.quantization || model.metadata?.quantization;
+  const context = model.context_length || model.metadata?.context_length;
+  const Icon = identity.deployment === 'local' ? Cpu : Network;
+  const statusTone = status.state === 'failed' ? 'err' : status.state === 'verified' ? 'info'
+    : status.state === 'running' || status.state === 'checking' ? 'warn' : 'outline';
   return <article className={modelRowClass(card)} data-selected={selected}>
-    <div className="grid min-w-0 gap-1">
-      <button type="button" className="w-fit max-w-full wrap-anywhere rounded-control text-left font-semibold underline-offset-4 hover:underline"
-        onClick={event => onDetails(event.currentTarget)} aria-label={'查看模型 ' + name}>{name}</button>
+    <div className="grid min-w-0 gap-2">
+      <button type="button" className="flex w-fit max-w-full items-center gap-2 rounded-control text-left font-semibold underline-offset-4 hover:underline"
+        onClick={event => onDetails(event.currentTarget)} aria-label={'查看模型 ' + name}>
+        <Icon aria-hidden="true" className="size-4 shrink-0 text-optics-ink" /><span className="min-w-0 wrap-anywhere">{name}</span>
+      </button>
       <p className="wrap-anywhere font-mono text-meta text-text-3">{model.model_name}</p>
-      {(defaultLabel || parameters || quantization) && <p className="flex flex-wrap gap-x-2 text-label text-text-3">
-        {defaultLabel && <span>{defaultLabel}</span>}
-        {parameters && <span>{parameters}</span>}
-        {quantization && <span>{quantization}</span>}
+      {(defaultLabel || parameters || quantization || context) && <p className="flex flex-wrap gap-1.5">
+        {defaultLabel && <Badge variant="warn">{defaultLabel}</Badge>}
+        {parameters && <Badge variant="outline" className="max-w-full whitespace-normal wrap-anywhere font-mono">{parameters}</Badge>}
+        {quantization && <Badge variant="outline" className="max-w-full whitespace-normal wrap-anywhere font-mono">{quantization}</Badge>}
+        {!!context && <Badge variant="outline" className="font-mono">{context.toLocaleString()} tokens</Badge>}
       </p>}
     </div>
     <div className="grid min-w-0 gap-1">
@@ -385,10 +398,12 @@ function HubModelRow({ model, revision, card, defaultLabel, selected, disabled, 
         {identity.family !== '未提供' && identity.family !== identity.provider && <> · {identity.family}</>}
       </p>
       {endpoint && <p className="wrap-anywhere font-mono text-meta text-text-3" title={model.base_url}>{endpoint}</p>}
-      <p className={status.state === 'failed' ? 'wrap-anywhere text-label text-signal' : 'text-label text-text-2'}
-        role={check ? 'status' : undefined} title={status.detail}>
-        {selected ? '当前会话 · ' : ''}{check || status.label}
-      </p>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5" role={check ? 'status' : undefined}>
+        {selected && <Badge variant="warn">当前会话</Badge>}
+        <Badge variant={statusTone} className="max-w-full whitespace-normal wrap-anywhere rounded-pill" title={status.detail}>
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-dot bg-current" />{check || status.label}
+        </Badge>
+      </div>
     </div>
     <div className="flex min-w-0 flex-wrap items-center gap-1">
       <Button type="button" size="sm" variant={selected ? 'secondary' : 'outline'} disabled={disabled || model.enabled === false || selected}

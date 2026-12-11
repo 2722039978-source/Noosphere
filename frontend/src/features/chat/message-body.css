@@ -2,6 +2,11 @@
   overflow-wrap: anywhere;
 }
 
+.ns-user-message {
+  background-color: color-mix(in srgb, var(--surface-card) 93%, var(--accent-amber));
+  border-color: color-mix(in srgb, var(--border-seam) 78%, var(--accent-amber));
+}
+
 .ns-answer-prose > * + * {
   margin-block-start: 12px;
 }
@@ -25,7 +30,8 @@
 .ns-answer-prose :where(h1, h2) {
   font-size: var(--text-view);
   line-height: var(--text-view--line-height);
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .ns-answer-prose :where(h3, h4, h5, h6) {
@@ -33,23 +39,31 @@
 }
 
 .ns-answer-prose blockquote {
-  border-inline-start: 1px solid var(--border-strong);
+  border-inline-start: 2px solid var(--accent-amber);
   color: var(--text-2);
   padding-inline-start: 12px;
 }
 
 .ns-answer-prose :not(pre) > code {
   border-radius: var(--radius-control);
-  background: var(--secondary);
-  padding-inline: 4px;
-  font-size: var(--text-ui);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-well);
+  color: var(--accent-amber-ink);
+  padding: 1px 5px;
+  font-size: var(--text-label);
 }
 
 .ns-answer-prose pre {
   tab-size: 4;
 }
 
-.ns-answer-prose :where(.hljs-keyword, .hljs-title, .hljs-built_in) {
+.ns-answer-prose :where(.hljs-keyword, .hljs-selector-tag) {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+
+.ns-answer-prose :where(.hljs-title, .hljs-built_in, .hljs-type) {
+  color: var(--text-1);
   font-weight: 600;
 }
 
@@ -58,6 +72,10 @@
   font-style: italic;
 }
 
-.ns-answer-prose :where(.hljs-string, .hljs-number, .hljs-literal) {
-  color: var(--text-2);
+.ns-answer-prose :where(.hljs-string, .hljs-regexp) {
+  color: var(--accent-optics-ink);
+}
+
+.ns-answer-prose :where(.hljs-number, .hljs-literal, .hljs-attr) {
+  color: var(--accent-amber-glow);
 }

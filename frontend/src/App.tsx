@@ -6,6 +6,7 @@ import { AppRoutes } from '@/app/routes';
 import { ArchiveReturn } from '@/app/ArchiveReturn';
 import { WorkspaceHandoff } from '@/app/WorkspaceHandoff';
 import { WorkspaceLifecycle } from '@/app/LaunchGate';
+import { StartupCurtain } from '@/app/StartupCurtain';
 import { DesktopTitleBar } from '@/components/DesktopTitleBar';
 import StatusBar from '@/components/StatusBar';
 import { ChatLifecycle } from '@/features/chat/ChatLifecycle';
@@ -62,6 +63,7 @@ function DesktopApp() {
     <ArchiveReturn><AppRoutes /></ArchiveReturn>
     <WorkspaceHandoff />
     <StatusBar />
+    <StartupCurtain />
     {commandsOpen && <Suspense fallback={null}><CommandPalette open onOpenChange={updateCommands} /></Suspense>}
   </div>;
 }

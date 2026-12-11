@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import "@/stores/experience-store";
 // MiSans 在设计体系内按实际字重加载，字体与许可来自本地 RhineLabUI。
 import "./index.css";
 

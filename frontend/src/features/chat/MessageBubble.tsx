@@ -2,10 +2,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Component
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
-import { Check, Copy, Paperclip, RefreshCw } from "lucide-react";
+import { Activity, Check, ChevronDown, Copy, Paperclip, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { StatusDot } from '@/components/ui/status-dot';
 import { CitationChip } from '@/components/workbench/CitationChip';
 import { splitProjectReferences } from './chat-backup';
 import { useChatStore, type ChatMessage } from "./chat-store";
@@ -43,11 +44,12 @@ function CodeBlock({ children, node: _node, ...props }: ComponentProps<'pre'> & 
     | { props?: { className?: string } }
     | undefined;
   const lang = String(codeEl?.props?.className || "").match(/language-([\w-]+)/)?.[1] || "";
+  const lines = nodeToText(children).replace(/\n$/, '').split('\n').length;
 
   return (
-    <div className="overflow-hidden rounded-panel border border-border-soft bg-bg-panel">
-      <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1">
-        {lang ? <span className="font-mono text-meta text-text-3">{lang}</span> : <span className="text-meta text-text-3">代码</span>}
+    <div className="ns-well overflow-hidden rounded-panel border border-border-seam">
+      <div className="ns-shell flex items-center justify-between gap-2 border-b border-border-hairline px-3 py-0.5">
+        <span className="flex min-w-0 items-center gap-2 text-meta text-text-3"><span className="truncate font-mono font-medium text-text-2">{lang || '代码'}</span><span className="shrink-0">{lines} 行</span></span>
         <Button type="button" size="sm" variant="ghost" onClick={() => void copy()}
           className={cn('text-label', copyState === 'failed' && 'text-signal')}>
           {copyState === 'copied' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
@@ -157,11 +159,11 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
   if (isUser) {
     return (
       <div {...anchorProps} className={cn("min-w-0 py-2", highlightClass)}>
-        <div className="rounded-panel bg-secondary px-4 py-3">
+        <div className="ns-card ns-user-message ml-auto w-fit max-w-full rounded-card border border-border-seam px-4 py-3 sm:max-w-[88%]">
           <span className="sr-only">你的消息</span>
           <div className="whitespace-pre-wrap text-answer text-text-1 wrap-anywhere">
             {splitProjectReferences(message.content).map((part, index) => index % 2
-              ? <code key={index} className="inline rounded-control border border-border-soft bg-bg-panel px-1 font-mono text-label wrap-anywhere">{part.slice(2, -1)}</code>
+              ? <code key={index} className="ns-well inline rounded-control border border-border-hairline px-1 font-mono text-label wrap-anywhere">{part.slice(2, -1)}</code>
               : part)}
           </div>
           {!!message.attachments?.length && <ul aria-label="消息附件" className="mt-2 flex flex-wrap gap-2 text-label text-text-2">
@@ -174,10 +176,22 @@ export const MessageBubble = memo(function MessageBubble({ message, onRegenerate
     );
   }
 
+  const reasoningSeconds = message.reasoningLastAt !== undefined && message.reasoningStartedAt !== undefined &&
+    Number.isFinite(message.reasoningLastAt - message.reasoningStartedAt)
+    ? Math.max(0, (message.reasoningLastAt - message.reasoningStartedAt) / 1000).toFixed(1) : undefined;
   return (
     <div {...anchorProps} className={cn("min-w-0 py-4", highlightClass)}>
       <span className="sr-only">回答</span>
-      {message.reasoningContent && <details className="my-2 text-label text-text-2"><summary>思考过程{message.reasoningLastAt && message.reasoningStartedAt && <small> · 输出跨度 {Math.max(0, (message.reasoningLastAt - message.reasoningStartedAt) / 1000).toFixed(1)} 秒</small>}</summary><p className="whitespace-pre-wrap wrap-anywhere">{message.reasoningContent}</p></details>}
+      {message.reasoningContent && <details className="group my-2 rounded-control border border-border-hairline text-label text-text-2">
+        <summary className="ns-well flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-control px-3 [&::-webkit-details-marker]:hidden">
+          <Activity className="size-4 shrink-0 text-text-3" aria-hidden="true" /><span className="flex-1 font-medium">思考过程</span>
+          <StatusDot className="size-1.5" status={message.streaming && !message.content ? 'warn' : 'idle'} />
+          <span>{message.streaming && !message.content ? '输出中' : '已记录'}</span>
+          {reasoningSeconds !== undefined && <span className="font-mono">{reasoningSeconds} 秒</span>}
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 group-open:rotate-180" />
+        </summary>
+        <p className="whitespace-pre-wrap px-3 py-2 leading-5 wrap-anywhere">{message.reasoningContent}</p>
+      </details>}
       {(message.status === 'cancelled' || message.error) && (
         <div className="mb-2 flex flex-wrap gap-2">
           {message.status === "cancelled" && <Badge variant="secondary">已停止</Badge>}

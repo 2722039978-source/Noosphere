@@ -18,7 +18,7 @@ export function ReleaseSection({ title, label, actions, children, className }: {
   className?: string;
 }) {
   const id = useId();
-  return <section aria-label={label} aria-labelledby={label ? undefined : id} className={cn('grid min-w-0 gap-3 border-t border-border-soft pt-4', className)}>
+  return <section aria-label={label} aria-labelledby={label ? undefined : id} className={cn('ns-card grid min-w-0 gap-3 rounded-panel border border-border-seam p-4', className)}>
     <header className="flex flex-wrap items-start justify-between gap-2">
       <h2 id={id} className="text-view font-semibold">{title}</h2>
       {actions}
@@ -30,7 +30,7 @@ export function ReleaseSection({ title, label, actions, children, className }: {
 export function ReleaseEvidence({ value, title = '查看原始证据' }: { value: unknown; title?: string }) {
   return <details className={releaseDetail}>
     <summary className={releaseSummary}>{title}</summary>
-    <pre tabIndex={0} aria-label={title} className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-panel border border-border-soft bg-bg-panel p-3 font-mono text-meta">
+    <pre tabIndex={0} aria-label={title} className="ns-well mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-control border border-border-seam p-3 font-mono text-meta">
       {JSON.stringify(value, null, 2)}
     </pre>
   </details>;

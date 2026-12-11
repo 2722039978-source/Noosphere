@@ -118,7 +118,7 @@ function MemoryArchive() {
 
   return (
     <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[192px_minmax(0,1fr)]">
-      <aside className="grid min-w-0 gap-3 rounded-panel border border-border-soft bg-bg-panel p-3" aria-label="记忆会话列表">
+      <aside className="ns-well grid min-w-0 gap-3 rounded-panel border border-border-seam p-3" aria-label="记忆会话列表">
         <h2 className="text-label font-medium text-text-2">记忆会话</h2>
         <Button variant="outline" size="sm" disabled={creating} className="justify-start" onClick={() => void handleCreate()}>
           <Plus aria-hidden="true" />{creating ? '创建中…' : '新建会话'}
@@ -126,7 +126,7 @@ function MemoryArchive() {
         <div className="flex max-h-48 min-w-0 flex-col gap-1 overflow-y-auto xl:max-h-80">
           {sessions.map(session => (
             <Button key={session.id} type="button" variant="ghost" size="sm" aria-pressed={activeId === session.id}
-              onClick={() => selectSession(session.id)} className="min-w-0 justify-between px-2 text-left">
+              onClick={() => selectSession(session.id)} className="min-w-0 justify-between px-2 text-left aria-pressed:ns-key aria-pressed:bg-surface-card aria-pressed:text-amber-ink">
               <span className="truncate">{session.name}</span>
               {session.memory_count != null && <span className="shrink-0 font-mono text-meta text-text-3">{session.memory_count}</span>}
             </Button>
@@ -135,7 +135,7 @@ function MemoryArchive() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-col gap-4">
-        <Surface className="px-4 py-4">
+          <Surface className="ns-card px-4 py-4">
           <h2 className="mb-4 text-ui font-semibold">记忆存储与检索</h2>
           <div className="flex min-w-0 flex-wrap gap-2">
             <Input
@@ -194,7 +194,7 @@ function MemoryArchive() {
           {searchResults.map((r, i) => {
             const rec = r.record;
             return (
-              <Surface key={r.key || i} className="min-w-0 px-4 py-4">
+              <Surface key={r.key || i} className="ns-card min-w-0 px-4 py-4">
                     <div className="mb-2 flex flex-wrap items-center gap-2">
                       <Badge variant="outline">
                         {TYPE_LABEL[rec?.type ?? ""] ?? rec?.type ?? "语义记忆"}

@@ -20,7 +20,7 @@ interface AnalysisResult {
 interface FileSelection { path: string }
 
 export function ProjectAnalysisTools({ scope, selection }: { scope: SourceScope; selection?: FileSelection }) {
-  return <div className="divide-y divide-border-soft">
+  return <div className="grid gap-3">
     <FileAnalysis scope={scope} selection={selection} />
     <ArtifactAnalysis scope={scope} />
   </div>;
@@ -55,7 +55,7 @@ function FileAnalysis({ scope, selection }: { scope: SourceScope; selection?: Fi
   const entities = result.data?.entities ?? [];
   const analyzed = result.data?.file;
 
-  return <details ref={disclosure} id="file-analysis" className="pb-2">
+  return <details ref={disclosure} id="file-analysis" className="ns-shell min-w-0 rounded-panel border border-border-seam px-4 py-1">
     <summary className="w-fit cursor-pointer rounded-control py-2 text-ui font-medium">文件结构</summary>
     <div className="space-y-3 py-2">
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (validPath && !result.isPending) result.mutate(file.trim()); }}>
@@ -112,7 +112,7 @@ function ArtifactAnalysis({ scope }: { scope: SourceScope }) {
     navigate('/chat');
   }
 
-  return <details className="pt-2">
+  return <details className="ns-shell min-w-0 rounded-panel border border-border-seam px-4 py-1">
     <summary className="w-fit cursor-pointer rounded-control py-2 text-ui font-medium">产物分析</summary>
     <div className="space-y-3 py-2">
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (validPath && !result.isPending) result.mutate(); }}>

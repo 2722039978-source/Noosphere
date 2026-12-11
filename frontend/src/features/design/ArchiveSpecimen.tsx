@@ -3,7 +3,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ArchiveFallback } from '@/features/home/ArchiveFallback';
 import type { ProjectArchiveCard } from '@/features/home/scene/project-archive';
-import type { Theme } from '@/stores/theme-store';
 
 const ArchiveCanvas = lazy(() => import('@/features/home/ArchiveCanvas'));
 const variants = [
@@ -33,7 +32,6 @@ export function ArchiveSpecimen() {
   const label = useId();
   const section = useRef<HTMLElement>(null);
   const [variant, setVariant] = useState<Variant>('empty');
-  const [theme, setTheme] = useState<Theme>('light');
   const [nearViewport, setNearViewport] = useState(false);
   const [failure, setFailure] = useState(false);
   const [hoveredId, setHovered] = useState<string>();
@@ -50,27 +48,23 @@ export function ArchiveSpecimen() {
 
   return <section ref={section} aria-labelledby={label} className="grid gap-4 rounded-panel border border-border-soft bg-bg-panel p-4 sm:p-6">
     <header className="grid gap-1">
-      <h2 id={label} className="text-view font-semibold">项目档案墙</h2>
+      <h2 id={label} className="text-view font-bold tracking-[-0.03em]">
+        项目档案墙<span aria-hidden="true" className="ns-brand-dot">.</span>
+      </h2>
       <p className="text-label text-text-2">示例项目只用于设计基准。</p>
     </header>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap gap-1" role="group" aria-label="档案墙状态">
-        {variants.map(({ id, label }) => <Button key={id} type="button" size="sm" variant={variant === id ? 'secondary' : 'ghost'}
+        {variants.map(({ id, label }) => <Button key={id} type="button" size="sm" variant={variant === id ? 'default' : 'ghost'}
           aria-pressed={variant === id} onClick={() => {
             setVariant(id);
             setSelected(undefined);
             setHovered(undefined);
           }}>{label}</Button>)}
       </div>
-      <div className="flex flex-wrap gap-1" role="group" aria-label="档案墙主题">
-        <Button type="button" size="sm" variant={theme === 'light' ? 'secondary' : 'ghost'} aria-pressed={theme === 'light'}
-          onClick={() => setTheme('light')}>亮色</Button>
-        <Button type="button" size="sm" variant={theme === 'dark' ? 'secondary' : 'ghost'} aria-pressed={theme === 'dark'}
-          onClick={() => setTheme('dark')}>暗色</Button>
-      </div>
     </div>
-    <div className={theme + ' grid overflow-hidden rounded-panel border border-border-soft bg-bg-app text-text-1 min-[700px]:grid-cols-[16rem_minmax(0,1fr)]'}
-      data-design-archive-view={variant} data-archive-theme={theme}>
+    <div className="dark grid overflow-hidden rounded-panel border border-border-soft bg-bg-app text-text-1 min-[700px]:grid-cols-[16rem_minmax(0,1fr)]"
+      data-design-archive-view={variant} data-archive-theme="dark">
       <div className="min-w-0 bg-bg-panel p-4 min-[700px]:border-r min-[700px]:border-border-soft">
         <h3 className="mb-3 text-ui font-semibold">项目</h3>
         {projects.length === 0 ? <p className="text-label text-text-3">暂无项目。</p> :
@@ -89,7 +83,7 @@ export function ArchiveSpecimen() {
           </ul>}
       </div>
       <div className="relative min-h-80 min-w-0 bg-bg-app" aria-hidden="true">
-        {variant === 'fallback' || failure ? <ArchiveFallback theme={theme} /> :
+        {variant === 'fallback' || failure ? <ArchiveFallback /> :
           nearViewport && <div className="absolute inset-0">
             <Suspense fallback={null}>
               <ArchiveCanvas projects={projects} selectedId={selectedId} hoveredId={hoveredId}

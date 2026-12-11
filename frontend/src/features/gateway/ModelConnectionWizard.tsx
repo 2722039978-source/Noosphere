@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderOpen, RefreshCw } from 'lucide-react';
+import { Cpu, FolderOpen, RefreshCw } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { api, errMessage, type LibraryChange, type LocalEngine, type LocalEngineAction, type ModelConfig, type ModelDiagnostic } from '@/lib/api';
 import { useBackend } from '@/hooks/useBackend';
@@ -11,6 +12,8 @@ import { useEnginePreferences, useLocalEngines } from './local-engine';
 import { localEngineName, localModelChoices, modelChoiceStatus, modelConnectionKey, modelNameKey, modelIsOnline, portableConflict, type ModelTarget } from './local-model-match';
 import { ImportModels, LibraryModelDetails, RuntimeManager } from './ModelLibrary';
 import { Input } from '@/components/ui/input';
+import { hardwareCapacity } from '@/features/model-lab/hardware-presentation';
+import { cn } from '@/lib/utils';
 import './model-connection.css';
 
 const installation: Record<string, string> = { ollama: 'https://ollama.com/download', lm_studio: 'https://lmstudio.ai/download' };
@@ -162,7 +165,8 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
     });
   }
 
-  return <div className="ns-model-connection">
+  const libraryModels = new Map(library.data?.models?.map(model => [model.id, model]));
+  return <div className={cn('ns-model-connection', standalone && 'ns-card rounded-panel border border-border-seam p-4')}>
     {!standalone && <h3 className="text-ui font-semibold">本机模型</h3>}
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
     <ImportModels models={library.data?.models ?? []} run={perform} change={changeLibrary} busy={!!working} onImport={id => {
@@ -178,19 +182,35 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
     {library.data?.warnings?.map((warning, i) => <p key={i} role="status" className="text-xs text-text-2">{warning}</p>)}
     {choices.length > 0 && <Input type="search" aria-label="搜索模型" placeholder="搜索模型" value={search} onChange={event => setSearch(event.target.value)} />}
     {search && !matched.length && <p role="status" className="text-xs text-text-2">没有匹配的模型。</p>}
-    {choices.length > 0 && <div className="ns-local-model-list" aria-label="本地模型列表">
-      {matched.map(item => <button key={item.key} type="button" disabled={!!working} aria-pressed={selection?.key === item.key} onClick={() => {
-        setSelectedKey(item.key); setResult(undefined); setError(''); setLog(undefined);
-      }}>
-        <span>{item.name}</span>
-        <small data-online={modelIsOnline(item) && item.config?.enabled !== false}>{modelChoiceStatus(item)}</small>
-      </button>)}
+    {choices.length > 0 && <div className={cn('ns-local-model-list grid min-w-0 gap-2', standalone && 'sm:grid-cols-2')} aria-label="本地模型列表">
+      {matched.map(item => {
+        const local = item.engine?.id === 'custom_llama' ? libraryModels.get(item.target.model_name) : undefined;
+        const online = modelIsOnline(item) && item.config?.enabled !== false;
+        const selected = selection?.key === item.key;
+        const runtime = item.engine ? localEngineName(item.engine) : item.target.provider;
+        return <button key={item.key} type="button" disabled={!!working} aria-pressed={selected}
+          className="ns-card grid min-w-0 content-start gap-2 rounded-panel border border-border-seam px-4 py-3 text-left hover:border-amber-edge disabled:opacity-65 aria-pressed:ns-lightguide aria-pressed:border-amber-edge"
+          onClick={() => { setSelectedKey(item.key); setResult(undefined); setError(''); setLog(undefined); }}>
+          <span className="flex min-w-0 items-start gap-2 font-semibold">
+            <Cpu aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-optics-ink" />
+            <span className="min-w-0 wrap-anywhere">{item.name}</span>
+          </span>
+          <span className="wrap-anywhere font-mono text-meta text-text-3">{runtime}</span>
+          <span className="flex min-w-0 flex-wrap gap-1.5">
+            <Badge variant={online ? 'info' : 'outline'} className="rounded-pill" data-online={online}>
+              <span aria-hidden="true" className="size-1.5 rounded-dot bg-current" />{modelChoiceStatus(item)}
+            </Badge>
+            {local && <Badge variant="outline" className="font-mono">{hardwareCapacity(local.size)}</Badge>}
+            {local?.architecture && <Badge variant="outline" className="max-w-full whitespace-normal wrap-anywhere">{local.architecture}</Badge>}
+          </span>
+        </button>;
+      })}
     </div>}
     {!checking && !choices.length && <p className="text-ui text-text-2">请选择 GGUF 文件，或启动 Ollama、LM Studio 后重新扫描。</p>}
     {!checking && selectedKey && !selection && <p role="alert" className="text-xs text-err">未找到所选模型，请重新扫描或选择列表中的模型。</p>}
     {entry && library.data && <LibraryModelDetails key={JSON.stringify(entry)} model={entry} library={library.data} run={perform} change={changeLibrary} busy={!!working || generating || !!selection?.model?.loaded || engine?.state === 'starting'} onForget={() => setSelectedKey('')} />}
     <RuntimeManager key={entry?.id ?? ''} library={library.data} required={!!entry && entry.status.startsWith('runtime_')} busy={!!working || generating || !!discovery.engines.find(item => item.id === 'custom_llama' && item.managed)} run={perform} change={changeLibrary} />
-    {selection && <div className="ns-model-use">
+    {selection && <div className="ns-model-use ns-well rounded-panel border border-border-seam p-3">
       {switching && <p>切换时会先停止 {conflictName}。</p>}
       {waitingForOther && <p>{conflictName} 正在启动，完成后可以切换。</p>}
       {externalConflict && <p>请先在原应用中停止 {conflictName} 服务，再重新扫描。</p>}

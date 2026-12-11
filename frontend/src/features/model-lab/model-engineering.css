@@ -1,10 +1,11 @@
 /* Shared model forms, records and data tables, including connection details. */
 .ns-lab-panel {
   min-width: 0;
-  border: 1px solid var(--border-soft);
+  border: 1px solid var(--border-seam);
   border-radius: var(--radius-panel);
-  background: var(--bg-panel);
-  padding: 24px;
+  background: var(--surface-card);
+  box-shadow: var(--specular-top), var(--shadow-card);
+  padding: clamp(12px, 2.5vw, 24px);
 }
 
 .ns-lab-panel h2 { margin-block: 0 12px; font-size: var(--text-view); font-weight: 600; line-height: var(--text-view--line-height); }

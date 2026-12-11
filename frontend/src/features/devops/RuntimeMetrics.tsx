@@ -15,6 +15,15 @@ export function capacity(bytes: number | undefined) {
   return isMetric(bytes) ? (bytes / (2 ** 30)).toFixed(1) + ' GiB' : '未采集';
 }
 
+export function ResourceMeter({ label, percent }: { label: string; percent: number }) {
+  return <div className="grid min-w-0 gap-1">
+    <Progress className="h-1.5" aria-label={label} getValueLabel={value => value.toFixed(1) + '%'} value={percent} />
+    <div className="flex justify-between gap-1 font-mono tabular-nums text-meta text-text-3" aria-hidden="true">
+      <span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span>
+    </div>
+  </div>;
+}
+
 export function RuntimeMetrics({ sample }: { sample?: SystemMetrics }) {
   const cpu = readMetric(sample, 'cpu_percent', sample?.cpu?.usage_percent);
   const used = readMetric(sample, 'ram_used_bytes', isMetric(sample?.memory?.used_gb) ? sample.memory.used_gb * (2 ** 30) : undefined);
@@ -29,17 +38,17 @@ export function RuntimeMetrics({ sample }: { sample?: SystemMetrics }) {
     { name: '系统进程数', value: processes?.toLocaleString() },
   ];
 
-  return <dl className="divide-y divide-border-soft border-y border-border-soft">
+  return <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
     {rows.map(({ name, percent, detail, value }) => {
       const measured = isMetric(percent) && percent <= 100;
-      return <div key={name} className="grid min-h-12 grid-cols-[minmax(6rem,1fr)_minmax(0,2fr)] items-center gap-3 py-2 sm:grid-cols-[9rem_minmax(0,2fr)]">
-        <dt className="font-medium">{name}</dt>
-        <dd className="grid items-center gap-2 sm:grid-cols-2">
-          <span className="flex flex-wrap items-baseline gap-x-2 font-mono tabular-nums">
-            {measured || value !== undefined ? <span>{measured ? percent.toFixed(1) + '%' : value}</span> : <span className="font-sans text-label text-text-3">未采集</span>}
+      return <div key={name} className="ns-shell grid min-w-0 content-start gap-2 rounded-panel border border-border-seam p-3">
+        <dt className="text-label font-medium text-text-2">{name}</dt>
+        <dd className="grid min-w-0 gap-2">
+          <span className="flex flex-wrap items-baseline justify-between gap-x-2 font-mono tabular-nums">
+            {measured || value !== undefined ? <span className="text-view">{measured ? percent.toFixed(1) + '%' : value}</span> : <span className="font-sans text-label text-text-3">未采集</span>}
             {detail && <span className="text-label text-text-3">{detail}</span>}
           </span>
-          {measured && <Progress className="h-1.5 max-w-44" aria-label={name + '使用率'} value={percent} />}
+          {measured && <ResourceMeter label={name + '使用率'} percent={percent} />}
         </dd>
       </div>;
     })}

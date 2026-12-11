@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Database } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
 import { Button } from '@/components/ui/button';
+import { StatusDot } from '@/components/ui/status-dot';
 import { EmptyState } from '@/components/workbench/EmptyState';
 import { ViewHeader } from '@/components/workbench/ViewHeader';
 import { workspaceRunQuery } from '@/features/chat/workspace-run-query';
@@ -28,7 +32,7 @@ function indexRunInScope(run: WorkspaceRun, scope: SourceScope) {
   return run.workspace_id === scope.workspaceId && run.kind === 'index' && run.project?.path === scope.projectPath;
 }
 
-function IndexMetrics({ result }: { result?: IndexResult }) {
+function IndexMetrics({ result, busy }: { result?: IndexResult; busy: boolean }) {
   if (!result) return null;
   const counts = [
     ['文件', result.total_files],
@@ -38,9 +42,10 @@ function IndexMetrics({ result }: { result?: IndexResult }) {
   ] as const;
   const delta = result.delta;
   return <div className="space-y-2">
-    <dl className="flex flex-wrap gap-x-4 gap-y-2 text-label text-text-2">
-      {counts.map(([label, count]) => Number.isFinite(count) && <div key={label} className="flex items-baseline gap-1">
-        <dt>{label}</dt><dd className="font-mono text-text-1">{count?.toLocaleString()}</dd>
+    {busy && counts.some(([, count]) => Number.isFinite(count)) && <p className="text-label text-text-3">上次保存的索引</p>}
+    <dl aria-label="已保存的索引统计" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {counts.map(([label, count]) => Number.isFinite(count) && <div key={label} className="ns-well grid min-w-0 gap-1 rounded-control border border-border-seam px-3 py-2.5">
+        <dt className="text-label text-text-2">{label}</dt><dd className="wrap-anywhere font-mono tabular-nums text-view text-text-1">{count?.toLocaleString()}</dd>
       </div>)}
     </dl>
     {((result.languages && Object.keys(result.languages).length > 0) || delta || result.revision) &&
@@ -111,22 +116,29 @@ function SourceIndex({ scope, name }: { scope: SourceScope; name: string }) {
   const busy = index.isPending || !!active;
   const saved = latestDetails.data && indexRunInScope(latestDetails.data, scope) ? latestDetails.data.result as IndexResult | undefined : undefined;
   const result = index.data?.project_id === scope.projectId ? index.data : saved?.project_id === scope.projectId ? saved : undefined;
-  return <section aria-labelledby="codelens-index-title" className="space-y-3 border-b border-border-soft pb-4">
+  const failed = !busy && runs[0]?.status === 'failed';
+  const phase = active?.phase === 'indexed' ? '索引已保存，正在结束任务。' : active?.phase === 'indexing'
+    ? '正在解析项目并更新索引。' : active?.status === 'queued' ? '正在等待索引任务执行。' : '索引进行中。';
+  return <section aria-labelledby="codelens-index-title" className="ns-card min-w-0 space-y-3 rounded-panel border border-border-seam p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1">
-        <h2 id="codelens-index-title" className="text-view font-semibold">项目索引</h2>
+        <h2 id="codelens-index-title" className="flex items-center gap-2 text-view font-semibold"><Database aria-hidden="true" className="size-4 text-optics-ink" />项目索引</h2>
         <p className="break-all font-mono text-label text-text-3" title={scope.projectPath}>{scope.projectPath}</p>
       </div>
       <Button type="button" variant={scope.projectId ? 'secondary' : 'default'} disabled={busy} onClick={() => index.mutate()}>
         {busy ? '索引中…' : scope.projectId ? '更新索引' : '建立索引'}
       </Button>
     </div>
-    <p aria-label="索引状态" role="status" className="text-label text-text-2">
-      {busy ? '索引中。可在任务中查看进度或取消。' : scope.projectId ? '已建立索引。文件修改后可更新索引。' : '尚未建立索引。建立后可搜索符号和静态关系。'}
-    </p>
-    {(index.error || (!busy && runs[0]?.status === 'failed' && runs[0].error)) &&
+    <div className="ns-shell flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-control border border-border-seam px-3 py-2">
+      <p aria-label="索引状态" role="status" className="flex min-w-0 items-center gap-2 text-label text-text-2">
+        <StatusDot status={busy ? 'warn' : failed || index.error ? 'err' : scope.projectId ? 'ok' : 'idle'} />
+        {busy ? phase : scope.projectId ? '已建立索引。' : '尚未建立索引。'}
+      </p>
+      {active && <Button asChild size="sm" variant="ghost"><Link to={NOTEBOOK_ROUTES.tasks + '?task=' + encodeURIComponent(active.id)}>查看索引任务</Link></Button>}
+    </div>
+    {(index.error || (failed && runs[0].error)) &&
       <p role="alert" className="break-words text-label text-err">{index.error ? errMessage(index.error) : runs[0].error}</p>}
-    <IndexMetrics result={result} />
+    <IndexMetrics result={result} busy={busy} />
   </section>;
 }
 

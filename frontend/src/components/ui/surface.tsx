@@ -6,7 +6,7 @@ function Surface({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="surface"
-      className={cn("ns-surface rounded-panel border border-border-soft bg-bg-panel", className)}
+      className={cn("ns-surface ns-shell rounded-card border border-border-seam", className)}
       {...props}
     />
   );

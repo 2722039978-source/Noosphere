@@ -23,7 +23,7 @@ function SelectTrigger({
       data-slot="select-trigger"
       data-size={size}
       className={cn(
-        "flex h-9 w-fit items-center justify-between gap-2 whitespace-nowrap rounded-control border border-border-strong bg-bg-input px-3 py-2 text-ui text-text-1 data-[placeholder]:text-text-3 data-[size=sm]:h-8 aria-invalid:border-signal disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]",
+        "ns-well flex h-9 w-fit items-center justify-between gap-2 whitespace-nowrap rounded-control border border-control-edge px-3 py-2 text-ui text-text-1 focus:border-amber data-[placeholder]:text-text-3 data-[size=sm]:h-8 aria-invalid:border-signal disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]",
         className
       )}
       {...props}
@@ -51,7 +51,7 @@ function SelectContent({
         data-slot="select-content"
         position={position}
         className={cn(
-          "z-50 max-h-(--radix-select-content-available-height) min-w-32 overflow-x-hidden overflow-y-auto rounded-panel border border-border-soft bg-popover text-text-1 shadow-pop",
+          "ns-frosted z-50 max-h-(--radix-select-content-available-height) min-w-32 overflow-x-hidden overflow-y-auto rounded-float border border-border-seam text-text-1 shadow-pop",
           className
         )}
         {...props}

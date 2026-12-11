@@ -1,65 +1,154 @@
-const assert = require('node:assert/strict')
-const path = require('node:path')
-const fs = require('node:fs')
-const { chromium } = require('playwright')
-const { createContext, errors } = require('./ui-regression.cjs')
-const base = process.env.QA_URL || 'http://127.0.0.1:1420/'
-const output = process.env.QA_OUTPUT || path.resolve('../qa-output/ambient-glass/home')
+// The archive and fallback keep their dark palette under either OS color preference.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { createContext, errors } = require('./ui-regression.cjs');
 
-async function run() {
-  fs.mkdirSync(output, { recursive: true })
-  const browser = await chromium.launch({ channel: process.env.QA_BROWSER || 'msedge' })
-  try {
-    const context = await createContext(browser, {width: 1280, height: 800})
-    await context.addInitScript(() => {
-      if (location.protocol !== 'http:') return
-      localStorage.setItem('noosphere-theme', 'system')
-      localStorage.setItem('noosphere-experience-v1', JSON.stringify({boot: false, graphics: 'low'}))
-    })
-    const page = await context.newPage()
-    await page.goto(base + '#/home')
-    const scene = page.locator('.ns-full-scene[data-loaded=true] canvas')
-    await scene.waitFor({timeout: 45000})
-    const canvas = await scene.elementHandle()
-    const back = page.getByRole('link', {name:'返回对话'})
-    const x = (await back.boundingBox()).x
-    for (const theme of ['light','dark']) {
-      await page.emulateMedia({colorScheme: theme})
-      await page.getByRole('button', {name:theme === 'dark' ? '选择代码分析' : '选择对话与任务'}).click()
-      await page.waitForFunction(dark => document.documentElement.classList.contains('dark') === dark, theme === 'dark')
-      assert.equal(await canvas.evaluate(el => el.isConnected), true, 'The same canvas survives a system theme change')
-      assert.equal((await back.boundingBox()).x, x)
-      await page.screenshot({path:path.join(output,'home-'+theme+'.png')})
-    }
-    await page.getByRole('button', {name:'搜索功能',exact:true}).click()
-    const dialog = page.getByRole('dialog', {name:'搜索功能'})
-    await dialog.getByRole('textbox').fill('ai')
-    await dialog.getByRole('link',{name:/项目记忆/}).waitFor()
-    await dialog.getByRole('textbox').fill('code')
-    await dialog.getByRole('link',{name:/代码分析/}).click()
-    await page.locator('.ns-archive-app.is-departing .ns-dossier-handoff').waitFor()
-    await page.waitForURL('**/#/codelens')
-    await page.getByRole('heading',{name:'CodeLens',exact:true}).waitFor()
-    assert.equal(await page.locator('canvas').count(),0)
-    await page.getByRole('link',{name:'功能介绍',exact:true}).click()
-    await page.locator('.ns-return-stage[data-phase="departing"]').waitFor()
-    await scene.waitFor({timeout:45000})
-    await page.locator('.ns-return-stage[data-phase="idle"]').waitFor()
-    assert.equal(await page.getByRole('button',{name:'选择代码分析'}).getAttribute('aria-pressed'),'true')
-    await context.close()
-    const compact = await createContext(browser,{width:390,height:844})
-    await compact.addInitScript(() => location.protocol === 'http:' && localStorage.setItem('noosphere-experience-v1', JSON.stringify({boot:true,graphics:'high',motion:'off',glass:'solid'})))
-    const mobile = await compact.newPage()
-    await mobile.goto(base+'#/home')
-    await mobile.locator('.ns-static-orbits').waitFor()
-    assert.equal(await mobile.locator('canvas,.ns-boot').count(),0)
-    assert.ok(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
-    await mobile.getByRole('link',{name:'返回对话'}).click()
-    await mobile.waitForURL('**/#/chat')
-    assert.equal(await mobile.locator('.ns-dossier-handoff').count(),0)
-    await compact.close()
-    assert.deepEqual(errors,[])
-    console.log('PASS archive system theme, search handoff, restored selection, motion off and compact layout')
-  } finally { await browser.close() }
+const base = process.env.QA_URL || 'http://127.0.0.1:1420/';
+const output = process.env.QA_OUTPUT || path.join(os.tmpdir(), 'noosphere-archive-theme');
+const legacyProject = 'archive-theme-second';
+const readyCanvas = '[data-project-wall][data-state="ready"] [data-loaded="true"] canvas';
+
+async function setup(browser, viewport, settings, legacyTheme, reducedMotion) {
+  const context = await createContext(browser, viewport, true, reducedMotion);
+  await context.addInitScript(({ settings, legacyTheme, legacyProject }) => {
+    if (!/^https?:$/.test(location.protocol)) return;
+    localStorage.setItem('noosphere-theme', legacyTheme);
+    localStorage.setItem('noosphere-experience-v1', JSON.stringify(settings));
+    const [first] = window.qa.workspaces;
+    window.qa.workspaces.push({
+      ...first, id: legacyProject, name: '发布手册', project_path: 'fixture-release-handbook',
+    });
+  }, { settings, legacyTheme, legacyProject });
+  return context;
 }
-run().catch(error => {console.error(error);process.exitCode=1})
+
+async function setOsTheme(page, colorScheme) {
+  await page.emulateMedia({ colorScheme });
+  await page.waitForFunction(scheme => matchMedia('(prefers-color-scheme: ' + scheme + ')').matches, colorScheme);
+}
+
+async function assertDark(page) {
+  assert.deepEqual(await page.locator('html').evaluate(root => ({
+    dark: root.classList.contains('dark'),
+    light: root.classList.contains('light'),
+    theme: root.dataset.theme,
+    scheme: getComputedStyle(root).colorScheme,
+    archiveScheme: getComputedStyle(root).getPropertyValue('--notebook-color-scheme').trim(),
+  })), { dark: true, light: false, theme: 'dark', scheme: 'dark', archiveScheme: 'dark' });
+}
+
+async function verifyDesktop(browser) {
+  const context = await setup(browser, { width: 1280, height: 800 }, { boot: false, graphics: 'low' }, 'system');
+  try {
+    if (process.env.QA_ARCHIVE_GPU !== 'native') {
+      await context.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { value: 0.6 }));
+    }
+    const page = await context.newPage();
+    await setOsTheme(page, 'light');
+    await page.goto(base + '#/home');
+    const scene = page.locator(readyCanvas);
+    await scene.waitFor({ timeout: 60000 });
+    const canvas = await scene.elementHandle();
+    const index = page.getByRole('heading', { name: '项目', exact: true, level: 1 });
+    const { x } = await index.boundingBox();
+    const rows = page.getByRole('list', { name: '最近项目' });
+    await assertDark(page);
+
+    for (const [scheme, project] of [['dark', '发布手册'], ['light', '本地工作区']]) {
+      await setOsTheme(page, scheme);
+      await assertDark(page);
+      const row = rows.getByRole('button', { name: new RegExp('^' + project) });
+      await row.press('Space');
+      assert.equal(await row.getAttribute('aria-pressed'), 'true');
+      assert.equal(await canvas.evaluate(element => element.isConnected), true,
+        'The current archive canvas survives an OS color change');
+      assert.equal((await index.boundingBox()).x, x);
+      if (process.env.QA_ARCHIVE_SCREENSHOTS) {
+        await page.screenshot({ path: path.join(output, 'archive-os-' + scheme + '.png'), animations: 'disabled' });
+      }
+    }
+
+    for (const [from, to, still] of [['低画质', '高画质', 'false'], ['高画质', '低画质', 'true']]) {
+      await page.getByRole('button', { name: '档案画质：' + from, exact: true }).press('Enter');
+      await page.getByRole('menuitemcheckbox', { name: to, exact: true }).press('Enter');
+      await scene.waitFor();
+      assert.equal(await canvas.evaluate(element => element.isConnected && element.parentElement.dataset.static), still);
+      assert.equal(await page.locator('[data-archive-fallback]').count(), 0);
+    }
+
+    await page.getByRole('button', { name: '档案画质：低画质', exact: true }).press('Enter');
+    await page.getByRole('menuitemcheckbox', { name: '静态图', exact: true }).press('Enter');
+    const fallback = page.locator('[data-project-wall][data-state="fallback"] [data-archive-fallback="dark"]');
+    await fallback.evaluate(image => image.decode());
+    assert.ok(await fallback.evaluate(image => image.naturalWidth >= 2560 && image.naturalHeight >= 1600),
+      'the archive fallback has a high-resolution source');
+    assert.equal(await page.locator('canvas').count(), 0);
+    const source = await fallback.getAttribute('src');
+    await setOsTheme(page, 'dark');
+    await assertDark(page);
+    assert.equal(await fallback.getAttribute('src'), source);
+    await page.screenshot({ path: path.join(output, 'archive-dark-fallback.png'), animations: 'disabled' });
+
+    const selected = rows.locator('[data-project-row="' + legacyProject + '"]');
+    await selected.press('Enter');
+    await page.waitForURL(base + '#/chat');
+    await page.getByRole('banner').getByRole('button', { name: '切换项目：发布手册', exact: true }).waitFor();
+    await page.getByRole('button', { name: '打开命令面板', exact: true }).click();
+    const palette = page.getByRole('dialog', { name: '命令面板', exact: true });
+    const search = palette.getByRole('combobox', { name: '搜索命令和项目内容' });
+    await search.fill('记忆');
+    await palette.getByRole('option', { name: '记忆', exact: true }).waitFor();
+    await search.fill('代码');
+    await palette.getByRole('option', { name: '资料', exact: true }).click();
+    await page.waitForURL(base + '#/chat/sources');
+    await page.getByRole('heading', { name: '资料', exact: true }).waitFor();
+    assert.equal(await page.locator('canvas').count(), 0);
+
+    await page.keyboard.press('Control+Shift+O');
+    await page.waitForURL(base + '#/home');
+    await page.locator('[data-project-row="' + legacyProject + '"][aria-pressed="true"]').waitFor();
+    await assertDark(page);
+    await fallback.waitFor();
+    console.log('PASS dark palette, canvas and layout under both OS preferences, command navigation and dark fallback');
+  } finally { await context.close(); }
+}
+
+async function verifyCompact(browser) {
+  const context = await setup(browser, { width: 390, height: 844 },
+    { boot: true, graphics: 'high', motion: 'off', glass: 'solid' }, 'light', 'reduce');
+  try {
+    const page = await context.newPage();
+    await setOsTheme(page, 'light');
+    await page.goto(base + '#/home');
+    const row = page.locator('[data-project-row="local"]');
+    await row.waitFor();
+    await page.locator('[data-startup-curtain]').waitFor({ state: 'detached' });
+    await assertDark(page);
+    assert.equal(await page.locator('html').getAttribute('data-motion'), 'off');
+    assert.equal(await page.locator('html').getAttribute('data-glass'), 'solid');
+    assert.equal(await page.locator('canvas').count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await row.press('Enter');
+    await page.waitForURL(base + '#/chat');
+    await page.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();
+    await assertDark(page);
+    console.log('PASS legacy light preference, compact layout and direct keyboard entry with motion off');
+  } finally { await context.close(); }
+}
+
+(async () => {
+  fs.mkdirSync(output, { recursive: true });
+  const browser = await chromium.launch({
+    channel: process.env.QA_BROWSER || 'msedge',
+    headless: true,
+    args: process.env.QA_ARCHIVE_GPU === 'native' ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
+  try {
+    await verifyDesktop(browser);
+    await verifyCompact(browser);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

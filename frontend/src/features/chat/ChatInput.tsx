@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AtSign, FolderOpen, Paperclip, Plus, Send, Square, X } from 'lucide-react';
+import { ArrowUp, FolderOpen, Paperclip, Plus, Square, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Composer, ComposerMenu, composerOptionId, type ComposerOption } from '@/components/workbench/Composer';
 import { ModelStatus, type ModelReadiness, type ModelTelemetry } from '@/components/workbench/ModelStatus';
@@ -449,12 +450,12 @@ export function ChatInput({
     else if (token.kind === 'command' && !commandResults.length) submit();
   }
 
-  function insertMention() {
+  function insertTrigger(symbol: '@' | '/') {
     const field = textarea.current;
     if (!field) return;
     const { selectionStart, selectionEnd } = field;
-    const needsSpace = selectionStart > 0 && /[A-Za-z0-9_.%+@-]/u.test(text[selectionStart - 1]);
-    const insertion = needsSpace ? ' @' : '@';
+    const needsSpace = symbol === '@' && selectionStart > 0 && /[A-Za-z0-9_.%+@-]/u.test(text[selectionStart - 1]);
+    const insertion = needsSpace ? ' @' : symbol;
     const next = selectionStart + insertion.length;
     nextCursor.current = next;
     updateText(text.slice(0, selectionStart) + insertion + text.slice(selectionEnd), next);
@@ -557,7 +558,7 @@ export function ChatInput({
         readOnly={saveMemory.isPending}
         rows={1}
         placeholder={remembering ? '写下要记住的项目约定…' : agentMode ? '描述你希望完成的任务…' : '输入问题，@ 引用资料，/ 查看命令'}
-        className="block min-h-12 w-full resize-none rounded-control bg-transparent px-2 py-2 text-answer text-text-1 placeholder:text-text-3"
+        className="block min-h-12 w-full resize-none rounded-control bg-transparent px-2.5 py-2 text-answer text-text-1 placeholder:text-text-3"
         onChange={event => updateText(event.target.value, event.target.selectionStart, event.target.selectionEnd)}
         onSelect={event => {
           const { selectionStart, selectionEnd } = event.currentTarget;
@@ -601,7 +602,7 @@ export function ChatInput({
         event.currentTarget.value = '';
       }}
     />
-    <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
+    <div className="flex min-w-0 flex-wrap items-end justify-between gap-2 border-t border-border-hairline pt-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label="对话功能" title="对话功能"><Plus aria-hidden="true" /></Button></DropdownMenuTrigger>
@@ -617,9 +618,11 @@ export function ChatInput({
         </DropdownMenu>
         <Button type="button" variant="ghost" size="icon-sm" aria-label="选择附件"
           title={`文本、代码、PDF（最多 ${attachmentMaxMiB} MB），DOCX、PPTX（需 OCR，最多 100 MiB），或 JPEG、PNG（最多 8 MB）`}
-          disabled={!canAttach} onClick={() => fileRef.current?.click()}><Paperclip aria-hidden="true" /></Button>
+          disabled={!canAttach} onClick={() => fileRef.current?.click()}><Kbd aria-hidden="true" className="size-6 px-0"><Paperclip className="size-3.5" /></Kbd></Button>
         <Button type="button" variant="ghost" size="icon-sm" aria-label="引用项目资料" title="@ 引用项目资料"
-          disabled={streaming || remembering} onClick={insertMention}><AtSign aria-hidden="true" /></Button>
+          disabled={streaming || remembering} onClick={() => insertTrigger('@')}><Kbd aria-hidden="true" className="size-6 px-0">@</Kbd></Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="查看输入命令" title="/ 查看输入命令"
+          disabled={streaming || remembering || !!text.trim()} onClick={() => insertTrigger('/')}><Kbd aria-hidden="true" className="size-6 px-0">/</Kbd></Button>
         <Button type="button" variant="ghost" size="sm" aria-label="对话项目" title={workspace?.name} className="max-w-36"
           disabled={!workspaceReady || streaming} onClick={() => useUiStore.getState().setProjectPickerOpen(true)}>
           <FolderOpen aria-hidden="true" /><span className="truncate">{projectPath ? workspace?.name : '项目'}</span>
@@ -637,7 +640,7 @@ export function ChatInput({
         {streaming ? (
           <Button type="button" size="icon-sm" variant="secondary" onClick={onStop} aria-label="停止生成"><Square aria-hidden="true" /></Button>
         ) : (
-          <Button type="button" size="icon-sm" onClick={submit} disabled={!canSend || remembering} aria-label="发送"><Send aria-hidden="true" /></Button>
+          <Button type="button" size="icon-sm" onClick={submit} disabled={!canSend || remembering} aria-label="发送"><ArrowUp aria-hidden="true" /></Button>
         )}
       </div>
     </div>

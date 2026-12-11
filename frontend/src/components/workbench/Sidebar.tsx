@@ -3,21 +3,30 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Bookmark, ChevronDown, FolderOpen, ListTodo, MessageSquare, Files, Plus, Pencil, Trash2 } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowUpRight, Bookmark, ChevronDown, Cpu, FolderOpen, ListTodo, MessageSquare, Files, Plus, Pencil, Settings, Trash2 } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
 import { Badge } from '@/components/ui/badge';
+import { StatusDot } from '@/components/ui/status-dot';
 import { workspaceApprovalQuery } from '@/features/chat/approval-query';
+import { workspaceRunQuery } from '@/features/chat/workspace-run-query';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { useChatPersistence, useChatStore } from '@/features/chat/chat-store';
+import { selectSessionList, useChatPersistence, useChatStore } from '@/features/chat/chat-store';
 import { sessionWorkspaceId, sessionsInWorkspace } from '@/features/chat/chat-backup';
 import { cancelGeneration, useGenerationStore } from '@/features/chat/chat-runtime';
 import { sortRecentWorkspaces } from '@/features/chat/workspace-recency';
 import { rememberProjectOpened } from '@/features/home/project-open-history';
+import { useLocalEngines } from '@/features/gateway/local-engine';
+import { localModelChoices, modelConnectionKey } from '@/features/gateway/local-model-match';
+import { useBackend } from '@/hooks/useBackend';
+import { selectedChatModel } from '@/lib/model-capabilities';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { SidebarItem } from './SidebarItem';
+import { ProjectArchiveThumbnail } from './ProjectArchiveThumbnail';
+import { chatModelReadiness, readinessLabels } from './ModelStatus';
 
 const pendingDeletions = new Map<string, ReturnType<typeof setTimeout>>();
 const deletionListeners = new Set<() => void>();
@@ -40,21 +49,22 @@ const views = [
   { label: '资料', to: '/chat/sources', icon: Files },
 ];
 
-export function ProjectSwitcher({ onNavigate, className }: { onNavigate?: () => void; className?: string }) {
+export function ProjectSwitcher({ onNavigate, className, thumbnail = false }: { onNavigate?: () => void; className?: string; thumbnail?: boolean }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const workspaces = useWorkspaceStore(state => state.workspaces);
   const activeId = useWorkspaceStore(state => state.activeId);
   const recentIds = useWorkspaceStore(state => state.recentProjectIds);
   const hydrated = useWorkspaceStore(state => state.hydrated);
-  const sessions = useChatStore(state => state.sessions);
+  const sessions = useChatStore(selectSessionList);
   const workspace = workspaces.find(item => item.id === activeId);
   const ordered = useMemo(() => sortRecentWorkspaces(workspaces, sessions, activeId, recentIds), [workspaces, sessions, activeId, recentIds]);
 
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button variant="ghost" className={cn('min-w-0 justify-start font-semibold', className)} disabled={!hydrated}
+      <Button variant="ghost" size="sm" className={cn('min-w-0 shrink justify-start gap-1.5 font-semibold', className)} disabled={!hydrated}
         aria-label={workspace ? '切换项目：' + workspace.name : '切换项目'}>
+        {thumbnail && workspace && <ProjectArchiveThumbnail project={{ id: workspace.id, path: workspace.project_path }} className="size-6 shrink-0 rounded-control" />}
         <span className="min-w-0 flex-1 truncate text-left">{workspace?.name ?? '项目'}</span>
         <ChevronDown aria-hidden="true" />
       </Button>
@@ -70,7 +80,11 @@ export function ProjectSwitcher({ onNavigate, className }: { onNavigate?: () => 
           onNavigate?.();
           navigate('/chat', { replace: pathname === '/chat' });
         }}>
-        <span className={item.id === activeId ? 'font-semibold' : undefined}>{item.name}</span>
+        <ProjectArchiveThumbnail project={{ id: item.id, path: item.project_path }} className="h-6 w-9" />
+        <span className="min-w-0">
+          <span className={cn('block truncate', item.id === activeId && 'font-semibold')}>{item.name}</span>
+          {item.project_path && <span aria-hidden="true" className="block max-w-52 truncate font-mono text-meta text-text-3">{item.project_path}</span>}
+        </span>
       </DropdownMenuItem>)}
       <DropdownMenuSeparator />
       <DropdownMenuItem onSelect={() => { onNavigate?.(); navigate('/home'); }}>所有项目</DropdownMenuItem>
@@ -79,6 +93,34 @@ export function ProjectSwitcher({ onNavigate, className }: { onNavigate?: () => 
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;
+}
+
+function WorkspaceModelFooter({ workspaceId, projectPath, onNavigate }: { workspaceId: string; projectPath: string; onNavigate?: () => void }) {
+  const { models, modelsReady, health } = useBackend();
+  const workspaceModel = useWorkspaceStore(state => state.workspaces.find(item => item.id === workspaceId)?.default_model_id);
+  const sessionModel = useChatStore(state => state.sessions.find(item => item.id === state.activeId && sessionWorkspaceId(item) === workspaceId)?.modelId ?? '');
+  const generating = useGenerationStore(state => state.active?.workspaceId === workspaceId);
+  const runs = useQuery({ ...workspaceRunQuery(workspaceId), enabled: Boolean(projectPath), refetchInterval: 6500 });
+  const running = generating || !runs.isError && runs.data?.some(run => run.project?.path === projectPath && run.status === 'running');
+  const { engines, isPending } = useLocalEngines(projectPath, modelsReady);
+  const model = selectedChatModel(models, sessionModel, workspaceModel);
+  const choice = model && localModelChoices([model], engines, model.id).find(item => item.key === modelConnectionKey(model));
+  const readiness = chatModelReadiness({ model, choice, modelsReady, scanning: isPending, health });
+  const dot = readiness === 'ready' ? 'ok' : readiness === 'offline' ? 'err' : readiness === 'starting' || running ? 'warn' : 'idle';
+
+  return <div className="flex items-center gap-1.5 border-t border-border-seam px-3 py-2.5">
+    <Link to={NOTEBOOK_ROUTES.localModels} onClick={onNavigate} aria-label="模型" aria-description={[model?.name || model?.model_name, running ? '运行中' : model ? readinessLabels[readiness] : '未选择模型'].filter(Boolean).join(' · ')}
+      className="ns-well group flex min-w-0 flex-1 items-center gap-2 rounded-control border border-border-hairline px-2.5 py-2 hover:border-border-active">
+      <Cpu aria-hidden="true" className="size-4 shrink-0 text-text-2" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-label font-semibold" title={model?.name || model?.model_name}>{model?.name || model?.model_name || '模型空间'}</span>
+        <span className="flex items-center gap-1.5 truncate text-meta text-text-3"><StatusDot status={dot} className="size-1.5" />
+          {running ? '运行中' : model || !modelsReady ? readinessLabels[readiness] : '未选择模型'}</span>
+      </span>
+      <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-text-3 group-hover:text-text-1" />
+    </Link>
+    <Button asChild size="icon-sm" variant="ghost"><Link to={NOTEBOOK_ROUTES.settings} aria-label="设置" title="设置" onClick={onNavigate}><Settings aria-hidden="true" /></Link></Button>
+  </div>;
 }
 
 export function Sidebar({ onNavigate, drawer = false }: { onNavigate?: () => void; drawer?: boolean }) {
@@ -127,7 +169,7 @@ export function Sidebar({ onNavigate, drawer = false }: { onNavigate?: () => voi
   const pendingRuns = approvals.isError ? undefined : approvals.data?.length;
   const ready = useChatPersistence(state => state.ready);
   const activeId = useChatStore(state => state.activeId);
-  const allSessions = useChatStore(state => state.sessions);
+  const allSessions = useChatStore(selectSessionList);
   const running = useGenerationStore(state => state.active?.workspaceId === workspaceId ? state.active.sessionId : null);
   const sessions = useMemo(() => sessionsInWorkspace(allSessions, workspaceId)
     .filter(session => !pendingDeletions.has(session.id) && (session.messages.length || session.id === activeId)).sort((left, right) => right.updatedAt - left.updatedAt),
@@ -139,43 +181,47 @@ export function Sidebar({ onNavigate, drawer = false }: { onNavigate?: () => voi
     navigate('/chat', { replace: pathname === '/chat' });
   }
 
-  return <aside aria-label="项目与会话" className={cn('h-full min-h-0 shrink-0 flex-col bg-bg-panel', drawer ? 'flex w-full' : 'hidden w-60 border-r border-border-soft lg:flex')}>
-    <div className="border-b border-border-soft p-3">
-      <ProjectSwitcher className="w-full" onNavigate={onNavigate} />
-    </div>
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const groups = [
+    { name: '今天', sessions: sessions.filter(session => session.updatedAt >= today) },
+    { name: '更早', sessions: sessions.filter(session => session.updatedAt < today) },
+  ];
+
+  return <aside aria-label="项目与会话" className={cn('ns-shell h-full min-h-0 shrink-0 flex-col', drawer ? 'flex w-full' : 'hidden w-[248px] border-r border-border-seam lg:flex')}>
+    {drawer && <div className="border-b border-border-seam px-3 py-2 pr-11"><ProjectSwitcher className="w-full" thumbnail onNavigate={onNavigate} /></div>}
     <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
       <div className="grid gap-1 p-3">
         {views.map(({ label, to, icon: Icon, end }) => <SidebarItem key={to} to={to} end={end} icon={<Icon aria-hidden="true" />} onNavigate={onNavigate}
           accessory={to === '/chat/tasks' && Boolean(pendingRuns) && <Badge variant="pending" className="px-1.5 py-0" aria-label={pendingRuns + ' 个待审批任务'}>{pendingRuns}</Badge>}>{label}</SidebarItem>)}
       </div>
-      <section aria-label="最近对话" className="flex min-h-0 flex-1 flex-col border-t border-border-soft px-3">
+      <section aria-label="最近对话" className="flex min-h-0 flex-1 flex-col border-t border-border-seam px-3">
         <div className="flex items-center justify-between gap-2 pt-2 pb-1 pl-2">
           <h2 className="text-label font-medium text-text-2">最近对话</h2>
           <Button variant="ghost" size="icon-sm" type="button" disabled={!ready || !workspaceReady} aria-label="新建对话" title="新建对话"
             onClick={() => { const id = useChatStore.getState().newSession(); if (id) showThread(id); }}><Plus aria-hidden="true" /></Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-3">
           {ready && !sessions.length && <p className="px-2 py-1 text-label text-text-3">还没有对话。</p>}
-          {sessions.map(session => <div key={session.id} className="group flex items-center gap-1 rounded-control hover:bg-secondary focus-within:bg-secondary">
+          {groups.filter(group => group.sessions.length > 0).map(group => <div key={group.name}>
+            <h3 className="px-2 py-1 text-meta text-text-3">{group.name}</h3>
+            <ul aria-label={group.name} className="space-y-0.5">{group.sessions.map(session => <li key={session.id} className={cn('group relative flex items-center rounded-control transition-colors duration-(--motion-fast) hover:bg-secondary focus-within:bg-secondary', pathname === '/chat' && session.id === activeId && 'ns-lightguide ns-active-wash')}>
             <button type="button" aria-label={'打开会话 ' + session.title} aria-current={pathname === '/chat' && session.id === activeId ? 'true' : undefined}
-              title={session.title} className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-control px-2 text-left text-ui text-text-2 aria-current:font-medium aria-current:text-text-1"
+              title={session.title} className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 text-left text-ui text-text-2 aria-current:font-medium aria-current:text-text-1 lg:group-hover:pr-16 lg:group-focus-within:pr-16"
               onClick={() => showThread(session.id)}>
               <span className="min-w-0 flex-1 truncate">{session.title}</span>
-              {running === session.id && <span className="shrink-0 text-meta text-text-3">运行中</span>}
+              {running === session.id && <><StatusDot status="warn" className="size-1.5" /><span className="sr-only">运行中</span></>}
             </button>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={'重命名会话 ' + session.title}
-              className="lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
-              onClick={() => {setRename({id:session.id,title:session.title}); setInvalidTitle(false);}}><Pencil aria-hidden="true" /></Button>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={'删除会话 ' + session.title}
-              className="lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
-              onClick={() => requestDelete(session.id)}><Trash2 aria-hidden="true" /></Button>
-          </div>)}
+            <div className="flex shrink-0 pr-0.5 lg:absolute lg:right-0 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={'重命名会话 ' + session.title}
+                onClick={() => {setRename({id:session.id,title:session.title}); setInvalidTitle(false);}}><Pencil aria-hidden="true" /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={'删除会话 ' + session.title}
+                onClick={() => requestDelete(session.id)}><Trash2 aria-hidden="true" /></Button>
+            </div>
+          </li>)}</ul></div>)}
         </div>
       </section>
-      <div className="grid gap-1 border-t border-border-soft p-3">
-        <SidebarItem to="/models/local" onNavigate={onNavigate}>模型</SidebarItem>
-        <SidebarItem to="/settings" onNavigate={onNavigate}>设置</SidebarItem>
-      </div>
+      <WorkspaceModelFooter workspaceId={workspaceId} projectPath={projectPath} onNavigate={onNavigate} />
     </nav>
     <Dialog open={!!rename} onOpenChange={open => { if (!open) setRename(undefined); }}>
       {rename && <DialogContent><DialogTitle>重命名会话</DialogTitle><DialogDescription>请输入 1–120 个字符。</DialogDescription>

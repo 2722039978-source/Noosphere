@@ -2,10 +2,10 @@ import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 export function Composer({ className, children, ...props }: ComponentProps<'div'>) {
-  return <div className="shrink-0 px-4 pb-3 sm:px-6 sm:pb-4" data-workbench-composer>
+  return <div className="shrink-0 pb-3 sm:pb-4" data-workbench-composer>
     <div
       {...props}
-      className={cn('mx-auto grid w-full max-w-[720px] gap-2 rounded-panel border border-border-soft bg-bg-panel p-2 sm:p-3', className)}
+      className={cn('ns-frosted ns-composer-dock mx-auto grid w-[calc(100%-2*clamp(12px,4%,32px))] max-w-[760px] gap-2 rounded-float border border-border-active p-2 shadow-dock sm:px-3', className)}
     >
       {children}
     </div>

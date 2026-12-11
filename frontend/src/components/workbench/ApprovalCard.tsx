@@ -57,7 +57,7 @@ function ChangePreview({ action }: { action: AgentAction }) {
   ] : [];
   return <div className="grid min-w-0 gap-2">
     {diff && (diff.removed.length || diff.added.length ? <div tabIndex={0} role="region" aria-label="文件差异"
-      className="max-h-56 overflow-auto rounded-panel border border-border-soft bg-bg-app py-2 font-mono text-meta">
+      className="ns-well max-h-56 overflow-auto rounded-card border border-border-seam py-2 font-mono text-meta">
       {groups.flatMap(group => group.lines.slice(0, previewLimit).map((line, index) => <div key={group.kind + index}
         data-change={group.kind} className="flex min-w-max gap-2 px-3 leading-5 even:bg-bg-panel">
         <span aria-hidden="true" className="w-11 shrink-0 text-right text-text-3">{diff.first + index + 1} {group.sign}</span>
@@ -74,7 +74,7 @@ function ChangePreview({ action }: { action: AgentAction }) {
           {snapshot.content === undefined
             ? <p className="text-label text-text-3">未提供文件内容。</p>
             : <pre tabIndex={0} aria-label={snapshot.title + '内容'}
-              className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-panel border border-border-soft bg-bg-app p-3 font-mono text-meta">
+              className="ns-well max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-card border border-border-seam p-3 font-mono text-meta">
               {snapshot.content || '（空文件）'}
             </pre>}
         </div>)}
@@ -94,7 +94,7 @@ function OperationFacts({ action, edits }: { action: AgentAction; edits: readonl
       <div className="grid gap-2">
         <h5 className="text-label font-medium">完整命令</h5>
         {action.command ? (
-          <pre tabIndex={0} aria-label="完整命令" className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-panel border border-border-soft bg-bg-app p-3 font-mono text-ui">
+          <pre tabIndex={0} aria-label="完整命令" className="ns-well max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-card border border-border-seam p-3 font-mono text-ui">
             {action.command}
           </pre>
         ) : <p className="text-label text-text-3">未提供命令。</p>}
@@ -198,7 +198,7 @@ export function ApprovalCard({ action, edits = [], inScope, onDecision, onModify
   }
 
   return <article aria-labelledby={headingId} aria-busy={busy}
-    className={cn('grid gap-3 rounded-panel border p-4 text-ui', pending ? 'border-signal/30 bg-signal-tint' : 'border-border-soft bg-bg-panel')}>
+    className={cn('ns-card grid gap-3 rounded-card border border-border-seam p-4 text-ui', pending && 'border-t-[3px] border-t-signal-light')}>
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h4 ref={heading} id={headingId} tabIndex={-1} className="rounded-control font-semibold">{title}</h4>
       <span className="flex flex-wrap items-center gap-2">
@@ -211,7 +211,7 @@ export function ApprovalCard({ action, edits = [], inScope, onDecision, onModify
     <p className="whitespace-pre-wrap break-words">{intent}</p>
     <div className="grid gap-1">
       <h5 className="text-label font-medium">影响的文件</h5>
-      {action.kind === 'file' && action.path ? <ul className="ml-4 list-disc break-all font-mono text-label"><li>{action.path}</li></ul>
+      {action.kind === 'file' && action.path ? <ul className="flex flex-wrap gap-1 break-all font-mono text-label"><li className="ns-well rounded-control border border-border-seam px-2 py-0.5">{action.path}</li></ul>
         : <p className="text-label text-text-3">未提供受影响文件清单。</p>}
     </div>
     {action.project_path && <p className="break-all text-meta text-text-3">项目 <span className="font-mono">{action.project_path}</span></p>}

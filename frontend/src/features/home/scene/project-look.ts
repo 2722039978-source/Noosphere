@@ -1,74 +1,101 @@
-import * as THREE from 'three';
+import type { ColorRepresentation } from 'three';
 
-const lightMaterials: Record<string, readonly [string, string?]> = {
-  Frosted_Polymer: ['#f6f6f5', '#eeeeec'],
-  Internal_Ceramic: ['#a6a6a4'],
-  Printed_Label: ['#eeedeb'],
-  Ivory_Edges: ['#e9e9e6', '#e7e7e4'],
-  Titanium_Fasteners: ['#adadab', '#adadab'],
-  Champagne_Index: ['#d9d9d7', '#d0d0ce'],
-  Optical_Diffuser: ['#dddcd9', '#9b9b98'],
-  Subsurface_Optics: ['#a5a5a3'],
-  Optical_Edges: ['#c2c2bf'],
-  Amber_Lightguide: ['#333331'],
+type Surface = {
+  color: string;
+  roughness: number;
+  metalness?: number;
+  transmission?: number;
+  thickness?: number;
+  ior?: number;
+  attenuationColor?: string;
+  attenuationDistance?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  envMapIntensity?: number;
+};
+type Layer = { high: Surface; array?: Surface };
+
+/* Warm brushed-bronze, smoked-obsidian glass & bright machined titanium matching Sakiko Portfolio 2.0 Dark */
+const darkMaterials = {
+  Frosted_Polymer: {
+    high: {
+      color: '#463A2E', roughness: .14, metalness: .08, transmission: .88, thickness: .24, ior: 1.50,
+      attenuationColor: '#2B1F13', attenuationDistance: 1.35, envMapIntensity: 1.30,
+    },
+    array: {
+      color: '#302922', roughness: .24, metalness: .46, clearcoat: .62, clearcoatRoughness: .16,
+      envMapIntensity: 1.30,
+    },
+  },
+  Optical_Diffuser: {
+    high: { color: '#3B3127', roughness: .60, metalness: .06 },
+    array: { color: '#14110E', roughness: .68, metalness: .08 },
+  },
+  Internal_Ceramic: { high: { color: '#211E1B', roughness: .60, metalness: .06 } },
+  Subsurface_Optics: { high: { color: '#5E4934', roughness: .32, metalness: .30, envMapIntensity: 1.10 } },
+  Optical_Edges: { high: { color: '#8F7B62', roughness: .20, metalness: .60, envMapIntensity: 1.35 } },
+  Ivory_Edges: {
+    high: {
+      color: '#5A4D40', roughness: .25, metalness: .50, transmission: .42, thickness: .05, ior: 1.48,
+      envMapIntensity: 1.25,
+    },
+    array: { color: '#473D33', roughness: .26, metalness: .52, envMapIntensity: 1.25 },
+  },
+  Champagne_Index: {
+    high: { color: '#C8A36E', roughness: .22, metalness: .86, envMapIntensity: 1.55 },
+    array: { color: '#AD8858', roughness: .24, metalness: .84, envMapIntensity: 1.48 },
+  },
+  Titanium_Fasteners: {
+    high: { color: '#E2DCD2', roughness: .18, metalness: .94, envMapIntensity: 1.65 },
+    array: { color: '#DDD6CB', roughness: .20, metalness: .94, envMapIntensity: 1.60 },
+  },
+  Printed_Label: { high: { color: '#18191C', roughness: .68, metalness: .04 } },
+} satisfies Record<string, Layer>;
+
+export type ArchiveSurface = keyof typeof darkMaterials;
+
+export function isArchiveSurface(name: string): name is ArchiveSurface {
+  return Object.prototype.hasOwnProperty.call(darkMaterials, name);
+}
+
+type Directional = { color: ColorRepresentation; intensity: number; position: readonly [number, number, number] };
+type Studio = {
+  exposure: number;
+  environment: number;
+  hemisphere: { sky: ColorRepresentation; ground: ColorRepresentation; intensity: number };
+  key: Directional;
+  fill: Directional;
+  rim: Directional;
+  spot: Directional;
 };
 
-const darkMaterials: Record<string, readonly [string, string?]> = {
-  Frosted_Polymer: ['#a6a6a3', '#555553'],
-  Internal_Ceramic: ['#4d4d4a'],
-  Printed_Label: ['#363634'],
-  Ivory_Edges: ['#737370', '#686865'],
-  Titanium_Fasteners: ['#a1a19f', '#7e7e7c'],
-  Champagne_Index: ['#5e5e5a', '#494947'],
-  Optical_Diffuser: ['#777774', '#393936'],
-  Subsurface_Optics: ['#525250'],
-  Optical_Edges: ['#777775'],
-  Amber_Lightguide: ['#20201f'],
+/* Warm dark-gallery studio: grazing champagne key + warm fill + golden-amber rim */
+const darkStudio: Studio = {
+  exposure: 1.15,
+  environment: .88,
+  hemisphere: { sky: '#EBD7BE', ground: '#12100D', intensity: .45 },
+  key: { position: [-9.5, 12.2, 6.8], color: '#FFF0DA', intensity: 2.95 },
+  fill: { position: [9, 7, -8], color: '#645E58', intensity: .46 },
+  rim: { position: [6, 5.4, 10.2], color: '#FFA44F', intensity: 3.1 },
+  spot: { position: [-4.5, 14.5, 9.5], color: '#FFE4BC', intensity: 0 },
 };
 
 export function readProjectLook(container: HTMLElement) {
   const css = getComputedStyle(container);
-  const dark = css.getPropertyValue('--notebook-color-scheme').trim() === 'dark';
   const color = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
   return {
-    dark,
-    background: color('--bg-app', dark ? '#161615' : '#f7f5f0'),
-    paper: color('--bg-panel', dark ? '#1d1d1b' : '#fbfaf7'),
-    ink: color('--text-1', dark ? '#f3f0e9' : '#1a1a18'),
-    metadata: color('--text-3', dark ? '#a49c90' : '#68625a'),
-    signal: color('--signal', dark ? '#e06a52' : '#c2412d'),
-    materials: dark ? darkMaterials : lightMaterials,
-    light: dark
-      ? { exposure: .92, environment: .63, hemisphere: .52, key: 1.3, fill: .66, blank: .51 }
-      : { exposure: 1.14, environment: .42, hemisphere: .75, key: 1.52, fill: .43, blank: .72 },
+    dark: true as const,
+    background: color('--surface-chassis', '#111214'),
+    ink: color('--text-1', '#F3EFE6'),
+    metadata: color('--text-3-ink', '#969188'),
+    amber: color('--accent-amber', '#FF9442'),
+    teal: color('--accent-optics', '#B9E432'),
+    signal: color('--accent-signal', '#FF7B68'),
+    blank: '#635B51',
+    materials: darkMaterials as Record<ArchiveSurface, Layer>,
+    studio: darkStudio,
   };
 }
 
 export type ProjectLook = ReturnType<typeof readProjectLook>;
-
-export function applyProjectLighting(
-  renderer: THREE.WebGLRenderer,
-  scene: THREE.Scene,
-  key: THREE.DirectionalLight,
-  floor: THREE.MeshStandardMaterial,
-  look: ProjectLook,
-) {
-  const { light, background, dark } = look;
-  (scene.background as THREE.Color).set(background);
-  (scene.fog as THREE.Fog).color.set(background);
-  floor.color.set(background);
-  floor.emissive.set(background);
-  floor.emissiveIntensity = dark ? .24 : .08;
-  renderer.toneMappingExposure = light.exposure;
-  scene.environmentIntensity = light.environment;
-  scene.traverse(object => {
-    if (object instanceof THREE.HemisphereLight) {
-      object.color.set('#f1f1ef');
-      object.groundColor.set(dark ? '#313130' : '#babab6');
-      object.intensity = light.hemisphere;
-    } else if (object instanceof THREE.DirectionalLight) {
-      object.color.set('#fafaf8');
-      object.intensity = object === key ? light.key : light.fill;
-    }
-  });
-}
+export type SurfaceSpec = Surface;

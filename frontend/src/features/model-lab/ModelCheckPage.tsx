@@ -138,8 +138,8 @@ export function ModelCheckPage() {
       {modelsError && <div className="flex flex-wrap items-center gap-2 text-label text-signal" role="alert">{modelsError}
         <Button variant="ghost" size="sm" onClick={() => void loadModels()}>重新读取模型</Button>
       </div>}
-      <div className="rounded-panel border border-border-soft bg-bg-panel">
-        <div className="h-[clamp(200px,40vh,380px)] overflow-y-auto px-4 py-4" ref={scroller} aria-label="试聊记录" onScroll={event => {
+      <div className="ns-card rounded-panel border border-border-seam">
+        <div className="ns-well h-[clamp(200px,40vh,380px)] overflow-y-auto rounded-t-panel px-4 py-4" ref={scroller} aria-label="试聊记录" onScroll={event => {
           const element = event.currentTarget;
           nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
         }}>

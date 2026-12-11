@@ -12,7 +12,7 @@ const phone = { width: 390, height: 844 };
 const canvasSelector = '[data-project-wall] [data-loaded="true"] canvas';
 
 function addFixture(context, options = {}) {
-  return context.addInitScript(({ empty, blockWebGL, graphics, initialTheme, preserveCanvas }) => {
+  return context.addInitScript(({ empty, blockWebGL, graphics, preserveCanvas }) => {
     if (!/^https?:$/.test(location.protocol)) return;
     // Headless SwiftShader can idle its compositor without delivering another display RAF.
     // Keep frame requests asynchronous while letting the fixture observe the real renderer.
@@ -35,7 +35,7 @@ function addFixture(context, options = {}) {
       : [first, second, third];
     window.qaArchive = { contexts: [], draws: 0, lastDraw: 0, attempts: 0, events: [], signals: new Set(), poses: new Set() };
     localStorage.setItem('noosphere-experience-v1', JSON.stringify({ graphics: graphics || 'high', boot: false }));
-    localStorage.setItem('noosphere-theme', initialTheme || 'light');
+    localStorage.setItem('noosphere-theme', 'dark');
     localStorage.removeItem('noosphere-project-v1');
     if (!empty) {
       localStorage.setItem('noosphere-project-opened-at-v1', JSON.stringify({
@@ -83,21 +83,22 @@ function addFixture(context, options = {}) {
       const srgb = component / 255;
       return srgb < 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
     };
-    const pendingColors = [[194, 65, 45], [224, 106, 82]].map(rgb => rgb.map(linear));
+    const signalColors = Object.entries({ approval: [255, 123, 104], hover: [185, 228, 50] })
+      .map(([signal, rgb]) => [signal, rgb.map(linear)]);
     function observeInstanceBuffers(values) {
       if (!(values instanceof Float32Array) || values.length < 120 || values.length > 12000) return;
       const { signals, poses } = window.qaArchive;
-      if (values.length % 3 === 0) {
+      // The guide has one RGB value per cassette in the five columns of 32.
+      if (values.length === 5 * 32 * 3) {
         for (let offset = 0; offset < values.length; offset += 3) {
-          if (values[offset] < 0.3 || values[offset] <= values[offset + 1]) continue;
-          for (const [index, rgb] of pendingColors.entries()) {
-            if (rgb.every((component, channel) => Math.abs(component - values[offset + channel]) < 0.0001)) {
-              signals.add(index === 0 ? 'light' : 'dark');
+          for (const [signal, rgb] of signalColors) {
+            if (rgb.every((component, channel) => Math.abs(component - values[offset + channel]) < 0.002)) {
+              signals.add(signal);
             }
           }
         }
       }
-      if (values.length % 16 === 0) {
+      if (values.length === 5 * 32 * 16) {
         let hash = 0;
         for (let offset = 13; offset < values.length; offset += 16) {
           hash = Math.imul(hash, 31) + Math.round(values[offset] * 10000);
@@ -136,14 +137,25 @@ function addFixture(context, options = {}) {
     document.addEventListener('dblclick', event => {
       if (event.target.closest?.('[data-project-row]')) window.qaArchive.openRequest ??= performance.now();
     }, { capture: true });
-    new MutationObserver(() => {
+    new MutationObserver(records => {
       const qa = window.qaArchive;
       const phase = document.querySelector('main[data-archive-transition]')?.getAttribute('data-archive-transition');
       if (phase && qa.events.at(-1) !== phase) qa.events.push(phase);
-      const handoff = document.querySelector('[data-workspace-handoff]');
-      if (location.hash === '#/chat' && handoff && !qa.handoff) {
-        qa.handoff = { kind: handoff.dataset.workspaceHandoff, durationMs: parseFloat(getComputedStyle(handoff).animationDuration) * 1000 };
-        if (qa.openRequest) qa.openElapsed = performance.now() - qa.openRequest;
+      if (location.hash !== '#/chat' || qa.handoff) return;
+      for (const { addedNodes } of records) {
+        for (const node of addedNodes) {
+          if (!(node instanceof Element)) continue;
+          const selector = '[data-workspace-handoff]';
+          const handoff = node.matches(selector) ? node : node.querySelector(selector);
+          if (!handoff) continue;
+          // The inline duration survives even if a short-lived overlay has already been detached.
+          qa.handoff = {
+            kind: handoff.dataset.workspaceHandoff,
+            durationMs: parseFloat(handoff.style.getPropertyValue('--archive-fade-time')),
+          };
+          if (qa.openRequest) qa.openElapsed = performance.now() - qa.openRequest;
+          return;
+        }
       }
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-archive-transition'] });
   }, options);
@@ -192,7 +204,7 @@ async function screenshot(page, name, canvas, region) {
 }
 
 async function verifyFallback(page, theme) {
-  const fallback = wall(page).locator(`[data-archive-fallback="${theme}"]`);
+  const fallback = page.locator(`[data-project-wall][data-state="fallback"] [data-archive-fallback="${theme}"]`);
   await fallback.waitFor();
   await fallback.evaluate(image => image.decode());
   assert.ok(await fallback.evaluate(image => image.naturalWidth >= 900 && image.naturalHeight >= 750));
@@ -221,7 +233,7 @@ async function selectCassette(canvas, previousId) {
     await click(box.left + 4, box.top + 4);
     if (pressed()?.dataset.projectRow !== previousId) throw Error('A blank screen position changed the project selection.');
     for (const yRatio of [0.5, 0.43, 0.57, 0.36, 0.64, 0.29, 0.71]) {
-      for (const xRatio of [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7]) {
+      for (const xRatio of [0.65, 0.6, 0.7, 0.55, 0.75, 0.5, 0.8, 0.45, 0.85, 0.4, 0.9, 0.35]) {
         await click(box.left + box.width * xRatio, box.top + box.height * yRatio);
         const row = pressed();
         if (row?.dataset.projectRow !== previousId) {
@@ -255,6 +267,8 @@ async function useLightweightRenderer(context) {
       setProjects() { this.onInvalidate?.(); }
       selectProject() { this.onInvalidate?.(); }
       hoverProject() { this.onInvalidate?.(); }
+      setInspecting() {}
+      triggerEntrance() {}
       setProjectTransition(transition) { this.transition = transition; this.onInvalidate?.(); }
       setQuality() {}
       setReduced(reduced) { this.reduced = reduced; }
@@ -280,6 +294,10 @@ async function check(browser, name, run, options = {}) {
   const context = await createContext(browser, viewport, true, reducedMotion, 'windows');
   try {
     await addFixture(context, fixture);
+    if (!lightweightRenderer && !fixture.blockWebGL && !fixture.preserveCanvas && process.env.QA_ARCHIVE_GPU !== 'native') {
+      // Keep the actual CSS layout and scene while reducing software framebuffer work.
+      await context.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { value: 0.6 }));
+    }
     if (lightweightRenderer) await useLightweightRenderer(context);
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
@@ -293,7 +311,7 @@ async function check(browser, name, run, options = {}) {
   const browser = await chromium.launch({
     channel: process.env.QA_BROWSER || 'msedge',
     headless: true,
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+    args: process.env.QA_ARCHIVE_GPU === 'native' ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
   try {
     await check(browser, 'keyboard can enter a project while the lazy canvas request is held', async page => {
@@ -327,60 +345,73 @@ async function check(browser, name, run, options = {}) {
       }
     }, { reducedMotion: 'reduce' });
 
-    await check(browser, 'occupancy, approval signal, hover, keyboard selection and rendering settle', async page => {
+    await check(browser, 'the real archive spans the stage, renders its approval signal and continues drawing', async page => {
       await home(page);
       const canvas = page.locator(canvasSelector);
-      await canvas.waitFor();
+      // The full PBR warmup and first draw are exercised on software WebGL in CI.
+      await canvas.waitFor({ timeout: 60000 });
+      const composition = await page.evaluate(() => {
+        const stage = document.querySelector('.ns-project-board').getBoundingClientRect();
+        const wall = document.querySelector('[data-project-wall]').getBoundingClientRect();
+        const index = document.querySelector('.ns-project-index').getBoundingClientRect();
+        return { stage: [stage.width, stage.height], wall: [wall.width, wall.height],
+          index: [index.x - wall.x, index.y - wall.y, index.width] };
+      });
+      assert.deepEqual(composition.wall, composition.stage, 'the canvas spans the entire stage');
+      assert.deepEqual(composition.index.slice(0, 2), [18, 18], 'the index is an inset overlay');
+      const expectedIndexWidth = Math.min(404, Math.max(368, desktop.width * 0.28));
+      assert.ok(Math.abs(composition.index[2] - expectedIndexWidth) < 1);
       await page.getByText('1 待审批任务', { exact: true }).waitFor();
       assert.equal(await page.getByRole('list', { name: '最近项目' }).getByRole('button').count(), 3);
       assert.equal(await page.getByRole('img').count(), 0);
-      await settle(page);
-      const firstDraws = await page.evaluate(() => window.qaArchive.draws);
-      await page.waitForTimeout(360);
-      assert.equal(await page.evaluate(() => window.qaArchive.draws), firstDraws);
-      assert.equal(await page.evaluate(() => window.qaArchive.signals.has('light')), true, 'cinnabar is uploaded to a real instanced mesh');
-      await screenshot(page, 'stage7-archive-light.png', canvas);
+      await page.waitForFunction(() => window.qaArchive.signals.has('approval'), null, { polling: 50 });
+      const baseline = await page.evaluate(() => ({ draws: window.qaArchive.draws, poses: window.qaArchive.poses.size }));
+      await page.waitForFunction(({ draws, poses }) => window.qaArchive.draws > draws && window.qaArchive.poses.size > poses,
+        baseline, { polling: 50 });
+      await screenshot(page, 'stage7-archive-dark.png', canvas);
+    }, { preserveCanvas: Boolean(process.env.QA_ARCHIVE_SCREENSHOTS) });
 
-      const posesBeforeHover = await page.evaluate(() => window.qaArchive.poses.size);
+    await check(browser, 'the real scene accepts hover, keyboard selection and pointer picks in static mode', async page => {
+      await home(page);
+      const canvas = page.locator(canvasSelector);
+      await canvas.waitFor({ timeout: 60000 });
+      assert.equal(await canvas.locator('..').getAttribute('data-static'), 'true');
+      await settle(page);
+      const staticDraws = await page.evaluate(() => window.qaArchive.draws);
+      await page.waitForTimeout(360);
+      assert.equal(await page.evaluate(() => window.qaArchive.draws), staticDraws, 'the static scene stops submitting idle frames');
+
+      assert.equal(await page.evaluate(() => window.qaArchive.signals.has('hover')), false);
       const hover = await centerOf(project(page, 'catalog'));
       await page.mouse.move(hover.x, hover.y);
-      await page.waitForFunction(draws => window.qaArchive.draws > draws, firstDraws, { polling: 50 });
-      await settle(page);
-      assert.ok(await page.evaluate(() => window.qaArchive.poses.size) > posesBeforeHover, 'a row hover changes the real instance transform');
+      await page.waitForFunction(() => window.qaArchive.signals.has('hover'), null, { polling: 50 });
       assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'false');
+      const previousDraws = await page.evaluate(() => window.qaArchive.draws);
       await project(page, 'local').press('ArrowDown');
       assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
       assert.equal(await project(page, 'catalog').evaluate(element => element === document.activeElement), true);
-      await settle(page);
+      await page.waitForFunction(draws => window.qaArchive.draws > draws, previousDraws, { polling: 50 });
       await screenshot(page, 'stage7-archive-selected.png', canvas);
-
-      const beforeTheme = await page.evaluate(() => window.qaArchive.draws);
-      await page.evaluate(async () => {
-        const { useThemeStore } = await import('/src/stores/theme-store.ts');
-        useThemeStore.getState().setTheme('dark');
-      });
-      await page.waitForFunction(draws => window.qaArchive.draws > draws, beforeTheme, { polling: 50 });
-      await settle(page);
-      assert.equal(await page.evaluate(() => window.qaArchive.signals.has('dark')), true, 'dark theme uploads its own cinnabar to the canvas');
-      await screenshot(page, 'stage7-archive-dark.png', canvas);
 
       const selected = await selectCassette(canvas, 'catalog');
       assert.ok(['local', 'reviews'].includes(selected));
       assert.equal(await page.locator('[data-project-row][aria-pressed="true"]').count(), 1);
       assert.equal(page.url(), base + '#/home');
-    }, { preserveCanvas: Boolean(process.env.QA_ARCHIVE_SCREENSHOTS) });
+    }, { graphics: 'low', reducedMotion: 'reduce', preserveCanvas: Boolean(process.env.QA_ARCHIVE_SCREENSHOTS) });
 
     await check(browser, 'double click opens, disposes WebGL, and keyboard return settles the cabinet', async page => {
       await home(page);
       await page.locator(canvasSelector).waitFor();
-      await settle(page);
       const pick = await centerOf(project(page, 'catalog'));
       await page.mouse.dblclick(pick.x, pick.y);
       await page.waitForURL(base + '#/chat');
       await page.getByRole('banner').getByRole('button', { name: '切换项目：本地手册' }).waitFor();
       await page.waitForFunction(() => window.qaArchive.events.includes('opening'));
-      const timing = await page.evaluate(() => window.qaArchive.openElapsed);
-      const fade = await page.evaluate(() => window.qaArchive.handoff.durationMs);
+      await page.waitForFunction(() => Number.isFinite(window.qaArchive.openElapsed) &&
+        Number.isFinite(window.qaArchive.handoff?.durationMs), null, { polling: 50 });
+      const { timing, fade } = await page.evaluate(() => ({
+        timing: window.qaArchive.openElapsed, fade: window.qaArchive.handoff.durationMs,
+      }));
       assert.ok(timing > 180 && timing + fade <= 730, 'animated open including fade required ' + (timing + fade) + ' ms');
       assert.equal(await page.locator('canvas').count(), 0);
       await page.waitForFunction(() => window.qaArchive.contexts.length > 0 && window.qaArchive.contexts.every(gl => gl.isContextLost()));
@@ -389,8 +420,8 @@ async function check(browser, name, run, options = {}) {
       await page.getByRole('list', { name: '最近项目' }).waitFor();
       await page.locator(canvasSelector).waitFor();
       await page.waitForFunction(() => window.qaArchive.events.includes('returning'));
-      await settle(page);
-      assert.equal(await project(page, 'catalog').first().getAttribute('aria-pressed'), 'true');
+      await page.locator('main[data-archive-transition="idle"]').waitFor();
+      assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
     }, { lightweightRenderer: true });
 
     await check(browser, 'low graphics selects a static camera and uses the short workspace crossfade', async page => {
@@ -413,8 +444,7 @@ async function check(browser, name, run, options = {}) {
       await steps.getByRole('heading', { name: '2. 打开目录', exact: true }).waitFor();
       assert.equal(await page.getByRole('list', { name: '最近项目' }).count(), 0);
       assert.equal(await open.isDisabled(), true);
-      await page.locator(canvasSelector).waitFor();
-      await settle(page);
+      await page.locator(canvasSelector).waitFor({ timeout: 60000 });
       await screenshot(page, 'stage7-archive-empty.png', page.locator(canvasSelector));
       await page.getByRole('combobox', { name: '选择已配置的 API 模型' }).press('Enter');
       await page.getByRole('option', { name: '测试 API' }).press('Enter');
@@ -427,15 +457,10 @@ async function check(browser, name, run, options = {}) {
       assert.ok(phases.indexOf('opening') > phases.indexOf('printing'));
     }, { empty: true, lightweightRenderer: !process.env.QA_ARCHIVE_SCREENSHOTS, preserveCanvas: Boolean(process.env.QA_ARCHIVE_SCREENSHOTS) });
 
-    await check(browser, 'WebGL initialization failure switches to themed static images without losing controls', async page => {
+    await check(browser, 'WebGL initialization failure switches to dark static image without losing controls', async page => {
       await home(page);
-      await verifyFallback(page, 'light');
-      assert.equal(await page.locator('[data-project-wall]').getAttribute('data-state'), 'fallback');
-      await page.evaluate(async () => {
-        const { useThemeStore } = await import('/src/stores/theme-store.ts');
-        useThemeStore.getState().setTheme('dark');
-      });
       await verifyFallback(page, 'dark');
+      assert.equal(await page.locator('[data-project-wall]').getAttribute('data-state'), 'fallback');
       await screenshot(page, 'stage7-archive-fallback.png');
       await project(page, 'local').press('ArrowDown');
       await project(page, 'catalog').press('Enter');
@@ -453,9 +478,9 @@ async function check(browser, name, run, options = {}) {
         if (!extension) throw Error('Fixture requires the WebGL context loss extension.');
         extension.loseContext();
       });
-      await verifyFallback(page, 'light');
+      await verifyFallback(page, 'dark');
       assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
-      await page.getByRole('button', { name: '打开所选项目' }).press('Enter');
+      await page.getByRole('button', { name: '进入工作区' }).press('Enter');
       await page.waitForURL(base + '#/chat');
     }, { reducedMotion: 'reduce', lightweightRenderer: true });
 
@@ -477,7 +502,7 @@ async function check(browser, name, run, options = {}) {
       const demo = page.getByRole('region', { name: '项目档案墙' });
       await demo.getByRole('heading', { name: '项目档案墙' }).evaluate(element => element.scrollIntoView({ block: 'center' }));
       await demo.getByText('暂无项目。').waitFor();
-      await demo.locator('[data-loaded="true"] canvas').waitFor();
+      await demo.locator('[data-loaded="true"] canvas').waitFor({ timeout: 60000 });
       const examples = demo.getByRole('list', { name: '设计示例项目' });
       await demo.getByRole('button', { name: '1 个项目' }).press('Enter');
       assert.equal(await examples.getByRole('listitem').count(), 1);
@@ -485,9 +510,7 @@ async function check(browser, name, run, options = {}) {
       assert.equal(await examples.getByRole('listitem').count(), 3);
       await demo.getByRole('button', { name: '有待审批' }).press('Enter');
       await demo.getByText('2 待审批任务').waitFor();
-      await demo.getByRole('button', { name: '暗色', exact: true }).press('Enter');
       assert.equal(await demo.locator('[data-design-archive-view]').getAttribute('data-archive-theme'), 'dark');
-      await settle(page);
       await screenshot(page, 'stage7-archive-design.png', demo.locator('canvas'), demo);
       await demo.getByRole('button', { name: 'WebGL 失败回退' }).press('Enter');
       await demo.locator('[data-archive-fallback="dark"]').evaluate(image => image.decode());

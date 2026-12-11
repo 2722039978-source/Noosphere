@@ -17,16 +17,16 @@ export interface ProjectArchiveTransition {
   startedAt?: number;
 }
 
-// Stable cells surrounding the original inspection position, in recent order.
+// Place the first projects around the inspection position in the visible stage.
 export const PROJECT_CELLS = [
-  { lane: 2, row: 12 }, { lane: 1, row: 12 }, { lane: 3, row: 12 },
-  { lane: 2, row: 14 }, { lane: 1, row: 14 }, { lane: 3, row: 14 },
+  { lane: 2, row: 12 }, { lane: 2, row: 14 }, { lane: 2, row: 16 },
+  { lane: 1, row: 12 }, { lane: 1, row: 14 }, { lane: 3, row: 14 },
   { lane: 2, row: 10 }, { lane: 1, row: 10 }, { lane: 3, row: 10 },
-  { lane: 2, row: 16 }, { lane: 1, row: 16 }, { lane: 3, row: 16 },
+  { lane: 3, row: 12 }, { lane: 1, row: 16 }, { lane: 3, row: 16 },
 ] as const;
 
 export const ARCHIVE_VISIBLE_PROJECTS = PROJECT_CELLS.length;
-export const ARCHIVE_MOTION = { hoverMs: 120, selectMs: 200, openMs: 430, transferMs: 490, returnMs: 560, printMs: 300 } as const;
+export const ARCHIVE_MOTION = { hoverMs: 120, selectMs: 200, openMs: 360, transferMs: 420, returnMs: 560, printMs: 300 } as const;
 
 export function clampProgress(value: number) {
   return Math.max(0, Math.min(1, value));

@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, FileText } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { type SourceHit, type SourceTreeNode } from './source-tree';
 
@@ -62,14 +62,15 @@ export function SourceFileTree({ nodes, onOpen }: { nodes: SourceTreeNode[]; onO
     return siblings.get(parent)?.map(({ row, index }) => {
       const { node, id, level, position, size } = row;
       const expanded = node.kind === 'directory' ? !collapsed.has(id) : undefined;
-      const Icon = expanded === undefined ? FileText : expanded ? ChevronDown : ChevronRight;
+      const Disclosure = expanded ? ChevronDown : ChevronRight;
+      const Icon = expanded === undefined ? FileText : expanded ? FolderOpen : Folder;
       const group = `${treeId}-group-${index}`;
       return <div key={id} role="none"><button type="button" role="treeitem" data-source-node={id} tabIndex={tabStop === id ? 0 : -1}
         aria-expanded={expanded} aria-selected={node.kind === 'file' ? selected === id : undefined}
         aria-level={level} aria-posinset={position} aria-setsize={size} aria-owns={expanded ? group : undefined} title={node.path}
         className={cn('flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control px-2 text-left text-label hover:bg-secondary',
-          node.kind === 'file' && selected === id && 'bg-secondary font-medium')}
-        style={{ paddingInlineStart: 8 + (level - 1) * 16 }} onFocus={() => setFocused(id)} onKeyDown={event => move(event, row, index)}
+          node.kind === 'file' && selected === id && 'ns-lightguide bg-amber-tint font-medium text-amber-ink')}
+        style={{ paddingInlineStart: 8 + Math.min(level - 1, 6) * 12 }} onFocus={() => setFocused(id)} onKeyDown={event => move(event, row, index)}
         onClick={event => {
           if (node.kind === 'directory') toggle(id);
           else {
@@ -77,7 +78,8 @@ export function SourceFileTree({ nodes, onOpen }: { nodes: SourceTreeNode[]; onO
             onOpen(node.location, event.currentTarget);
           }
         }}>
-        <Icon aria-hidden="true" className="size-4 shrink-0 stroke-[1.5] text-text-3" />
+        {expanded === undefined ? <span aria-hidden="true" className="w-3 shrink-0" /> : <Disclosure aria-hidden="true" className="size-3 shrink-0 text-text-3" />}
+        <Icon aria-hidden="true" className={cn('size-4 shrink-0 stroke-[1.5]', expanded === undefined ? 'text-text-3' : 'text-optics-ink')} />
         <span className="min-w-0 truncate font-mono">{node.name}</span>
       </button>
       {expanded && <div id={group} role="group" className="space-y-1">{renderLevel(id)}</div>}</div>;

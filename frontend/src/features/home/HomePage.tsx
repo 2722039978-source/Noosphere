@@ -1,14 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { FolderOpen } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Bookmark, ChevronLeft, ChevronRight, Cpu, Focus, FolderOpen, Gauge, ListTodo, MessageSquare, Settings, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Kbd } from '@/components/ui/kbd';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBackend } from '@/hooks/useBackend';
 import { api, errMessage, type ModelConfig, type Workspace } from '@/lib/api';
-import { useExperienceStore } from '@/stores/experience-store';
+import { useExperienceStore, type GraphicsMode } from '@/stores/experience-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { workspaceApprovalQuery } from '@/features/chat/approval-query';
 import { chooseWorkspaceSession, sortRecentWorkspaces } from '@/features/chat/workspace-recency';
@@ -17,6 +19,7 @@ import { useChatPersistence, useChatStore } from '@/features/chat/chat-store';
 import { isLocalModel } from '@/features/gateway/local-model-match';
 import { useArchiveReturn } from '@/app/ArchiveReturn';
 import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
+import { useStartupHolding, useStartupRevealCount } from '@/app/startup-readiness';
 import { stageWorkspaceHandoff } from '@/app/WorkspaceHandoff';
 import { preloadWorkspace } from '@/app/workspace-loaders';
 import { ArchiveFallback } from './ArchiveFallback';
@@ -64,10 +67,11 @@ function useMedia(query: string) {
   return matches;
 }
 
-function RecentProject({ workspace, title, chatReady, openedAt, selected, onWall, reportFacts, onSelect, onOpen, onMove, onHover, onFocus }: {
+function RecentProject({ workspace, title, chatReady, threadCount, openedAt, selected, onWall, reportFacts, onSelect, onOpen, onMove, onHover, onFocus }: {
   workspace: Workspace;
   title: string | undefined;
   chatReady: boolean;
+  threadCount?: number;
   openedAt: string | undefined;
   selected: boolean;
   onWall: boolean;
@@ -129,8 +133,9 @@ function RecentProject({ workspace, title, chatReady, openedAt, selected, onWall
   }, [workspace.id, path, taskCount, memoryCount, pending, running, reportFacts]);
 
   return (
-    <li ref={row} className="border-b border-border-soft py-1">
+    <li ref={row}>
       <Button variant="ghost" type="button" data-project-row={workspace.id} title={workspace.name}
+        data-project-signal={pending ? 'approval' : running ? 'running' : undefined}
         aria-pressed={selected} onClick={onSelect} onDoubleClick={onOpen}
         onPointerEnter={() => onHover(workspace.id)} onPointerLeave={() => onHover()}
         onFocus={() => onFocus(workspace.id)} onBlur={() => onFocus()}
@@ -143,18 +148,180 @@ function RecentProject({ workspace, title, chatReady, openedAt, selected, onWall
             onMove(event.key);
           }
         }}
-        className="grid h-auto w-full min-w-0 justify-stretch gap-1 px-3 py-2 text-left font-normal whitespace-normal aria-pressed:no-underline">
-        <span className={selected ? 'truncate font-semibold' : 'truncate font-medium'}>{workspace.name}</span>
-        <span className="truncate font-mono text-meta text-text-3" title={workspace.project_path}>{workspace.project_path}</span>
-        <span className="truncate text-label text-text-2" title={title}>{title ? '上次对话 · ' + title : chatReady ? '暂无对话' : '上次对话 · —'}</span>
-        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-3">
-          {pending != null && pending > 0 ? <Badge variant="pending" className="px-1 py-0">{pending} 待审批任务</Badge> : <span>待审批 {pending ?? '—'}</span>}
-          <span>记忆 {memoryCount ?? '—'}</span>
-          {openedAt ? <time className="font-mono" dateTime={openedAt} aria-label={'最后打开 ' + dateFormat.format(new Date(openedAt))}>{dateFormat.format(new Date(openedAt))}</time> : <span>最后打开 —</span>}
+        className="ns-recent-project ns-lightguide grid h-auto w-full min-w-0 justify-stretch gap-2 whitespace-normal rounded-card border border-border-hairline bg-surface-shell/85 px-3.5 py-3 text-left font-normal transition-[background-color,border-color,box-shadow,transform] duration-(--motion-fast) ease-(--motion-ease) hover:border-border-active hover:bg-surface-card active:scale-[0.988] aria-pressed:ns-card aria-pressed:ns-active-wash aria-pressed:border-amber-edge aria-pressed:no-underline">
+        <span className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+          <span className="min-w-0 flex-1 truncate font-semibold">{workspace.name}</span>
+          {!!pending && <Badge variant="pending">{pending} 待审批任务</Badge>}
+          {!pending && running && <Badge variant="info">运行中</Badge>}
         </span>
+        <code className="ns-well max-w-full justify-self-start truncate rounded-control px-2 py-0.5 text-meta text-text-2" title={workspace.project_path}>{workspace.project_path}</code>
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-text-2">
+          {[{ Icon: MessageSquare, label: '对话', value: threadCount }, { Icon: ListTodo, label: '任务', value: taskCount },
+            { Icon: Bookmark, label: '记忆', value: memoryCount }].map(({ Icon, label, value }) =>
+            <Badge key={label} variant="outline" title={label} className="bg-surface-card font-mono">
+              <Icon aria-hidden="true" /><span className="sr-only">{label} </span>{value ?? '—'}
+            </Badge>)}
+          {openedAt && <time className="ml-auto font-mono text-text-3" dateTime={openedAt} aria-label={'最后打开 ' + dateFormat.format(new Date(openedAt))}>{dateFormat.format(new Date(openedAt))}</time>}
+        </span>
+        <span className={selected && title ? 'truncate text-meta text-text-3' : 'sr-only'}
+          title={title}>{title ? '上次对话 · ' + title : chatReady ? '暂无对话' : '上次对话 · —'}</span>
       </Button>
     </li>
   );
+}
+
+const graphicsOptions: ReadonlyArray<{ mode: GraphicsMode; label: string }> = [
+  { mode: 'auto', label: '自动' }, { mode: 'high', label: '高画质' },
+  { mode: 'low', label: '低画质' }, { mode: 'off', label: '静态图' },
+];
+
+function SpecimenConsole({ projects, selected, facts, inspecting, disabled, onSelect, onOpen, onToggleInspect }: {
+  projects: readonly Workspace[];
+  selected?: Workspace;
+  facts?: CardFacts;
+  inspecting: boolean;
+  disabled: boolean;
+  onSelect: (id: string) => void;
+  onOpen: (id: string) => void;
+  onToggleInspect: () => void;
+}) {
+  if (!projects.length || !selected) return null;
+  const index = Math.max(0, projects.findIndex(item => item.id === selected.id));
+  const step = (delta: number) => {
+    const next = projects[(index + delta + projects.length) % projects.length];
+    if (next) onSelect(next.id);
+  };
+  const dotClass = facts?.pendingApprovalCount
+    ? 'bg-signal-light shadow-[0_0_8px_var(--accent-signal)]'
+    : facts?.running
+      ? 'bg-optics shadow-[0_0_8px_var(--accent-optics)]'
+      : 'bg-optics shadow-[0_0_8px_rgba(185,228,50,0.65)]';
+
+  return <div role="group" aria-label="档案控制台"
+    className="ns-specimen-console ns-frosted items-center gap-1 rounded-pill border border-border-seam px-2 py-1.5 text-label text-text-1 shadow-dock">
+    <Button type="button" variant="ghost" size="icon-sm" className="size-7 rounded-pill text-text-2 hover:text-text-1"
+      disabled={disabled || projects.length < 2} aria-label="上一个项目" onClick={() => step(-1)}>
+      <ChevronLeft aria-hidden="true" />
+    </Button>
+    <button type="button" disabled={disabled} onClick={() => onOpen(selected.id)}
+      className="group flex max-w-56 items-center gap-2 rounded-pill px-2.5 py-1 text-left transition-colors duration-(--motion-fast) hover:bg-secondary">
+      <span aria-hidden="true" className={'size-2 shrink-0 rounded-pill ' + dotClass} />
+      <span className="shrink-0 font-mono text-meta text-text-3">
+        {String(index + 1).padStart(2, '0')} / {String(projects.length).padStart(2, '0')}
+      </span>
+      <span className="min-w-0 truncate font-semibold text-text-1">{selected.name}</span>
+      <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-text-3 transition-colors group-hover:text-amber" />
+    </button>
+    <Button type="button" variant="ghost" size="icon-sm" className="size-7 rounded-pill text-text-2 hover:text-text-1"
+      disabled={disabled || projects.length < 2} aria-label="下一个项目" onClick={() => step(1)}>
+      <ChevronRight aria-hidden="true" />
+    </Button>
+    <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border-seam" />
+    <Button type="button" variant={inspecting ? 'default' : 'ghost'} size="sm"
+      className="h-7 rounded-pill px-2.5 text-meta" disabled={disabled} aria-pressed={inspecting} onClick={onToggleInspect}>
+      {inspecting ? <X aria-hidden="true" className="size-3.5" /> : <Focus aria-hidden="true" className="size-3.5" />}
+      {inspecting ? '收回' : '检视'}
+    </Button>
+  </div>;
+}
+
+function ArchiveTelemetryHud({ projects, selected, facts, threadCount, inspecting }: {
+  projects: readonly Workspace[];
+  selected?: Workspace;
+  facts?: CardFacts;
+  threadCount?: number;
+  inspecting: boolean;
+}) {
+  if (!selected) return null;
+  const idx = Math.max(0, projects.findIndex(item => item.id === selected.id));
+  const code = `SPECIMEN // ${String(idx + 1).padStart(2, '0')}`;
+  const statusText = facts?.pendingApprovalCount
+    ? `${facts.pendingApprovalCount} 待审批`
+    : facts?.running ? '任务运行中' : 'ARCHIVE READY';
+  const statusTone = facts?.pendingApprovalCount
+    ? 'text-signal'
+    : facts?.running ? 'text-optics-ink' : 'text-amber-ink';
+  const bars = [
+    { label: 'THREADS', value: threadCount ?? 0, cap: 12, color: 'bg-amber' },
+    { label: 'RUNS', value: facts?.taskCount ?? 0, cap: 8, color: 'bg-optics' },
+    { label: 'MEMORY', value: facts?.memoryCount ?? 0, cap: 20, color: 'bg-text-1' },
+  ];
+
+  return (
+    <div aria-hidden="true" className="ns-stage-hud">
+      {/* Top-right Rhine Lab OS dark telemetry stamp */}
+      <div className="flex items-start justify-end">
+        <div className="grid justify-items-end gap-1 text-right">
+          <span className="rounded-control border border-border-seam bg-surface-shell/70 px-2 py-0.5 font-mono text-[10px] tracking-[0.12em] text-text-3 uppercase backdrop-blur-md">
+            LOCAL WORKBENCH · GENERAL ACCESS
+          </span>
+          <span className="inline-flex items-center gap-2 font-mono text-meta tracking-[0.08em] text-text-2 uppercase">
+            <span className="size-1.5 rounded-pill bg-optics" />
+            NOOSPHERE ARCHIVE OS
+          </span>
+        </div>
+      </div>
+
+      {/* Synchronized optical reticle callout (switches to drag-inspect hint when inspecting) */}
+      <div className="flex items-end justify-end">
+        {inspecting ? (
+          <div key="inspect-hint" className="ns-reticle-enter ns-reticle-panel rounded-control px-3.5 py-2 font-mono text-meta tracking-[0.06em] text-text-2">
+            <span className="text-amber-ink">INSPECT MODE</span> · 拖拽旋转卡带 · 按 Esc 或点击“收回”返回阵列
+          </div>
+        ) : (
+          <div key={selected.id} className="ns-reticle-enter ns-reticle-panel ns-hex-optical ns-reticle-dots grid w-72 gap-2.5 rounded-card p-3.5">
+            <i /><i /><i /><i />
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.1em] uppercase">
+              <span className="text-text-3">{code}</span>
+              <span className={statusTone}>{statusText}</span>
+            </div>
+            <div className="h-px w-full bg-gradient-to-r from-amber/60 via-border-seam to-transparent" />
+            <div className="grid gap-0.5">
+              <div className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-control bg-primary px-2 py-0.5 text-label font-bold tracking-[-0.02em] text-primary-foreground">
+                <span className="truncate">{selected.name}</span>
+              </div>
+              <span className="truncate font-mono text-[10px] text-text-3">{selected.project_path}</span>
+            </div>
+            <div className="grid gap-1.5 pt-0.5">
+              {bars.map(bar => (
+                <div key={bar.label} className="grid grid-cols-[54px_1fr_24px] items-center gap-2 font-mono text-[10px]">
+                  <span className="tracking-[0.06em] text-text-3">{bar.label}</span>
+                  <span className="h-1.5 overflow-hidden rounded-pill bg-surface-well">
+                    <span className={'block h-full rounded-pill transition-[width] duration-300 ease-(--motion-ease) ' + bar.color}
+                      style={{ width: `${Math.min(100, Math.max(8, (bar.value / bar.cap) * 100))}%` }} />
+                  </span>
+                  <span className="text-right text-text-2">{String(bar.value).padStart(2, '0')}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StageControls({ state, graphics, autoLow }: { state: 'ready' | 'pending' | 'fallback'; graphics: GraphicsMode; autoLow: boolean }) {
+  const updateExperience = useExperienceStore(value => value.update);
+  const label = graphicsOptions.find(option => option.mode === graphics)?.label;
+  return <div role="group" className="ns-stage-controls ns-frosted flex items-center gap-2 rounded-pill border border-border-seam p-1.5 pl-3 text-label text-text-2 shadow-dock" aria-label="档案舞台操作">
+    <p className="hidden items-center gap-2 lg:flex">
+      <span className="inline-flex items-center gap-1"><Kbd>↑↓</Kbd>切换</span>
+      <span className="inline-flex items-center gap-1"><Kbd>Enter</Kbd>打开</span>
+      {state === 'fallback' && <span>静态预览</span>}
+    </p>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="h-7 rounded-pill border-border-hairline px-2.5 text-meta" aria-label={'档案画质：' + label}>
+          <Gauge aria-hidden="true" />{graphics === 'auto' && autoLow ? '自动 · 低' : label}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="top">
+        {graphicsOptions.map(({ mode, label }) => <DropdownMenuCheckboxItem key={mode} checked={graphics === mode}
+          onSelect={() => updateExperience({ graphics: mode })}>{label}</DropdownMenuCheckboxItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </div>;
 }
 
 
@@ -241,27 +408,35 @@ export function HomePage() {
   const [pickedId, setPickedId] = useState<string>();
   const [hoveredId, setHoveredId] = useState<string>();
   const [focusedId, setFocusedId] = useState<string>();
+  const [inspecting, setInspecting] = useState(false);
+  const startupRevealCount = useStartupRevealCount();
+  const startupHolding = useStartupHolding();
   const [pickedModel, setPickedModel] = useState<ModelConfig>();
   const [openedAt] = useState(projectOpenedAt);
   const [cardFacts, setCardFacts] = useState<Record<string, CardFacts>>({});
   const [openStep, setOpenStep] = useState<OpeningProject>();
   const [returnPlayback, setReturnPlayback] = useState<{ key: string; startedAt: number }>();
   const [returnedKey, setReturnedKey] = useState<string>();
+  const indexPanel = useRef<HTMLElement>(null);
+  const getIndexInset = useCallback(() => indexPanel.current ? indexPanel.current.offsetWidth + 32 : 0, []);
   const projectList = useRef<HTMLUListElement>(null);
   const openingLock = useRef(false);
   const lastFrame = useRef<string>();
   const focusedReturn = useRef<string>();
+  const enableCanvas = wide && graphics !== 'off';
 
   useEffect(() => {
-    if (!wide || graphics === 'off') {
+    if (!enableCanvas) {
       setAllowCanvas(false);
       setSceneReady(false);
+      setFailed(false);
       return;
     }
-    // Queue the scene only after the HTML list can receive pointer and keyboard input.
+    if (startupHolding) return;
+    // Give the real project list and the fallback time to paint after the curtain.
     const timer = window.setTimeout(() => setAllowCanvas(true), 80);
     return () => window.clearTimeout(timer);
-  }, [wide, graphics]);
+  }, [enableCanvas, startupHolding]);
 
   const workspaceRead = useQuery({
     queryKey: ['launch-workspaces'],
@@ -293,7 +468,7 @@ export function HomePage() {
   const model = pickedModel ?? models.find(item => item.is_default && item.enabled !== false);
   const firstProject = hydrated && !projects.length;
   const highQuality = graphics === 'high' || graphics === 'auto' && !autoLow;
-  const mountCanvas = wide && allowCanvas && hydrated && graphics !== 'off' && !failed;
+  const mountCanvas = enableCanvas && allowCanvas && hydrated && !failed;
   const canTravel = mountCanvas && sceneReady && highQuality && !reduced && !document.hidden;
   const currentWallProjects = projects.slice(0, ARCHIVE_VISIBLE_PROJECTS);
   const returnToWall = !openStep && returning && returning.key !== returnedKey && wide &&
@@ -423,8 +598,18 @@ export function HomePage() {
     await loadModels();
   }
 
+  useEffect(() => {
+    if (!inspecting) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setInspecting(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inspecting]);
+
   function selectProject(id: string, focus = false) {
     if (openingLock.current) return;
+    setInspecting(false);
     setPickedId(id);
     if (focus) focusProject(id);
   }
@@ -449,12 +634,18 @@ export function HomePage() {
 
   return (
     <main aria-labelledby="startup-projects-heading" data-archive-transition={transition?.kind ?? 'idle'}
-      className="ns-project-board grid min-h-0 flex-1 bg-bg-app text-text-1">
-      <section className="flex min-h-0 min-w-0 flex-col bg-bg-panel lg:border-r lg:border-border-soft">
-        <header className="px-6 pt-6 pb-4">
-          <h1 id="startup-projects-heading" className="text-launch font-semibold">项目</h1>
+      data-surface-quality={highQuality ? 'high' : 'low'} className="ns-project-board relative grid min-h-0 flex-1 bg-bg-app text-text-1">
+      <section ref={indexPanel} className="ns-project-index ns-frosted ns-dossier-frame z-10 flex min-h-0 min-w-0 flex-col border-border-seam lg:rounded-float lg:border lg:shadow-dock">
+        <header className="flex items-end justify-between border-b border-border-hairline px-5 pt-5 pb-3.5">
+          <div className="grid gap-1">
+            <span aria-hidden="true" className="font-mono text-meta tracking-[0.08em] text-text-3 uppercase">01 / PROJECT ARCHIVE</span>
+            <h1 id="startup-projects-heading" className="text-launch font-bold tracking-[-0.04em]">
+              项目<span aria-hidden="true" className="ns-brand-dot">.</span>
+            </h1>
+          </div>
+          {projects.length > 0 && <span className="ns-well rounded-control border border-border-hairline px-2 py-1 font-mono text-meta text-text-2">{String(projects.length).padStart(2, '0')} 个项目</span>}
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {!hydrated && (workspaceRead.isError && !workspaceRead.isFetching ? (
             <div className="flex flex-col items-start gap-2">
               <p role="alert" className="text-label text-signal">{errMessage(workspaceRead.error)}</p>
@@ -465,9 +656,10 @@ export function HomePage() {
             checkingModel={health === 'checking' || health === 'online' && !modelsReady}
             modelError={modelsError} onRetry={() => { void loadModels(); }} onUse={chooseModel} />}
           {projects.length > 0 && (
-            <ul ref={projectList} aria-label="最近项目" className="border-t border-border-soft">
+            <ul ref={projectList} aria-label="最近项目" className="grid gap-2 p-0.5">
               {projects.map((workspace, index) => (
                 <RecentProject key={workspace.id} workspace={workspace} chatReady={chatReady}
+                  threadCount={chatReady ? threadCounts.get(workspace.id) ?? 0 : undefined}
                   openedAt={openStep?.id === workspace.id ? openStep.requestedAt : openedAt[workspace.id]}
                   title={chatReady ? chooseWorkspaceSession(sessions, workspace.id, lastChats[workspace.id] ?? null, null)?.title : undefined}
                   selected={selected?.id === workspace.id} onWall={mountCanvas && sceneReady && index < ARCHIVE_VISIBLE_PROJECTS}
@@ -478,33 +670,57 @@ export function HomePage() {
             </ul>
           )}
         </div>
-        <footer className="flex shrink-0 flex-col gap-3 border-t border-border-soft px-6 py-4">
+        <footer className="grid shrink-0 gap-2.5 border-t border-border-seam p-4">
           {opening.isError && <p role="alert" className="text-label text-signal">{errMessage(opening.error)}</p>}
-          <Button type="button" onClick={() => openDirectory()} disabled={openDisabled} className="w-full">
-            <FolderOpen aria-hidden="true" />{opening.isPending ? '正在打开目录…' : '打开目录'}
-          </Button>
+          {selected ? (
+            <button type="button" disabled={!!openStep} onClick={() => enterWorkspace(selected.id)}
+              className="group flex h-10 w-full items-stretch overflow-hidden rounded-control bg-primary text-primary-foreground transition-[opacity,transform] duration-(--motion-fast) ease-(--motion-ease) hover:opacity-95 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50">
+              <span className="flex min-w-0 flex-1 items-center gap-2 px-3.5 text-ui font-semibold">
+                <span className="truncate">进入工作区</span>
+              </span>
+              <span aria-hidden="true" className="grid w-10 shrink-0 place-items-center bg-amber text-primary-foreground transition-colors duration-(--motion-fast) group-hover:bg-amber-ink">
+                <ArrowRight className="size-4 stroke-[2] transition-transform duration-(--motion-fast) ease-(--motion-ease) group-hover:translate-x-0.5" />
+              </span>
+            </button>
+          ) : (
+            <Button type="button" onClick={() => openDirectory()} disabled={openDisabled} className="w-full justify-between px-3.5">
+              <span className="inline-flex items-center gap-2"><FolderOpen aria-hidden="true" />{opening.isPending ? '正在打开目录…' : '打开目录'}</span>
+              <ArrowRight aria-hidden="true" />
+            </Button>
+          )}
           {candidate && <Button variant="outline" type="button" disabled={openDisabled} onClick={() => openDirectory(candidate)}
             className="h-auto w-full flex-col items-start gap-1 px-3 py-2 text-left">
             <span>打开检测到的目录</span><span className="w-full truncate font-mono text-meta text-text-3" title={candidate}>{candidate}</span>
           </Button>}
-          {selected && <Button variant="outline" type="button" disabled={!!openStep} onClick={() => enterWorkspace(selected.id)}>打开所选项目</Button>}
-          <nav className="flex flex-wrap gap-2" aria-label="应用入口">
-            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.localModels}>模型</Link></Button>
-            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.settings}>设置</Link></Button>
+          <nav className="flex flex-wrap items-center gap-1.5" aria-label="应用入口">
+            {selected && <Button variant="outline" size="sm" type="button" onClick={() => openDirectory()} disabled={openDisabled}>
+              <FolderOpen aria-hidden="true" />{opening.isPending ? '正在打开目录…' : '打开目录'}
+            </Button>}
+            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.localModels}><Cpu aria-hidden="true" />模型</Link></Button>
+            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.settings}><Settings aria-hidden="true" />设置</Link></Button>
           </nav>
         </footer>
       </section>
-      <div className="ns-project-wall relative hidden min-h-0 min-w-0 bg-bg-app lg:block"
+      <div className="ns-project-wall ns-engineering-grid absolute inset-0 hidden min-h-0 min-w-0 bg-bg-app lg:block"
         aria-hidden="true" data-project-wall="" data-state={wallState}>
-        {wide && wallState === 'fallback' && <ArchiveFallback />}
+        {wide && wallState !== 'ready' && <ArchiveFallback />}
         {mountCanvas && <Suspense fallback={null}>
           <ArchiveCanvas projects={wallProjects} selectedId={selected?.id} hoveredId={hoveredId ?? focusedId}
+            inspecting={inspecting} paused={startupHolding} entranceSignal={startupRevealCount} getIndexInset={getIndexInset} captureThumbnails
             transition={transition} adaptive={graphics === 'auto'} highQuality={highQuality}
             onSelect={id => selectProject(id, true)} onHover={id => setHoveredId(id ?? undefined)} onOpen={enterWorkspace}
             onFailure={() => { setSceneReady(false); setFailed(true); }} onAutoQuality={() => setAutoLow(true)}
             onReady={() => setSceneReady(true)} onOpeningFrame={frame => { lastFrame.current = frame; }} />
         </Suspense>}
       </div>
+      {wide && wallState === 'ready' && (
+        <ArchiveTelemetryHud projects={projects} selected={selected} facts={selected ? cardFacts[selected.id] : undefined}
+          threadCount={selected && chatReady ? threadCounts.get(selected.id) ?? 0 : undefined} inspecting={inspecting} />
+      )}
+      <SpecimenConsole projects={projects} selected={selected} facts={selected ? cardFacts[selected.id] : undefined}
+        inspecting={inspecting} disabled={!!openStep} onSelect={id => selectProject(id, true)} onOpen={enterWorkspace}
+        onToggleInspect={() => setInspecting(value => !value)} />
+      <StageControls state={wallState} graphics={graphics} autoLow={autoLow} />
     </main>
   );
 }

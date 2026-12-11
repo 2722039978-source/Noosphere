@@ -36,7 +36,7 @@ export function RuntimeManager({ library, required, busy, run, change }: Control
   const [backend, setBackend] = useState('');
   const [installing, setInstalling] = useState(false);
   const open = required || actionsOpen;
-  return <section aria-label="推理运行时" className="ns-library-runtime">
+  return <section aria-label="推理运行时" className="ns-library-runtime ns-shell rounded-panel border border-border-seam p-3">
     <Button size="sm" variant="ghost" aria-expanded={open} disabled={required} onClick={() => setActionsOpen(!actionsOpen)}><Cpu aria-hidden="true" />推理运行时</Button>
     {open && <div className="grid min-w-0 gap-2">
       {library?.runtimes.map(runtime => <div key={runtime.id} className="ns-runtime-row">
@@ -97,7 +97,7 @@ export function LibraryModelDetails({ model, library, busy, run, change, onForge
         context: context ? Number(context) : null, gpu_layers: layers ? Number(layers) : null, device: device || null, projector: projector || null });
     });
   }
-  return <div className="grid gap-2">
+  return <div className="ns-shell grid gap-2 rounded-panel border border-border-seam p-3">
     <p className="text-xs text-text-2">{hardwareCapacity(model.size)} · {model.architecture || '架构未知'} · {libraryStatus[model.status]}</p>
     {model.fit && <p role="status" className="text-xs text-text-2">{model.fit === 'likely' ? '容量初估可容纳此模型，启动后验证。' : model.fit === 'tight' ? '容量可能不足，建议缩短上下文或选择更小的量化。' : '可用容量未知，启动后验证。'}</p>}
     {model.status.startsWith('file_') && <Button className="justify-self-start" size="sm" variant="outline" disabled={busy} onClick={() => void locate()}>重新定位…</Button>}

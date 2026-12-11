@@ -5,19 +5,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex w-fit shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control border px-2 py-1 text-meta font-medium [&>svg]:pointer-events-none [&>svg]:size-4 [&>svg]:stroke-[1.5]",
+  "inline-flex w-fit shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-meta font-medium [&>svg]:pointer-events-none [&>svg]:size-3 [&>svg]:stroke-[1.5]",
   {
     variants: {
       variant: {
-        default: "border-transparent bg-primary text-primary-foreground",
-        secondary: "border-transparent bg-secondary text-secondary-foreground",
+        default: "border-transparent bg-primary text-primary-foreground font-semibold",
+        secondary: "border-border-hairline bg-secondary text-text-2",
         destructive: "border-transparent bg-signal-fill text-signal-on",
-        outline: "text-foreground border-border",
-        ok: "border-border-soft text-ok",
-        warn: "border-border-soft text-warn",
-        err: "border-transparent bg-signal-tint text-signal-tint-ink",
-        info: "border-transparent bg-secondary text-text-2",
-        pending: "border-transparent bg-signal-tint text-signal-tint-ink",
+        outline: "border-border-seam bg-surface-well/60 text-text-2",
+        ok: "rounded-pill border-optics-edge bg-optics-tint text-optics-ink",
+        warn: "rounded-pill border-amber-edge bg-amber-tint text-amber-ink",
+        err: "rounded-pill border-signal-edge bg-signal-tint text-signal-tint-ink",
+        info: "border-optics-edge bg-optics-tint text-optics-ink",
+        pending: "rounded-pill border-signal-edge bg-signal-tint text-signal-tint-ink",
       },
     },
     defaultVariants: {

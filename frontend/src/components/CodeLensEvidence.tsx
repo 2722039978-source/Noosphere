@@ -29,8 +29,8 @@ export function SourceEvidenceButton({ workspaceId, location, label }: { workspa
   </EvidenceDrawer>;
 }
 
-export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel = '回答时保存的节选' }: {
-  workspaceId: string; location: SourceLocation; snapshot?: string; snapshotLabel?: string;
+export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel = '回答时保存的节选', focusCited = false }: {
+  workspaceId: string; location: SourceLocation; snapshot?: string; snapshotLabel?: string; focusCited?: boolean;
 }) {
   const { file, start_line, end_line, source_hash } = location;
   const [result, setResult] = useState<SourceExcerpt>();
@@ -67,8 +67,11 @@ export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel 
   const versionChanged = result && (!result.matches_version || Boolean(source_hash && result.source_hash !== source_hash));
   const excerpt = !versionChanged && typeof result?.excerpt === 'string' ? result.excerpt : undefined;
   useEffect(() => {
-    if (excerpt !== undefined) firstCited.current?.scrollIntoView({ block: 'nearest' });
-  }, [excerpt]);
+    const row = firstCited.current;
+    if (excerpt === undefined || !row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    if (focusCited && document.activeElement?.hasAttribute('data-inspector-heading')) row.focus({ preventScroll: true });
+  }, [excerpt, focusCited]);
 
   if (!result && !error) return <p role="status">正在核对源码版本…</p>;
   return <div className="grid min-w-0 gap-3">
@@ -76,10 +79,12 @@ export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel 
     {versionChanged && <p role="status" className="text-label text-text-2">文件内容已变化。可以更新索引并重新追踪。</p>}
     {error && <p role="alert" className="text-label text-signal">{error}</p>}
     {excerpt !== undefined && result ? <>
-      <pre aria-label="带行号的源码" className="max-h-[66vh] overflow-auto rounded-panel border border-border-soft bg-bg-app py-2 font-mono text-label leading-5">
+      <pre aria-label="带行号的源码" className="ns-well max-h-[66vh] overflow-auto rounded-panel border border-border-seam py-2 font-mono text-label leading-5">
         <code className="block min-w-max">{sourcePreviewLines(excerpt, result.start_line, result.end_line).map(row => {
           const cited = row.line >= start_line && row.line <= end_line;
-          return <span key={row.line} data-line={row.line} data-cited={cited} ref={row.line === start_line ? firstCited : undefined} className="ns-source-line flex gap-3 px-3">
+          const focusTarget = focusCited && row.line === start_line;
+          return <span key={row.line} data-line={row.line} data-cited={cited} data-inspector-focus-target={focusTarget ? '' : undefined}
+            tabIndex={focusTarget ? -1 : undefined} ref={row.line === start_line ? firstCited : undefined} className="ns-source-line flex gap-3 px-3">
             <span className="min-w-8 shrink-0 select-none text-right text-text-3" aria-label={'第 ' + row.line + ' 行'}>{row.line}</span>
             <span>{row.text || '\u00a0'}</span>
           </span>;

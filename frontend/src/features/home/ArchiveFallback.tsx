@@ -1,16 +1,12 @@
-import { useThemeStore, type Theme } from '@/stores/theme-store';
-
-/** An illustration of the cabinet when a live canvas cannot be used. */
-export function ArchiveFallback({ theme }: { theme?: Theme }) {
-  const activeTheme = useThemeStore(state => state.theme);
-  const appearance = theme ?? activeTheme;
-
+/** An illustration of the dark bronze archive cabinet when a live canvas cannot be used. */
+export function ArchiveFallback() {
   return <img
-    src={import.meta.env.BASE_URL + `assets/archive/archive-fallback-${appearance}.webp`}
+    src={import.meta.env.BASE_URL + 'assets/archive/archive-fallback-dark.webp'}
     alt=""
     aria-hidden="true"
+    decoding="async"
     draggable={false}
     className="pointer-events-none absolute inset-0 size-full object-cover"
-    data-archive-fallback={appearance}
+    data-archive-fallback="dark"
   />;
 }

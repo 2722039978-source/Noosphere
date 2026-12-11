@@ -100,6 +100,7 @@ export function ModelForm({ onSaved, onCancel, initial }: {
           <label className="ns-model-field">显示名称<Input value={form.name} placeholder="默认使用模型 ID" onChange={event => update({ name: event.target.value })} /></label>
           <div className="grid gap-2 sm:grid-cols-2"><label className="ns-model-field">厂商<Input value={form.vendor ?? ''} placeholder="可选" onChange={event => update({ vendor: event.target.value })} /></label><label className="ns-model-field">模型系列<Input value={form.model_family ?? ''} placeholder="可选" onChange={event => update({ model_family: event.target.value })} /></label></div>
           <ProtocolFields model={form} update={update} />
+          {initial?.enabled === false && <label className="flex items-center gap-2 text-label text-text-2"><input type="checkbox" checked={form.enabled !== false} onChange={event => update({ enabled: event.target.checked })} />启用此模型</label>}
           <label className="flex items-center gap-2 text-label text-text-2"><input type="checkbox" className="accent-primary" checked={makeDefault} disabled={Boolean(initial?.is_default)} onChange={event => setMakeDefault(event.target.checked)} />设为全局默认</label>
         </div>
       </details>

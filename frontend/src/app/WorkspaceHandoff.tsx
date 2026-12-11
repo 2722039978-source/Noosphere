@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 
 type HandoffFrame = { id: number; image?: string; expires: number; deadline?: number };
@@ -16,28 +16,26 @@ export function stageWorkspaceHandoff(image?: string, deadline?: number) {
 export function WorkspaceHandoff() {
   const { pathname, state } = useLocation();
   const [finished, setFinished] = useState<number>();
+  const overlay = useRef<HTMLDivElement>(null);
   const requestedId = state?.archiveHandoff;
   const frame = pathname === '/chat' && typeof requestedId === 'number' && staged?.id === requestedId &&
     staged.expires > performance.now() && finished !== requestedId ? staged : undefined;
 
-  const duration = useMemo(() => {
-    if (!frame) return 0;
+  useLayoutEffect(() => {
+    if (!frame || !overlay.current) return;
     const fade = frame.image ? 200 : 120;
-    return frame.deadline === undefined ? fade : Math.max(1, Math.min(fade, frame.deadline - performance.now()));
-  }, [frame]);
-
-  useEffect(() => {
-    if (!frame) return;
-    const fade = window.setTimeout(() => {
+    const duration = frame.deadline === undefined ? fade : Math.max(1, Math.min(fade, frame.deadline - performance.now()));
+    overlay.current.style.setProperty('--archive-fade-time', duration + 'ms');
+    const timer = window.setTimeout(() => {
       if (staged?.id === frame.id) staged = undefined;
       setFinished(frame.id);
     }, duration);
-    return () => window.clearTimeout(fade);
-  }, [frame, duration]);
+    return () => window.clearTimeout(timer);
+  }, [frame]);
 
   if (!frame) return null;
-  return <div key={frame.id} aria-hidden="true" className="ns-archive-crossfade" data-workspace-handoff={frame.image ? 'frame' : 'paper'}
-    style={{ '--archive-fade-time': duration + 'ms' } as CSSProperties}>
+  return <div ref={overlay} key={frame.id} aria-hidden="true" className="ns-archive-crossfade"
+    data-workspace-handoff={frame.image ? 'frame' : 'paper'}>
     {frame.image && <img alt="" src={frame.image} className="ns-handoff-image" draggable={false} />}
   </div>;
 }

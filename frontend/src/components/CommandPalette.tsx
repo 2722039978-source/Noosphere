@@ -9,7 +9,6 @@ import {
 } from "@/components/ui/dialog";
 import { useChatPersistence, useChatStore } from "@/features/chat/chat-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
-import { useThemeStore } from "@/stores/theme-store";
 import { useUiStore } from "@/stores/ui-store";
 
 type Entry = {
@@ -108,12 +107,6 @@ function Commands({
     ...(ready && chatReady
       ? [{ key: "new", label: "新建对话", group: "操作", run: newChat }]
       : []),
-    {
-      key: "theme",
-      label: "切换明暗主题",
-      group: "外观",
-      run: () => useThemeStore.getState().toggle(),
-    },
     ...(ready
       ? [
           {

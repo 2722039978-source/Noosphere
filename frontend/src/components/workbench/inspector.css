@@ -1,10 +1,16 @@
 @media (prefers-reduced-motion: no-preference) {
   .ns-inspector-enter {
-    animation: ns-inspector-reveal var(--motion-fast) var(--motion-ease) both;
+    animation: ns-inspector-reveal 260ms var(--motion-ease) both;
   }
 
   @keyframes ns-inspector-reveal {
-    from { transform: translateX(12px); }
-    to { transform: translateX(0); }
+    from {
+      opacity: 0;
+      transform: translate3d(20px, 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
   }
 }

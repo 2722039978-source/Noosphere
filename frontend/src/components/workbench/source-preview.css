@@ -1,9 +1,14 @@
 @keyframes notebook-source-highlight {
-  from { background: var(--border-soft); }
-  to { background: var(--secondary); }
+  from { background: var(--accent-optics-edge); }
+  to { background: var(--accent-optics-tint); }
 }
 
 .ns-source-line[data-cited='true'] {
-  background: var(--secondary);
+  background: var(--accent-optics-tint);
+  box-shadow: inset 2px 0 var(--accent-optics);
   animation: notebook-source-highlight var(--motion-normal) var(--motion-ease);
+}
+
+.ns-source-line[data-cited='true']:focus-visible {
+  outline-offset: -2px;
 }

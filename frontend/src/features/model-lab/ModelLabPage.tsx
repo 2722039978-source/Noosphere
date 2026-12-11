@@ -26,6 +26,8 @@ export function ModelLabPage() {
   const selectedID = query.get('evaluation') || '';
   const preferredModelID = query.get('model') || '';
   const preferredDatasetID = query.get('dataset') || '';
+  const linkedDataset = useRef(preferredDatasetID);
+  linkedDataset.current = preferredDatasetID;
   const [models, setModels] = useState<ModelRevision[]>([]), [profiles, setProfiles] = useState<InferenceProfile[]>([]), [datasets, setDatasets] = useState<DatasetRevision[]>([]);
   const [history, setHistory] = useState<Evaluation[]>([]), [historyCursor, setHistoryCursor] = useState('');
   const [environment, setEnvironment] = useState<ModelEngineeringResponses['environment'] | null>(null);
@@ -76,7 +78,14 @@ export function ModelLabPage() {
         setStable(old => !reset && !selectedFromLink && available.some(model => model.id === old) ? old : selection.stable);
       }
       if (p.status === 'fulfilled') { setProfiles(p.value.profiles); }
-      if (d.status === 'fulfilled') { const available = d.value.datasets.filter(item => !item.archived); setDatasets(available); setDatasetID(old => preferredDatasetID ? available.find(item => item.id === preferredDatasetID)?.id || '' : !reset && available.some(item => item.id === old) ? old : available.find(isTextSuite)?.id || available[0]?.id || ''); }
+      if (d.status === 'fulfilled') {
+        const available = d.value.datasets.filter(item => !item.archived);
+        const linked = linkedDataset.current;
+        setDatasets(available);
+        setDatasetID(old => linked ? available.find(item => item.id === linked)?.id || ''
+          : !reset && available.some(item => item.id === old) ? old
+          : available.find(isTextSuite)?.id || available[0]?.id || '');
+      }
       if (e.status === 'fulfilled') {
         setEnvironment(e.value);
         if (reset) { const b = e.value.preflight.budget; setOptions({ ...DEFAULT, num_ctx: Math.min(DEFAULT.num_ctx, b?.max_context ?? 8192), max_output: Math.min(DEFAULT.max_output, b?.max_output ?? 2048), deadline_ns: Math.min(DEFAULT.deadline_ns!, b?.inference_timeout_ns ?? 120e9) }); }
@@ -86,7 +95,10 @@ export function ModelLabPage() {
       setLoading(false);
     });
     return () => { disposed = true; epoch.current++; };
-  }, [workspace, setupRefresh, preferredModelID, preferredDatasetID, checkHealth]);
+  }, [workspace, setupRefresh, preferredModelID, checkHealth]);
+  useEffect(() => {
+    if (preferredDatasetID) setDatasetID(datasets.find(item => item.id === preferredDatasetID)?.id || '');
+  }, [preferredDatasetID, datasets]);
   // WorkspaceRun observation is cancellable; it never owns the evaluation. Navigation
   // only aborts observation. All controls below send explicit persisted commands.
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { archiveThumbnail, saveArchiveThumbnail } from './archive-thumbnail';
 import { FrameBudget } from './render-budget';
 import { ArchiveScene } from './scene/scene';
 import { ARCHIVE_MOTION, type ProjectArchiveCard, type ProjectArchiveTransition } from './scene/project-archive';
@@ -7,9 +8,14 @@ export type ArchiveCanvasProps = {
   projects: readonly ProjectArchiveCard[];
   selectedId?: string;
   hoveredId?: string;
+  inspecting?: boolean;
+  paused?: boolean;
+  entranceSignal?: number;
   transition?: ProjectArchiveTransition;
   highQuality: boolean;
   adaptive: boolean;
+  getIndexInset?: () => number;
+  captureThumbnails?: boolean;
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
   onHover?: (id: string | null) => void;
@@ -22,6 +28,10 @@ export type ArchiveCanvasProps = {
 const idle: ProjectArchiveTransition = { kind: 'idle' };
 const maxSnapshotEdge = 960;
 const openingSnapshotLeadMS = 30;
+const thumbnailWidth = 160;
+const thumbnailHeight = 96;
+
+type ReadRegion = { x: number; y: number; width: number; height: number };
 
 async function readHandoffPixels(gl: WebGL2RenderingContext, width: number, height: number, current: (reserve?: number) => boolean) {
   const buffer = gl.createBuffer();
@@ -77,14 +87,55 @@ async function captureHandoffFrame(gl: WebGL2RenderingContext, current: (reserve
     context.translate(0, snapshot.height);
     context.scale(1, -1);
     context.drawImage(frame, 0, 0, snapshot.width, snapshot.height);
-    const blob = await new Promise<Blob | null>(resolve => snapshot.toBlob(resolve, 'image/webp', 0.78));
-    if (!blob || blob.type !== 'image/webp' || !current()) return;
-    return await new Promise<string | undefined>(resolve => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
-      reader.readAsDataURL(blob);
-    });
+    const image = await encodeWebp(snapshot);
+    if (current()) return image;
   } catch { /* The CSS handoff can still use the application background. */ }
+}
+
+async function encodeWebp(frame: HTMLCanvasElement) {
+  const blob = await new Promise<Blob | null>(resolve => frame.toBlob(resolve, 'image/webp', .78));
+  if (!blob || blob.type !== 'image/webp') return;
+  return new Promise<string | undefined>(resolve => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function cropThumbnail(bounds: ReadRegion, bufferWidth: number, bufferHeight: number): ReadRegion | undefined {
+  const aspect = thumbnailWidth / thumbnailHeight;
+  const paddedWidth = Math.max(bounds.width * bufferWidth, bounds.height * bufferHeight * aspect) * 1.08;
+  const width = Math.round(Math.min(paddedWidth, bufferWidth, bufferHeight * aspect));
+  const height = Math.round(width / aspect);
+  if (width < 12 || height < 8 || width > bufferWidth || height > bufferHeight) return;
+  const centerX = (bounds.x + bounds.width / 2) * bufferWidth;
+  const centerY = (bounds.y + bounds.height / 2) * bufferHeight;
+  if (centerX < 0 || centerX > bufferWidth || centerY < 0 || centerY > bufferHeight) return;
+  return {
+    x: Math.max(0, Math.min(bufferWidth - width, Math.round(centerX - width / 2))),
+    y: Math.max(0, Math.min(bufferHeight - height, Math.round(centerY - height / 2))),
+    width,
+    height,
+  };
+}
+
+async function captureThumbnailWebp(source: HTMLCanvasElement, crop: ReadRegion) {
+  const thumbnail = document.createElement('canvas');
+  thumbnail.width = thumbnailWidth;
+  thumbnail.height = thumbnailHeight;
+  const output = thumbnail.getContext('2d');
+  if (!output) return;
+  if (typeof createImageBitmap === 'function') {
+    // Snapshot before WebGL presents the frame and resample asynchronously.
+    const bitmap = await createImageBitmap(source, crop.x, crop.y, crop.width, crop.height, {
+      resizeWidth: thumbnailWidth, resizeHeight: thumbnailHeight, resizeQuality: 'high',
+    });
+    try { output.drawImage(bitmap, 0, 0); }
+    finally { bitmap.close(); }
+  } else {
+    output.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, thumbnailWidth, thumbnailHeight);
+  }
+  return encodeWebp(thumbnail);
 }
 
 /** Only the launch page holds a WebGL context. Each update schedules its successor while moving. */
@@ -97,7 +148,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
 
   useLayoutEffect(() => { current.current = props; }, [props]);
   useEffect(() => { synchronize.current?.(); }, [
-    props.projects, props.selectedId, props.hoveredId, props.transition, props.highQuality,
+    props.projects, props.selectedId, props.hoveredId, props.inspecting, props.paused, props.entranceSignal, props.transition, props.highQuality,
   ]);
 
   useEffect(() => {
@@ -107,7 +158,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
 
     let scene: ArchiveScene;
     try {
-      scene = new ArchiveScene(container);
+      scene = new ArchiveScene(container, { indexInset: () => current.current.getIndexInset?.() ?? 0 });
     } catch {
       current.current.onFailure();
       return;
@@ -124,11 +175,13 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     let firstFrame = true;
     let intersecting = false;
     let frame = 0;
+    let ambientTimer = 0;
     let layout = '';
     let renderedFrames = 0;
-    let applied: Pick<ArchiveCanvasProps, 'projects' | 'selectedId' | 'hoveredId' | 'transition'> | undefined;
+    let applied: Pick<ArchiveCanvasProps, 'projects' | 'selectedId' | 'hoveredId' | 'inspecting' | 'entranceSignal' | 'transition'> | undefined;
     let appliedHighQuality: boolean | undefined;
     let capturedOpening: number | undefined;
+    const thumbnailAttempts = new Set<string>();
     let requestedLow = false;
 
     function canDraw() {
@@ -138,16 +191,27 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     function stopDrawing() {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
+      if (ambientTimer) clearTimeout(ambientTimer);
+      ambientTimer = 0;
       budget.reset();
     }
 
+    function ambientMotionAllowed() {
+      return !media.matches && current.current.highQuality && document.documentElement.dataset.motion !== 'off';
+    }
+
     function requestDraw() {
+      if (ambientTimer) {
+        clearTimeout(ambientTimer);
+        ambientTimer = 0;
+      }
       if (!frame && canDraw()) frame = requestAnimationFrame(draw);
     }
 
     function draw(now: number) {
       frame = 0;
       if (!canDraw()) return;
+      const renderStart = performance.now();
       let moving: boolean;
       const seconds = now / 1000;
       try {
@@ -156,6 +220,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
         fail();
         return;
       }
+      const renderMs = performance.now() - renderStart;
       if (import.meta.env.DEV) container.dataset.archiveFrames = String(++renderedFrames);
       if (firstFrame) {
         firstFrame = false;
@@ -163,12 +228,47 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
         current.current.onReady?.();
       }
       const awaitingSnapshot = captureOpening(seconds);
+      if (!moving) captureThumbnail();
       if (moving && current.current.adaptive && current.current.highQuality && !requestedLow && budget.sample(now)) {
         requestedLow = true;
         current.current.onAutoQuality();
       }
-      if (moving || awaitingSnapshot) requestDraw();
-      else budget.pause();
+      if (current.current.paused) {
+        budget.pause();
+        return;
+      }
+      if (moving || awaitingSnapshot) {
+        requestDraw();
+      } else {
+        budget.pause();
+        if (ambientMotionAllowed() && !ambientTimer) {
+          const delay = Math.max(34, Math.min(240, Math.round(renderMs * 2.5)));
+          ambientTimer = window.setTimeout(() => {
+            ambientTimer = 0;
+            if (canDraw()) frame = requestAnimationFrame(draw);
+          }, delay);
+        }
+      }
+    }
+
+    function captureThumbnail() {
+      const next = current.current;
+      if (!next.captureThumbnails || !next.selectedId || next.transition?.kind === 'printing') return;
+      const project = next.projects.find(card => card.id === next.selectedId);
+      if (!project) return;
+      const theme = getComputedStyle(container).getPropertyValue('--notebook-color-scheme').trim() === 'dark' ? 'dark' : 'light';
+      const attempt = JSON.stringify([project.id, project.path, theme]);
+      if (thumbnailAttempts.has(attempt) || archiveThumbnail(project, theme)) return;
+      const bounds = scene.projectViewportBounds?.(project.id);
+      if (!bounds) return;
+      const crop = cropThumbnail(bounds, canvas.width, canvas.height);
+      if (!crop) return;
+      thumbnailAttempts.add(attempt);
+      void captureThumbnailWebp(canvas, crop)
+        .then(image => {
+          if (image) saveArchiveThumbnail(project, theme, image);
+          else thumbnailAttempts.delete(attempt);
+        }, () => thumbnailAttempts.delete(attempt));
     }
 
     function captureOpening(seconds: number) {
@@ -208,6 +308,8 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       const projectDataChanged = !applied || applied.projects !== next.projects;
       const selectionChanged = !applied || applied.selectedId !== next.selectedId;
       const hoverChanged = !applied || applied.hoveredId !== next.hoveredId;
+      const inspectChanged = !applied || Boolean(applied.inspecting) !== Boolean(next.inspecting);
+      const entranceChanged = applied && next.entranceSignal !== undefined && applied.entranceSignal !== next.entranceSignal;
       const previousPhase = applied?.transition ?? idle;
       const phase = next.transition ?? idle;
       const phaseChanged = !applied || previousPhase.kind !== phase.kind || previousPhase.id !== phase.id ||
@@ -215,12 +317,16 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       if (projectDataChanged) scene.setProjects(next.projects);
       if (projectDataChanged || selectionChanged) scene.selectProject(next.selectedId ?? null);
       if (projectDataChanged || hoverChanged) scene.hoverProject(next.hoveredId ?? null);
+      if (inspectChanged) scene.setInspecting(Boolean(next.inspecting));
+      if (entranceChanged) scene.triggerEntrance();
       if (phaseChanged) scene.setProjectTransition(phase);
-      if (qualityChanged) requestDraw();
+      if (qualityChanged || !next.paused) requestDraw();
       applied = {
         projects: next.projects,
         selectedId: next.selectedId,
         hoveredId: next.hoveredId,
+        inspecting: next.inspecting,
+        entranceSignal: next.entranceSignal,
         transition: next.transition,
       };
     }

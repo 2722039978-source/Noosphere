@@ -8,6 +8,7 @@ import { ChatInput, type ChatSubmitOptions } from "./ChatInput";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from '@/components/workbench/EmptyState';
 import { ViewHeader } from '@/components/workbench/ViewHeader';
+import { chatModelReadiness } from '@/components/workbench/ModelStatus';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { LoadingState } from "@/components/ui/feedback";
 import { useWorkspaceStore } from "@/stores/workspace-store";
@@ -20,6 +21,7 @@ import { engineIdentity, useEnginePreferences, useLocalEngines } from '@/feature
 import { isLocalModel, localEngineForModel, localEngineName, localModelChoices, modelConnectionKey, modelIsOnline, needsModelSetup, portableConflict, type LocalModelChoice, type ModelTarget } from '@/features/gateway/local-model-match';
 import { ConversationMemory, memoryRevisionInstruction, type MemoryRevisionRequest } from './ConversationMemory';
 import { useConversationSuggestion } from './use-conversation-suggestion';
+import { ProjectBrief } from './ProjectBrief';
 import './chat-layout.css';
 
 const MessageBubble = lazy(() => import("./MessageBubble").then((module) => ({ default: module.MessageBubble })));
@@ -42,8 +44,9 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const allSessions = useChatStore((state) => state.sessions);
   const workspaceId = useWorkspaceStore(state => state.activeId);
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
-  const projectPath = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId)?.project_path ?? '');
-  const workspaceModelId = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId)?.default_model_id ?? '');
+  const project = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId));
+  const projectPath = project?.project_path ?? '';
+  const workspaceModelId = project?.default_model_id ?? '';
   const sessions = useMemo(() => sessionsInWorkspace(allSessions, workspaceId), [allSessions, workspaceId]);
   const activeId = useChatStore((state) => state.activeId);
   const setModel = useChatStore((state) => state.setModel);
@@ -58,10 +61,11 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const [searchTarget, setSearchTarget] = useState<{ sessionId: string; messageId: string; request: number } | null>(null);
   const searchRequestRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const messagesResize = useRef<ResizeObserver>();
   const nearBottom = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
-  const [justSettled, setJustSettled] = useState(false);
-  const wasStreamingRef = useRef(false);
+  const [settledChatKey, setSettledChatKey] = useState<string>();
+  const streamingChatKey = useRef<string>();
   const pageRef = useRef<HTMLDivElement>(null);
   const intentEntry = `${location.key}:${location.search}`;
   // Capture the originating workspace once; a late metadata response cannot cross a workspace switch.
@@ -76,13 +80,14 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const draftSessionId = useMemo(() => crypto.randomUUID(), [workspaceId, session?.id]);
   const composerSessionId = session?.id ?? draftSessionId;
   const chatKey = `${workspaceId}:${composerSessionId}`;
+  const justSettled = settledChatKey === chatKey;
   const [draftRequest, setDraftRequest] = useState<{ id: string; key: string; text: string }>();
   const [memoryRevision, setMemoryRevision] = useState<MemoryRevisionRequest>();
   const [setup, setSetup] = useState<{ preferred?: ModelTarget & { id?: string }; workspaceId: string; sessionId?: string; draftId: string } | null>(null);
   const setupRef = useRef(setup);
   setupRef.current = setup;
   const openSetup = (preferred?: ModelTarget & { id?: string }) => setSetup({ preferred, workspaceId, sessionId: session?.id, draftId: draftSessionId });
-  const { engines, operate, refetch: scanEngines, isFetching: scanningEngines } = useLocalEngines(projectPath, workspaceReady && modelsReady);
+  const { engines, operate, refetch: scanEngines, isFetching: scanningEngines, isPending: readingEngines } = useLocalEngines(projectPath, workspaceReady && modelsReady);
   const effectiveModel = selectedChatModel(models, session?.modelId ?? '', workspaceModelId);
   const modelChoices = useMemo(() => {
     const choices = localModelChoices(models, engines, effectiveModel?.id);
@@ -113,19 +118,22 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const localOffline = !!engine && !modelIsOnline(localChoice);
   useEffect(() => {
     if (streaming) {
-      wasStreamingRef.current = true;
-      setJustSettled(false);
+      streamingChatKey.current = chatKey;
+      setSettledChatKey(undefined);
       return;
     }
-    if (!wasStreamingRef.current) return;
-    wasStreamingRef.current = false;
+    if (streamingChatKey.current !== chatKey) return;
+    streamingChatKey.current = undefined;
     const latestMessage = session?.messages[session.messages.length - 1];
     if (latestMessage?.role === 'assistant' && (!latestMessage.status || latestMessage.status === 'completed') && latestMessage.content) {
-      setJustSettled(true);
-      const timer = setTimeout(() => setJustSettled(false), 1400);
-      return () => clearTimeout(timer);
+      setSettledChatKey(chatKey);
     }
-  }, [streaming, session?.id, session?.messages]);
+  }, [streaming, chatKey, session?.messages]);
+  useEffect(() => {
+    if (!settledChatKey) return;
+    const timer = setTimeout(() => setSettledChatKey(undefined), 1400);
+    return () => clearTimeout(timer);
+  }, [settledChatKey]);
   useEffect(() => {
     if (!identity) { localAttempt.current = ''; return; }
     if (!ready || !workspaceReady || !session || restoredSession !== session.id || effectiveModel?.enabled === false || !engine || !(engine.can_start ?? engine.installed) || !permission || setup || generation || competingEngine || localAttempt.current === identity) return;
@@ -144,7 +152,16 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   },[ready,session?.id,streaming,modelSelection,intentPending,syncModel,restoreAttempt,models]);
   const hasSearchTarget = searchTarget?.sessionId === session?.id && !!session?.messages.some((message) => message.id === searchTarget?.messageId);
   const onMessagesMount = useCallback((node: HTMLDivElement | null) => {
-    if (node && nearBottom.current && !hasSearchTarget && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    messagesResize.current?.disconnect();
+    const scroller = node?.parentElement;
+    if (!node || !scroller || hasSearchTarget) return;
+    const follow = () => {
+      if (nearBottom.current) scroller.scrollTop = scroller.scrollHeight;
+    };
+    follow();
+    // Streamed Markdown lays out after the message store updates.
+    messagesResize.current = new ResizeObserver(follow);
+    messagesResize.current.observe(node);
   }, [hasSearchTarget]);
 
   const selectHistory = useCallback((sessionId: string, messageId?: string) => {
@@ -298,14 +315,12 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const taskContext = lastUser && (lastUser.sourceProjectPath ?? '') === projectPath
     ? splitProjectReferences(lastUser.content).filter((_, index) => index % 2 === 0).join(' ').trim() : undefined;
   const freshChat = !taskDraft && !session?.messages.length;
+  const briefVisible = freshChat && !memoryRevision;
   const lastMessage = session?.messages[session.messages.length - 1];
   const candidateSeed = lastMessage?.role === 'assistant' && Boolean(lastMessage.content) &&
     !lastMessage.streaming && (!lastMessage.status || lastMessage.status === 'completed') ? lastUser : undefined;
   const suggestion = useConversationSuggestion(workspaceId, projectPath, ready && workspaceReady && freshChat);
-  const modelReadiness = !modelsReady ? 'loading' : localStarting ? 'starting'
-    : localOffline || health === 'offline' || health === 'error' ? 'offline'
-      : effectiveModel && isLocalModel(effectiveModel) && scanningEngines ? 'loading'
-        : localChoice && isLocalModel(localChoice.target) && modelIsOnline(localChoice) ? 'ready' : 'unknown';
+  const modelReadiness = chatModelReadiness({ model: effectiveModel, choice: localChoice, modelsReady, scanning: readingEngines, starting: localStarting, health });
   const lifecycleState: 'starting' | 'offline' | 'preparing' | 'waiting' | 'streaming' | 'settled' | 'idle' =
     localStarting ? 'starting'
       : streaming && generation ? generation.phase
@@ -328,7 +343,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   return (
     <div ref={pageRef} className="ns-chat flex h-full min-h-0" data-chat-state={lifecycleState}>
       <div className="ns-chat-column flex min-w-0 flex-1 flex-col">
-        <ViewHeader title={title} />
+        {!briefVisible && <ViewHeader title={title} className="ns-chat-view-header" />}
         {modelSelectionError && <div role="alert" className="ns-chat-rail ns-chat-status-strip text-signal"><span>{modelSelectionError}</span><Button variant="ghost" size="sm" onClick={() => { if (intentPending && intentResolution.status === 'ready') void acceptModelIntent(intentResolution.model.id); else setRestoreAttempt(value => value + 1); }}>重试读取或切换</Button></div>}
         {modelSelection && <p role="status" className="ns-chat-rail ns-chat-status-strip">正在验证模型连接…</p>}
         {(localOffline || localStarting) && <div className="ns-chat-rail ns-chat-status-strip">
@@ -354,18 +369,21 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
         {hasSearchTarget && (
           <div className="ns-chat-rail ns-chat-status-strip"><span role="status" className="min-w-0 flex-1 text-text-2">已定位到匹配消息</span><Button variant="ghost" size="sm" onClick={latest}>返回最新消息</Button></div>
         )}
-        <div className="ns-chat-stage relative flex min-h-0 flex-1 flex-col">
+        <div className="ns-chat-stage relative flex min-h-0 flex-1 flex-col" data-fresh={briefVisible}>
           <div key={`messages:${chatKey}`} ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto" aria-label="对话消息" onScroll={() => {
             const element = scrollRef.current;
             if (!element) return;
             const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
             nearBottom.current = atBottom;
-            setShowLatest(!atBottom && !hasSearchTarget);
+            setShowLatest(!briefVisible && !atBottom && !hasSearchTarget);
           }}>
-            {!session?.messages.length && !memoryRevision ? (
+            {briefVisible ? <div className="ns-chat-rail ns-chat-brief-rail">
+              {ready && workspaceReady && project ? <ProjectBrief project={project} model={effectiveModel} readiness={modelReadiness} suggestion={suggestion}
+                onDraft={text => setDraftRequest({ id: crypto.randomUUID(), key: chatKey, text })} />
+                : <LoadingState label="正在读取项目…" />}
+            </div> : !session?.messages.length && !memoryRevision ? (
               <div className="ns-chat-rail flex min-h-full items-center">
-                <EmptyState title={taskDraft ? '写下任务目标和完成条件。' : '还没有消息。'}
-                  action={suggestion && <Button variant="outline" type="button" onClick={() => setDraftRequest({ id: crypto.randomUUID(), key: chatKey, text: suggestion })}>{suggestion}</Button>} />
+                <EmptyState title="写下任务目标和完成条件。" />
               </div>
             ) : (
               <Suspense fallback={<LoadingState label="正在打开对话…" />}>
@@ -379,7 +397,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
               </Suspense>
             )}
           </div>
-          {showLatest && (
+          {showLatest && !briefVisible && (
             <div className="ns-scroll-latest-wrap">
               <Button size="sm" variant="outline" className="ns-scroll-latest" onClick={scrollToLatest}>
                 <ArrowDown data-icon="inline-start" aria-hidden="true" />返回最新消息

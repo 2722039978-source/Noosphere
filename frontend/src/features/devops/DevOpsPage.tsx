@@ -16,7 +16,7 @@ import { api, errMessage, type LocalEngine, type SystemMetrics } from '@/lib/api
 import { modelEngineering } from '@/lib/model-engineering-client';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { DiagnosticAgentPanel } from './DiagnosticAgentPanel';
-import { capacity, readMetric, RuntimeMetrics } from './RuntimeMetrics';
+import { capacity, readMetric, ResourceMeter, RuntimeMetrics } from './RuntimeMetrics';
 
 const hostMetricsKey = ['runtime-host-metrics'] as const;
 const engineState: Record<LocalEngine['state'], string> = {
@@ -69,12 +69,12 @@ function RuntimeMonitor() {
   }
 
   return <>
-    <section className="grid gap-3" aria-labelledby={sectionId}>
+    <section className="ns-card grid min-w-0 gap-3 rounded-panel border border-border-seam p-4" aria-labelledby={sectionId}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
           <h2 id={sectionId} className="text-view font-semibold">系统资源</h2>
           <p className="flex flex-wrap gap-x-3 text-label text-text-3">
-            <span data-testid="metrics-sampling-state" data-paused={!automatic}>{automatic ? '自动更新' : '已暂停更新'}</span>
+            <span className="text-text-2" data-testid="metrics-sampling-state" data-paused={!automatic}>{automatic ? '自动更新' : '已暂停更新'}</span>
             <span data-testid="metrics-updated-at">{displayTime ? <>更新于 <time className="font-mono" dateTime={timestamp}>{displayTime}</time></> : '等待采样'}</span>
           </p>
         </div>
@@ -108,19 +108,23 @@ function GraphicsMemory({ sample }: { sample?: SystemMetrics }) {
   });
   const gpus = readHardware(hardware.data?.environment?.hardware)?.gpus ?? [];
   const free = readMetric(sample, 'available_vram_bytes');
+  const total = gpus.length === 1 ? gpus[0].total_vram_bytes : undefined;
+  const availablePercent = typeof total === 'number' && total > 0 && free !== undefined && free <= total
+    ? free / total * 100 : undefined;
 
-  return <section aria-labelledby={id} className="grid gap-2 border-b border-border-soft pb-5">
+  return <section aria-labelledby={id} className="ns-card grid min-w-0 gap-2 rounded-panel border border-border-seam p-4">
     <h2 id={id} className="text-view font-semibold">显存</h2>
     <p className="text-label text-text-2">
-      {free === undefined ? '实时占用未提供。' : <>可用显存 <span className="font-mono">{capacity(free)}</span></>}
+      {free === undefined ? '实时占用未提供。' : <>可用显存 <span className="font-mono tabular-nums">{capacity(free)}{availablePercent !== undefined && ' · ' + availablePercent.toFixed(1) + '%'}</span></>}
     </p>
+    {availablePercent !== undefined && <ResourceMeter label="可用显存比例" percent={availablePercent} />}
     {hardware.isPending && <p role="status" className="text-label text-text-3">正在读取显卡容量…</p>}
     {hardware.isError ? <div className="flex flex-wrap items-center gap-2 text-label">
       <p role="alert" className="text-signal">显卡容量读取失败。</p>
       <Button size="sm" variant="outline" onClick={() => void hardware.refetch()}>重试读取容量</Button>
     </div> : gpus.length > 0 ? (
-      <dl className="divide-y divide-border-soft">
-        {gpus.map((gpu, index) => <div key={gpu.model + ':' + index} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2">
+      <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
+        {gpus.map((gpu, index) => <div key={gpu.model + ':' + index} className="ns-well flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-1 rounded-control border border-border-seam px-3 py-2">
           <dt className="font-medium">{gpu.model || '显卡'}</dt>
           <dd className="text-label text-text-2">
             总容量 {gpu.total_vram_bytes ? <span className="font-mono">{capacity(gpu.total_vram_bytes)}</span> : '未提供'}
@@ -137,7 +141,7 @@ function RuntimeProcesses() {
   const projectPath = useWorkspaceStore(state => state.workspaces.find(workspace => workspace.id === state.activeId)?.project_path ?? '');
   const query = useLocalEngines(projectPath, ready);
   const engines = query.engines.filter(engine => engine.installed || engine.managed || engine.state === 'online' || engine.state === 'starting');
-  return <section aria-labelledby={id} className="grid gap-3">
+  return <section aria-labelledby={id} className="ns-card grid min-w-0 gap-3 rounded-panel border border-border-seam p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id={id} className="text-view font-semibold">运行时进程</h2>
       <Button asChild variant="outline" size="sm"><Link to={NOTEBOOK_ROUTES.localModels}>管理本地模型</Link></Button>
@@ -148,11 +152,11 @@ function RuntimeProcesses() {
       <Button variant="outline" size="sm" onClick={() => void query.refetch()}>重试读取运行时</Button>
     </div>}
     {query.isSuccess && !engines.length && <EmptyState title="未发现本地运行时" />}
-    {engines.length > 0 && <ul aria-label="本地运行时" className="divide-y divide-border-soft border-y border-border-soft">
+    {engines.length > 0 && <ul aria-label="本地运行时" className="grid min-w-0 gap-2">
       {engines.map(engine => {
         const online = engine.state === 'online';
         const loaded = engine.models.filter(model => model.loaded === true);
-        return <li key={engine.id} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        return <li key={engine.id} className="ns-shell grid min-w-0 gap-2 rounded-control border border-border-seam p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <div className="min-w-0 space-y-1">
             <p className="font-medium">{localEngineName(engine)}</p>
             <p className="wrap-anywhere font-mono text-label text-text-3">{engine.base_url}</p>
@@ -191,7 +195,7 @@ function RuntimeDiagnostics() {
   return <>
     <h2 className="text-view font-semibold">诊断工具</h2>
     <DiagnosticAgentPanel />
-    <details className="border-b border-border-soft pb-4">
+    <details className="ns-card rounded-panel border border-border-seam p-4">
       <summary className="w-fit cursor-pointer rounded-control py-1 font-medium">服务状态</summary>
       <dl className="mt-2 divide-y divide-border-soft">
         {Object.entries(modules).map(([key, module]) => <div key={key} className="flex justify-between gap-3 py-2">
@@ -206,7 +210,7 @@ function RuntimeDiagnostics() {
       {diagnosis && <div className="grid gap-3">
         <h2 className="text-view font-semibold">诊断结果</h2>
         {diagnosis.ai_diagnosis && <p className="whitespace-pre-wrap">{diagnosis.ai_diagnosis}</p>}
-        {Object.entries(diagnosis.tools ?? {}).map(([name, result]) => <details key={name} className="rounded-panel border border-border-soft bg-bg-panel p-3">
+        {Object.entries(diagnosis.tools ?? {}).map(([name, result]) => <details key={name} className="ns-well rounded-panel border border-border-seam p-3">
           <summary className="cursor-pointer rounded-control"><code>{name}</code> · {result.success ? '成功' : '失败'}</summary>
           {(result.output || result.error) && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-label">{result.output || result.error}</pre>}
         </details>)}

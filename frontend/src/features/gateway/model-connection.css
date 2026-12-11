@@ -5,38 +5,18 @@
 }
 
 .ns-local-model-list {
-  display: grid;
-  max-height: min(400px, 42vh);
+  max-height: min(480px, 50vh);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 2px;
-  border-block: 1px solid var(--border-soft);
+  padding: 4px;
 }
-.ns-local-model-list button {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 8px 12px;
-  border-radius: var(--radius-control);
-  font-size: var(--text-ui);
-  text-align: left;
-}
-.ns-local-model-list button + button { border-top: 1px solid var(--border-soft); }
-.ns-local-model-list button > span { overflow-wrap: anywhere; }
-.ns-local-model-list button:hover:not(:disabled), .ns-local-model-list button[aria-pressed="true"] { background: var(--secondary); }
-.ns-local-model-list button[aria-pressed="true"] > span { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
-.ns-local-model-list button:disabled { opacity: .65; }
-.ns-local-model-list small { color: var(--text-3); font-size: var(--text-meta); }
-.ns-local-model-list small[data-online="true"] { color: var(--ok); }
 
-.ns-model-use { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border-soft); color: var(--text-2); font-size: var(--text-label); }
+.ns-model-use { display: grid; gap: 8px; color: var(--text-2); font-size: var(--text-label); }
 .ns-model-use-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
 .ns-model-use-actions label { display: inline-flex; align-items: center; gap: 8px; margin-inline-end: auto; }
 .ns-model-field { display: grid; min-width: 0; gap: 4px; color: var(--text-2); font-size: var(--text-label); }
 .ns-model-select { width: 100%; min-width: 0; max-width: 100%; min-height: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--bg-input); padding: 4px 8px; color: var(--text-1); font-size: var(--text-ui); }
-.ns-model-details { min-width: 0; border: 1px solid var(--border-soft); border-radius: var(--radius-panel); background: var(--bg-panel); }
+.ns-model-details { min-width: 0; border: 1px solid var(--border-seam); border-radius: var(--radius-panel); background: var(--surface-shell); box-shadow: var(--specular-top); }
 .ns-model-details > summary { cursor: pointer; border-radius: var(--radius-control); padding: 8px 12px; font-size: var(--text-label); font-weight: 500; }
 .ns-model-connection-dialog { max-width: min(560px, calc(100vw - 32px)); }
 .ns-library-runtime { display: grid; min-width: 0; gap: 8px; justify-items: start; }

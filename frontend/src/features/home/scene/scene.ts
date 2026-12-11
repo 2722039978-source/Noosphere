@@ -5,8 +5,26 @@ import { createArchiveLighting } from './archive-lighting';
 import { CardAppearance } from './appearance';
 import { ARCHIVE_CASSETTES, poolCell, COLUMN_SPACING, ROW_SPACING, type ArchiveCell } from './archive-loop';
 import { ARCHIVE_VISIBLE_PROJECTS, type ProjectArchiveCard, type ProjectArchiveTransition } from './project-archive';
-import { applyProjectLighting, readProjectLook, type ProjectLook } from './project-look';
+import { isArchiveSurface, readProjectLook, type ProjectLook } from './project-look';
 import { ProjectWall } from './project-wall';
+
+type ArchiveSceneOptions = { indexInset?: () => number };
+
+function removeBakedLabelRelief(geometry: THREE.BufferGeometry, recess: THREE.Box3) {
+  const index = geometry.index;
+  if (!index) return;
+  const position = geometry.getAttribute('position');
+  const isRelief = (vertex: number) =>
+    position.getZ(vertex) > recess.max.z + .02 &&
+    position.getX(vertex) >= recess.min.x && position.getX(vertex) <= recess.max.x &&
+    position.getY(vertex) >= recess.min.y && position.getY(vertex) <= recess.max.y;
+  const retained: number[] = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+    if (!isRelief(a) || !isRelief(b) || !isRelief(c)) retained.push(a, b, c);
+  }
+  geometry.setIndex(retained);
+}
 
 export class ArchiveScene {
   private disposed = false;
@@ -23,7 +41,9 @@ export class ArchiveScene {
       if (object instanceof THREE.InstancedMesh) object.dispose();
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         materials.add(material);
-        for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
+        for (const value of Object.values(material)) {
+          if (value instanceof THREE.Texture && value !== this.scene.environment) textures.add(value);
+        }
       }
     });
     geometries.forEach((value) => value.dispose());
@@ -45,9 +65,7 @@ export class ArchiveScene {
     this.warmupTarget = undefined;
     this.projectWall?.dispose();
     this.releaseObject(this.scene);
-    this.appearance.disposePalettes();
-    this.scene.userData.disposeEnvironment?.();
-    this.light.shadow.map?.dispose();
+    this.lighting.dispose();
     this.scene.clear();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -55,15 +73,16 @@ export class ArchiveScene {
   }
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 300);
+  readonly camera = new THREE.PerspectiveCamera(34, 16 / 9, .5, 150);
   private instances: THREE.InstancedMesh[] = [];
+  private drawingSize = new THREE.Vector2();
   private model = new THREE.Group();
-  private appearance = new CardAppearance();
+  private appearance: CardAppearance;
   private cursor = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
   private positions: THREE.Vector3[] = [];
   private cells: ArchiveCell[] = [];
-  private light: THREE.DirectionalLight;
+  private lighting: ReturnType<typeof createArchiveLighting>;
   private floor: THREE.MeshStandardMaterial;
   private reduced = false;
   private highQuality = true;
@@ -74,49 +93,38 @@ export class ArchiveScene {
   private projectSelection: string | null = null;
   private projectHover: string | null = null;
   private pickedProject: string | null = null;
+  private inspecting = false;
   private projectTransition: ProjectArchiveTransition = { kind: 'idle' };
   onProjectSelect?: (id: string) => void;
   onProjectOpen?: (id: string) => void;
   onProjectHover?: (id: string | null) => void;
   onInvalidate?: () => void;
-  constructor(private container: HTMLElement) {
+  constructor(private container: HTMLElement, private options: ArchiveSceneOptions = {}) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(renderPixelRatio(container.clientWidth, container.clientHeight, devicePixelRatio, true));
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.resize();
     this.renderer.info.autoReset = false;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.transmissionResolutionScale = .5;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     container.appendChild(this.renderer.domElement);
     this.projectLook = readProjectLook(container);
     this.scene.background = new THREE.Color(this.projectLook.background);
     this.scene.fog = new THREE.Fog(this.projectLook.background, 22, 47);
-    this.light = createArchiveLighting(this.renderer, this.scene);
-    this.light.castShadow = true;
-    Object.assign(this.light.shadow.camera, {
-      left: -16,
-      right: 16,
-      top: 15,
-      bottom: -15,
-      near: 0.1,
-      far: 45,
-    });
-    this.light.shadow.mapSize.set(2048, 2048);
-    this.light.shadow.normalBias = 0.035;
-    this.light.shadow.bias = -0.0003;
-    this.light.shadow.radius = 4;
-    this.floor = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+    this.lighting = createArchiveLighting(this.renderer, this.scene);
+    this.appearance = new CardAppearance(this.projectLook, this.scene.environment);
+    this.floor = new THREE.MeshStandardMaterial({ roughness: .95 });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), this.floor);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -4.63;
     floor.receiveShadow = true;
     this.scene.add(floor);
-    applyProjectLighting(this.renderer, this.scene, this.light, this.floor, this.projectLook);
+    this.applyLook(this.projectLook);
     this.bindPointer();
   }
   setProjects(cards: readonly ProjectArchiveCard[]) {
@@ -140,6 +148,7 @@ export class ArchiveScene {
     if (this.projectSelection === id) return;
     this.projectSelection = id;
     this.projectWall?.select(id);
+    this.renderer.shadowMap.needsUpdate = true;
     this.onInvalidate?.();
   }
 
@@ -147,6 +156,19 @@ export class ArchiveScene {
     if (this.projectHover === id) return;
     this.projectHover = id;
     this.projectWall?.hover(id);
+    this.onInvalidate?.();
+  }
+
+  setInspecting(value: boolean) {
+    if (this.inspecting === value) return;
+    this.inspecting = value;
+    this.projectWall?.setInspecting(value);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.onInvalidate?.();
+  }
+
+  triggerEntrance() {
+    this.projectWall?.triggerEntrance();
     this.onInvalidate?.();
   }
 
@@ -161,14 +183,22 @@ export class ArchiveScene {
   refreshTheme() {
     const next = readProjectLook(this.container);
     const previous = this.projectLook;
-    if (previous.dark === next.dark && previous.background === next.background && previous.paper === next.paper &&
-      previous.ink === next.ink && previous.metadata === next.metadata && previous.signal === next.signal) return false;
+    if (previous.dark === next.dark && previous.background === next.background && previous.ink === next.ink &&
+      previous.metadata === next.metadata && previous.amber === next.amber && previous.teal === next.teal &&
+      previous.signal === next.signal) return false;
     this.projectLook = next;
-    applyProjectLighting(this.renderer, this.scene, this.light, this.floor, next);
-    this.appearance.applyProjectLook(next);
+    this.applyLook(next);
+    this.appearance.applyLook(next);
     this.projectWall?.applyLook(next);
     this.onInvalidate?.();
     return true;
+  }
+
+  private applyLook(look: ProjectLook) {
+    (this.scene.background as THREE.Color).set(look.background);
+    (this.scene.fog as THREE.Fog).color.set(look.background);
+    this.floor.color.set(look.background);
+    this.lighting.apply(look);
   }
 
   async load() {
@@ -179,8 +209,12 @@ export class ArchiveScene {
     if (this.disposed) { this.releaseObject(gltf.scene); return; }
     gltf.scene.updateMatrixWorld(true);
     const meshes: THREE.Mesh[] = [];
+    const arrayMeshes = new Map<string, THREE.Mesh>();
     gltf.scene.traverse((o) => {
-      if (o instanceof THREE.Mesh) meshes.push(o);
+      if (!(o instanceof THREE.Mesh)) return;
+      const surface: unknown = o.userData.archiveArraySurface;
+      if (typeof surface === 'string') arrayMeshes.set(surface, o);
+      else meshes.push(o);
     });
     const count = ARCHIVE_CASSETTES;
     for (let index = 0; index < count; index++) {
@@ -188,135 +222,66 @@ export class ArchiveScene {
       this.cells.push(cell);
       this.positions.push(this.cellPosition(cell));
     }
+    let guide: THREE.BufferGeometry | undefined;
+    const printed = meshes.find(mesh => (mesh.material as THREE.Material).name.replace(/\.\d+$/, '') === 'Printed_Label');
+    printed?.geometry.computeBoundingBox();
+    const labelBounds = printed?.geometry.boundingBox?.clone().applyMatrix4(printed.matrixWorld);
+    const bounds = new THREE.Box3();
     for (const mesh of meshes) {
-      const geom = mesh.geometry
-        .clone().applyMatrix4(mesh.matrixWorld);
-      const source = mesh.material as THREE.MeshStandardMaterial;
-      const name = source.name.replace(/\.\d+$/, "");
-      const mat = source.clone() as THREE.MeshPhysicalMaterial;
-      mat.envMapIntensity = 0.6;
-      if (name === "Frosted_Polymer") {
-        mat.transmission = 0.9;
-        mat.thickness = 0.12;
-        mat.roughness = 0.21;
-        mat.ior = 1.46;
-        mat.attenuationColor = new THREE.Color();
-        mat.attenuationDistance = 2;
-      }
-      if (name === "Internal_Ceramic") {
-        mat.roughness = 0.6;
-      }
-      if (name === "Ivory_Edges") {
-        mat.roughness = 0.31;
-        mat.transmission = 0.65;
-        mat.thickness = 0.04;
-      }
-      if (name === "Optical_Diffuser") {
-        mat.transmission = 0;
-        mat.roughness = 0.7;
-      }
-      if (name === "Subsurface_Optics") {
-        mat.roughness = 0.48;
-        mat.metalness = 0.05;
-      }
-      if (name === "Optical_Edges") {
-        // Internal refractive shoulders must be in the opaque capture: WebGL's
-        // screen-space transmission cannot recursively sample another glass mesh.
-        mat.transmission = 0;
-        mat.roughness = 0.26;
-        mat.metalness = 0.08;
-      }
-      if (name === "Amber_Lightguide") {
-        // The guide sits only 0.002 ahead of the cover. At the long camera
-        // distance that gap can quantize to one depth value at oblique angles.
-        // Bias this narrow overlay only; retain the camera and global AO depth.
-        mat.polygonOffset = true;
-        mat.polygonOffsetFactor = -1;
-        mat.polygonOffsetUnits = -2;
-      }
-      if (name === "Carbon_Ink") { geom.dispose(); mat.dispose(); continue; }
-      const selectedMesh = new THREE.Mesh(geom, mat);
-      selectedMesh.userData.surface = name;
-      selectedMesh.castShadow = name === "Optical_Diffuser";
-      selectedMesh.receiveShadow = true;
-      this.model.add(selectedMesh);
-      // Only the shell, edge and fasteners remain visible within tightly packed rows.
-      // Keep sub-millimetre optical/typographic geometry on the extracted cassette.
-      if (
-        ![
-          "Frosted_Polymer",
-          "Ivory_Edges",
-          "Titanium_Fasteners",
-          "Champagne_Index",
-          "Optical_Diffuser",
-        ].includes(name)
-      ) {
-        this.appearance.register(name, mat);
+      const source = mesh.material as THREE.Material;
+      const name = source.name.replace(/\.\d+$/, '');
+      if (!isArchiveSurface(name) && name !== 'Amber_Lightguide') continue;
+      const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+      geometry.computeBoundingBox();
+      if (name === 'Amber_Lightguide') {
+        guide = geometry;
         continue;
       }
-      const arrayMat = mat.clone();
-      if (name === "Frosted_Polymer") {
-        // Hundreds of background shells use a frosted surface approximation;
-        // the extracted cassette retains true transmission for inspection.
-        arrayMat.transmission = 0;
-        arrayMat.transparent = false;
-        arrayMat.onBeforeCompile = (shader) => {
-          shader.vertexShader =
-            "varying float vPanelHeight;\n" + shader.vertexShader;
-          shader.vertexShader = shader.vertexShader.replace(
-            "#include <begin_vertex>",
-            "#include <begin_vertex>\nvPanelHeight = position.y / 3.7;",
-          );
-          shader.fragmentShader =
-            "varying float vPanelHeight;\n" + shader.fragmentShader;
-          shader.fragmentShader = shader.fragmentShader.replace(
-            "#include <color_fragment>",
-            "#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(0.46), vec3(1.0), smoothstep(0.1, 1.0, vPanelHeight));",
-          );
-        };
-        arrayMat.roughness = 0.28;
-        arrayMat.clearcoat = 0.3;
-        arrayMat.clearcoatRoughness = 0.25;
-      }
-      if (name === "Ivory_Edges") {
-        arrayMat.transmission = 0;
-        arrayMat.roughness = 0.38;
-      }
-      if (name === "Champagne_Index") {
-        arrayMat.metalness = 0.05;
-      }
-      this.appearance.register(name, mat, arrayMat);
-      // Preserve the bevels and openings of each material layer. A bounding box
-      // fills the gaps between fasteners and overlaps the shell with dark faces.
-      const inst = new THREE.InstancedMesh(geom, arrayMat, count);
-      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      inst.castShadow = name === "Optical_Diffuser";
-      inst.receiveShadow = true;
-      inst.frustumCulled = false;
-      this.instances.push(inst);
-      this.scene.add(inst);
+      bounds.union(geometry.boundingBox!);
+      if (name === 'Internal_Ceramic' && labelBounds) removeBakedLabelRelief(geometry, labelBounds);
+      const { high, array } = this.appearance.create(name, source.side, geometry);
+      const castsShadow = name === 'Optical_Diffuser' || name === 'Ivory_Edges';
+      const selectedMesh = new THREE.Mesh(geometry, high);
+      selectedMesh.castShadow = castsShadow;
+      selectedMesh.receiveShadow = true;
+      this.model.add(selectedMesh);
+      if (!array) continue;
+      // Repeated cassettes use the reduced meshes bundled alongside the
+      // original close-up geometry. Both use the same surface palette.
+      const arrayMesh = arrayMeshes.get(name);
+      const arrayGeometry = arrayMesh ? arrayMesh.geometry.clone().applyMatrix4(arrayMesh.matrixWorld) : geometry;
+      const instance = new THREE.InstancedMesh(arrayGeometry, array, count);
+      instance.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      instance.castShadow = castsShadow;
+      instance.receiveShadow = true;
+      instance.frustumCulled = false;
+      this.instances.push(instance);
+      this.scene.add(instance);
     }
-    this.appearance.applyProjectLook(this.projectLook);
-    this.appearance.prepare(this.model);
-    this.appearance.apply(this.model, 0);
+    this.releaseObject(gltf.scene);
     this.scene.add(this.model);
-    const guide = this.model.children.find(child => child.userData.surface === 'Amber_Lightguide') as THREE.Mesh | undefined;
     const wall = new ProjectWall({
-      scene: this.scene, camera: this.camera, model: this.model, guide,
+      scene: this.scene, camera: this.camera, model: this.model, guide, labelBounds, bounds,
       instances: this.instances, cells: this.cells, positions: this.positions, appearance: this.appearance,
       anisotropy: this.renderer.capabilities.getMaxAnisotropy(),
+      aimHeroLight: (target, cx, cy, ambientTime, accent, strength) => this.lighting.aimHero(target, cx, cy, ambientTime, accent, strength),
+      insetFraction: () => {
+        const width = this.container.clientWidth;
+        const inset = this.options.indexInset?.() ?? 0;
+        return width && Number.isFinite(inset) ? THREE.MathUtils.clamp(inset / width, 0, .55) : 0;
+      },
     }, this.projectLook);
     this.projectWall = wall;
     wall.setCards(this.projectCards);
     wall.select(this.projectSelection);
     wall.hover(this.projectHover);
+    wall.setInspecting(this.inspecting);
     wall.setTransition(this.projectTransition);
-    void document.fonts.load('600 83px MiSans', '项目档案').then(() => {
+    void document.fonts.load('600 84px MiSans', '项目档案').then(() => {
       if (this.disposed) return;
       wall.updateFont();
       this.onInvalidate?.();
     }, () => {});
-    this.releaseObject(gltf.scene);
   }
 
   prepare() {
@@ -359,7 +324,7 @@ export class ArchiveScene {
     // interpolation only changes uniforms, not shader defines, after this point.
     this.update(0, false);
     this.model.visible = true;
-    this.appearance.apply(this.model, 1);
+    this.appearance.setQuality(1);
     // Include the extracted card even while its entrance starts outside the view.
     this.model.traverse(object => { if (object instanceof THREE.Mesh) object.frustumCulled = false; });
     // Transmission first renders opaque surfaces into a linear offscreen target.
@@ -381,20 +346,37 @@ export class ArchiveScene {
     if (this.disposed) return;
     await this.warmShaders();
     if (this.disposed) return;
-    this.update(performance.now() / 1000, false);
-    this.renderer.render(this.scene, this.camera);
-    this.appearance.apply(this.model, 0);
+
+    // A draw initializes the programs used by shadows and transmission. Keep
+    // this frame small so the first visible frame only pays for the live view.
+    const renderer = this.renderer;
+    const { x: width, y: height } = renderer.getSize(this.drawingSize);
+    const pixelRatio = renderer.getPixelRatio();
+    renderer.setDrawingBufferSize(16, 16, 1);
+    try {
+      renderer.render(this.scene, this.camera);
+    } finally {
+      renderer.setDrawingBufferSize(width, height, pixelRatio);
+    }
   }
 
   setReduced(value: boolean) {
+    if (this.reduced === value) return;
     this.reduced = value;
+    this.updateShadowQuality();
   }
   setQuality(high: boolean) {
+    if (this.highQuality === high) return;
     this.highQuality = high;
     this.renderer.transmissionResolutionScale = high ? 0.5 : 0.25;
-    this.renderer.shadowMap.enabled = high;
-
+    this.updateShadowQuality();
     this.resize();
+  }
+  private updateShadowQuality() {
+    // Keep the shader variants resident when the preset changes. Low still
+    // updates shadows when the project pose changes.
+    this.renderer.shadowMap.autoUpdate = this.highQuality && !this.reduced;
+    this.renderer.shadowMap.needsUpdate = true;
   }
   private cellPosition(cell: ArchiveCell) {
     return new THREE.Vector3(
@@ -407,8 +389,11 @@ export class ArchiveScene {
     const w = this.container.clientWidth,
       h = this.container.clientHeight;
     if (!w || !h || this.disposed) return;
-    this.renderer.setPixelRatio(renderPixelRatio(w, h, devicePixelRatio, this.highQuality));
-    this.renderer.setSize(w, h);
+    const ratio = renderPixelRatio(w, h, devicePixelRatio, this.highQuality);
+    const size = this.renderer.getSize(this.drawingSize);
+    if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
+      this.renderer.setDrawingBufferSize(w, h, ratio);
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -416,52 +401,90 @@ export class ArchiveScene {
     const canvas = this.renderer.domElement;
     let lastPick = 0;
     let startX = 0, startY = 0;
+    let dragging = false;
     let projectClick: { id: string; x: number; y: number; time: number } | undefined;
 
-    const projectAtPointer = (event: MouseEvent) => {
-      if (!this.projectWall || this.projectWall.detail > .12) return null;
+    const hitAtPointer = (event: MouseEvent) => {
+      if (!this.projectWall) return null;
       const bounds = canvas.getBoundingClientRect();
       if (!bounds.width || !bounds.height) return null;
       this.cursor.set(2 * (event.clientX - bounds.left) / bounds.width - 1,
         1 - 2 * (event.clientY - bounds.top) / bounds.height);
       this.raycaster.setFromCamera(this.cursor, this.camera);
-      return this.projectWall.pick(this.raycaster.ray);
+      return this.projectWall.pickDetailed(this.raycaster.ray);
     };
 
     canvas.addEventListener('pointerdown', event => {
       startX = event.clientX;
       startY = event.clientY;
+      if (event.button === 0 && this.projectWall?.isInspecting()) {
+        dragging = true;
+        canvas.style.cursor = 'grabbing';
+        try { canvas.setPointerCapture(event.pointerId); } catch {}
+      }
     });
     canvas.addEventListener('pointermove', event => {
+      if (dragging && this.projectWall?.isInspecting()) {
+        this.projectWall.rotateBy(event.movementX, event.movementY);
+        this.onInvalidate?.();
+        return;
+      }
       const now = performance.now();
       if (now - lastPick < 30) return;
       lastPick = now;
-      const id = projectAtPointer(event);
-      canvas.style.cursor = id ? 'pointer' : 'default';
+      const bounds = canvas.getBoundingClientRect();
+      if (bounds.width && bounds.height && !this.reduced) {
+        const nx = (2 * (event.clientX - bounds.left) / bounds.width) - 1;
+        const ny = 1 - (2 * (event.clientY - bounds.top) / bounds.height);
+        this.projectWall?.setPointer(nx, ny);
+        this.onInvalidate?.();
+      }
+      if (this.projectWall?.isInspecting()) {
+        canvas.style.cursor = 'grab';
+        return;
+      }
+      const hit = hitAtPointer(event);
+      const id = hit?.id ?? null;
+      canvas.style.cursor = hit ? 'pointer' : 'default';
       if (id !== this.pickedProject) {
         this.pickedProject = id;
         this.onProjectHover?.(id);
       }
     });
     canvas.addEventListener('pointerup', event => {
+      if (dragging) {
+        dragging = false;
+        canvas.style.cursor = this.projectWall?.isInspecting() ? 'grab' : 'default';
+        return;
+      }
       if (event.button !== 0 || Math.hypot(event.clientX - startX, event.clientY - startY) > 6) return;
+      if (this.projectWall?.isInspecting()) return;
       // Selection can reframe this part of the array before the second click.
       if (projectClick && event.timeStamp - projectClick.time <= 550 &&
         Math.hypot(event.clientX - projectClick.x, event.clientY - projectClick.y) <= 8) return;
-      const id = projectAtPointer(event);
-      if (!id) return;
-      projectClick = { id, x: event.clientX, y: event.clientY, time: event.timeStamp };
-      this.onProjectSelect?.(id);
+      const hit = hitAtPointer(event);
+      if (!hit) return;
+      // Every click on the 3D archive wall emits a live radial ripple wave!
+      this.projectWall?.emitPulseAt(hit.cell);
+      this.onInvalidate?.();
+      if (!hit.id) return;
+      projectClick = { id: hit.id, x: event.clientX, y: event.clientY, time: event.timeStamp };
+      this.onProjectSelect?.(hit.id);
     });
+    canvas.addEventListener('pointercancel', () => { dragging = false; });
     canvas.addEventListener('dblclick', event => {
+      if (this.projectWall?.isInspecting()) return;
       if (!projectClick || event.timeStamp - projectClick.time > 550 ||
         Math.hypot(event.clientX - projectClick.x, event.clientY - projectClick.y) > 8) return;
       this.onProjectOpen?.(projectClick.id);
       projectClick = undefined;
     });
     canvas.addEventListener('pointerleave', () => {
+      dragging = false;
       canvas.style.cursor = 'default';
       this.pickedProject = null;
+      this.projectWall?.setPointer(0, 0);
+      this.onInvalidate?.();
       this.onProjectHover?.(null);
     });
   }
@@ -473,6 +496,10 @@ export class ArchiveScene {
     this.renderer.info.reset();
     if (render) this.renderer.render(this.scene, this.camera);
     return busy;
+  }
+
+  projectViewportBounds(id: string) {
+    return this.projectWall?.projectViewportBounds(id);
   }
 
   getStats() {

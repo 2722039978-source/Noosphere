@@ -161,11 +161,20 @@ jobs:
           $Version = (Get-Content -LiteralPath 'scripts/build-config/VERSION' -Raw).Trim()
           $PowerShell = (Get-Process -Id $PID).Path
           $PreviousArgs = @()
+          $PreviousVersion = $null
           if ($Version -eq '1.1.0') {
-            $Prior = Join-Path $env:RUNNER_TEMP 'Noosphere-1.0.2-windows-x64-setup.exe'
-            curl.exe --fail --location --retry 3 --silent --show-error --connect-timeout 30 --output $Prior 'https://github.com/2722039978-source/Noosphere/releases/download/v1.0.2/Noosphere-1.0.2-windows-x64-setup.exe'
+            $PreviousVersion = '1.0.2'
+            $PreviousHash = '8dbffcd6b4cb904f4921cb33b1b42b6f5fb43c23cb06863ccf75e0c66d395a4a'
+          } elseif ($Version -eq '1.2.0') {
+            $PreviousVersion = '1.1.0'
+            $PreviousHash = '7d3ece9e704477e21f4a685dc124af764ebff578db3921fdb860f8d20109074a'
+          }
+          if ($PreviousVersion) {
+            $PreviousName = "Noosphere-$PreviousVersion-windows-x64-setup.exe"
+            $Prior = Join-Path $env:RUNNER_TEMP $PreviousName
+            curl.exe --fail --location --retry 3 --silent --show-error --connect-timeout 30 --output $Prior "https://github.com/2722039978-source/Noosphere/releases/download/v$PreviousVersion/$PreviousName"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $PreviousArgs = @('-PreviousInstaller', $Prior, '-PreviousVersion', '1.0.2', '-PreviousSHA256', '8dbffcd6b4cb904f4921cb33b1b42b6f5fb43c23cb06863ccf75e0c66d395a4a')
+            $PreviousArgs = @('-PreviousInstaller', $Prior, '-PreviousVersion', $PreviousVersion, '-PreviousSHA256', $PreviousHash)
           }
           & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $PowerShell -NoProfile -File ./scripts/verify-installer.ps1 -Installer "artifacts/$Version/Noosphere-$Version-windows-x64-setup.exe" @PreviousArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -285,7 +294,7 @@ jobs:
           xvfb-run -a dbus-run-session -- sudo --preserve-env=DISPLAY,XAUTHORITY,DBUS_SESSION_BUS_ADDRESS \
             unshare --net -- "$node_path" scripts/verify-native-unix.mjs "artifacts/$version/$NOOSPHERE_BUILD_TARGET" \
             --linux-netns "$(id -u)" "$(id -g)"
-      - name: Install Debian packages and verify v1.0.2 upgrade under X11
+      - name: Install Debian packages and verify in-place upgrade under X11
         if: runner.os == 'Linux'
         run: bash scripts/verify-debian-upgrade.sh "artifacts/$(cat scripts/build-config/VERSION)/$NOOSPHERE_BUILD_TARGET"
       - name: Save and reload a synthetic model credential using Linux Secret Service

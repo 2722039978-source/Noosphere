@@ -1,18 +1,33 @@
 .ns-chat {
-  background: var(--bg-app);
-}
-
-.ns-chat-column {
-  container-type: inline-size;
+  background: transparent;
 }
 
 .ns-chat-rail {
-  width: min(720px, calc(100% - 2 * clamp(12px, 5cqi, 48px)));
+  width: min(760px, calc(100% - 2 * clamp(12px, 4%, 32px)));
   margin-inline: auto;
 }
 
+.ns-chat-view-header {
+  width: min(760px, calc(100% - 2 * clamp(12px, 4%, 32px)));
+  margin-inline: auto;
+  padding-inline: 0;
+}
+
+.ns-chat-stage[data-fresh='true'] {
+  flex: 0 1 auto;
+  margin-block-start: auto;
+}
+
+.ns-chat-stage[data-fresh='true'] + [data-workbench-composer] {
+  margin-block-end: auto;
+}
+
+.ns-chat-brief-rail {
+  padding-block: 14px;
+}
+
 .ns-chat-messages {
-  padding-block: 16px 24px;
+  padding-block: 22px 24px;
 }
 
 .ns-chat-status-strip {

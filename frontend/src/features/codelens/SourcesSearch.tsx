@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Braces, FolderTree, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CitationChip } from '@/components/workbench/CitationChip';
@@ -89,8 +90,8 @@ export function SourcesSearch({ scope, onAnalyze }: { scope: SourceScope; onAnal
     }
   }
 
-  return <section aria-labelledby="codelens-search-title" className="space-y-3 border-b border-border-soft pb-4">
-    <h2 id="codelens-search-title" className="text-view font-semibold">查找资料</h2>
+  return <section aria-labelledby="codelens-search-title" className="ns-card min-w-0 space-y-3 rounded-panel border border-border-seam p-4">
+    <h2 id="codelens-search-title" className="flex items-center gap-2 text-view font-semibold"><Search aria-hidden="true" className="size-4 text-optics-ink" />查找资料</h2>
     <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); search(); }}>
       <div className="grid min-w-0 flex-1 gap-1">
         <label htmlFor="project-source-search" className="text-label text-text-2">搜索符号或文件</label>
@@ -106,20 +107,23 @@ export function SourcesSearch({ scope, onAnalyze }: { scope: SourceScope; onAnal
     {text.data?.partial && <p role="status" className="text-label text-text-2">本次搜索只覆盖部分文件或已达到结果上限。</p>}
     {term && !pending && !hasResults && (!text.error || !!trace.data) && <p role="status" className="text-label text-text-2">没有找到匹配的资料。</p>}
     {hasResults && <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,.75fr)_minmax(0,1.25fr)]">
-      {tree.length > 0 && <section aria-labelledby="source-tree-title" className="min-w-0 self-start rounded-panel border border-border-soft bg-bg-panel p-3">
-        <h3 id="source-tree-title" className="mb-2 text-ui font-semibold">搜索结果文件树</h3>
+      {tree.length > 0 && <section aria-labelledby="source-tree-title" className="ns-well min-w-0 self-start rounded-panel border border-border-seam p-3">
+        <h3 id="source-tree-title" className="mb-2 flex items-center gap-2 text-ui font-semibold"><FolderTree aria-hidden="true" className="size-4 text-text-2" />搜索结果文件树</h3>
         <SourceFileTree key={term} nodes={tree} onOpen={onOpen} />
       </section>}
       {(symbols.length > 0 || hits.length > 0) && <div className="min-w-0 space-y-4">
-        {symbols.length > 0 && <section aria-labelledby="source-symbols-title" className="space-y-1">
-          <h3 id="source-symbols-title" className="text-ui font-semibold">符号</h3>
+        {symbols.length > 0 && <section aria-labelledby="source-symbols-title" className="ns-shell min-w-0 space-y-1 rounded-panel border border-border-seam px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 id="source-symbols-title" className="flex items-center gap-2 text-ui font-semibold"><Braces aria-hidden="true" className="size-4 text-optics-ink" />符号</h3>
+            <span className="font-mono tabular-nums text-label text-text-3" aria-label={symbols.length + ' 个符号'}>{symbols.length}</span>
+          </div>
           <ul className="divide-y divide-border-soft">
             {symbols.map(hit => <li key={JSON.stringify([hit.file, hit.start_line, hit.symbol])} className="flex flex-wrap items-baseline gap-2 py-2 text-label">
               <strong className="min-w-0 break-all font-medium">{hit.symbol}</strong><SourceLink hit={hit} onOpen={onOpen} />
             </li>)}
           </ul>
         </section>}
-        {hits.length > 0 && <section aria-labelledby="source-hits-title" className="space-y-2">
+        {hits.length > 0 && <section aria-labelledby="source-hits-title" className="ns-shell min-w-0 space-y-2 rounded-panel border border-border-seam px-3 py-2">
           <h3 id="source-hits-title" className="text-ui font-semibold">内容匹配</h3>
           {hits.length > 3 && <Input aria-label="筛选当前搜索结果" value={filter} onChange={event => setFilter(event.target.value)} placeholder="筛选文件名或代码片段" />}
           {needle && <p role="status" className="text-label text-text-3">显示 <code>{visibleHits.length} / {hits.length}</code> 条</p>}
@@ -127,7 +131,7 @@ export function SourcesSearch({ scope, onAnalyze }: { scope: SourceScope; onAnal
             {visibleHits.map((hit, index) => <li key={JSON.stringify([hit.file, hit.start_line, index])} className="min-w-0 py-2">
               <details className="text-label">
                 <summary className="w-fit max-w-full cursor-pointer break-all rounded-control py-1 font-mono">{hit.file}:{hit.start_line}</summary>
-                {hit.excerpt && <pre className="my-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-border-soft bg-bg-panel p-2 font-mono">{hit.excerpt}</pre>}
+                {hit.excerpt && <pre className="ns-well my-2 max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-control border border-border-seam p-2 font-mono">{hit.excerpt}</pre>}
                 <div className="flex flex-wrap items-center gap-2 py-1"><SourceLink hit={hit} onOpen={onOpen} />
                   <Button type="button" size="sm" variant="ghost" onClick={() => onAnalyze(hit.file)}>在文件分析中打开</Button></div>
               </details>
