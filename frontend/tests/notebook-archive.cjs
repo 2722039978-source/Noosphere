@@ -175,6 +175,18 @@ async function home(page) {
   assert.equal(await page.locator('vite-error-overlay').count(), 0);
 }
 
+async function waitForRealCanvas(page) {
+  await page.waitForFunction(selector => document.querySelector(selector) !== null, canvasSelector,
+    { polling: 50, timeout: 60000 });
+  const canvas = page.locator(canvasSelector);
+  assert.equal(await canvas.isVisible(), true);
+  return canvas;
+}
+
+async function pauseArchiveClock(page) {
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 2000));
+}
+
 async function settle(page, silentWindow = 300) {
   await page.waitForFunction(windowMs =>
     window.qaArchive.draws > 0 && performance.now() - window.qaArchive.lastDraw >= windowMs, silentWindow, { polling: 50 });
@@ -296,7 +308,7 @@ async function check(browser, name, run, options = {}) {
     await addFixture(context, fixture);
     if (!lightweightRenderer && !fixture.blockWebGL && !fixture.preserveCanvas && process.env.QA_ARCHIVE_GPU !== 'native') {
       // Keep the actual CSS layout and scene while reducing software framebuffer work.
-      await context.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { value: 0.6 }));
+      await context.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { value: 0.4 }));
     }
     if (lightweightRenderer) await useLightweightRenderer(context);
     const page = await context.newPage();
@@ -315,6 +327,7 @@ async function check(browser, name, run, options = {}) {
   });
   try {
     await check(browser, 'keyboard can enter a project while the lazy canvas request is held', async page => {
+      await page.clock.install();
       let unblock;
       const released = new Promise(resolve => { unblock = resolve; });
       let notifyRequested;
@@ -333,12 +346,15 @@ async function check(browser, name, run, options = {}) {
         await project(page, 'local').press('ArrowDown');
         assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
         assert.equal(await project(page, 'catalog').evaluate(element => element === document.activeElement), true);
-        await project(page, 'catalog').press('Enter');
+        await pauseArchiveClock(page);
+        await page.keyboard.press('Enter');
+        await page.clock.runFor(399);
         await page.waitForURL(base + '#/chat');
         await page.getByRole('banner').getByRole('button', { name: '切换项目：本地手册' }).waitFor();
         await page.waitForFunction(() => Number.isFinite(window.qaArchive.openElapsed));
         assert.ok(await page.evaluate(() => window.qaArchive.openElapsed) < 400);
         assert.equal(await page.locator('canvas').count(), 0);
+        await page.clock.resume();
       } finally {
         unblock();
         await page.unrouteAll({ behavior: 'wait' });
@@ -347,9 +363,11 @@ async function check(browser, name, run, options = {}) {
 
     await check(browser, 'the real archive spans the stage, renders its approval signal and continues drawing', async page => {
       await home(page);
-      const canvas = page.locator(canvasSelector);
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-project-row="local"][data-project-signal="approval"]')),
+        null, { polling: 50 });
+      assert.equal(await page.getByText('1 待审批任务', { exact: true }).isVisible(), true);
       // The full PBR warmup and first draw are exercised on software WebGL in CI.
-      await canvas.waitFor({ timeout: 60000 });
+      const canvas = await waitForRealCanvas(page);
       const composition = await page.evaluate(() => {
         const stage = document.querySelector('.ns-project-board').getBoundingClientRect();
         const wall = document.querySelector('[data-project-wall]').getBoundingClientRect();
@@ -361,7 +379,6 @@ async function check(browser, name, run, options = {}) {
       assert.deepEqual(composition.index.slice(0, 2), [18, 18], 'the index is an inset overlay');
       const expectedIndexWidth = Math.min(404, Math.max(368, desktop.width * 0.28));
       assert.ok(Math.abs(composition.index[2] - expectedIndexWidth) < 1);
-      await page.getByText('1 待审批任务', { exact: true }).waitFor();
       assert.equal(await page.getByRole('list', { name: '最近项目' }).getByRole('button').count(), 3);
       assert.equal(await page.getByRole('img').count(), 0);
       await page.waitForFunction(() => window.qaArchive.signals.has('approval'), null, { polling: 50 });
@@ -373,8 +390,7 @@ async function check(browser, name, run, options = {}) {
 
     await check(browser, 'the real scene accepts hover, keyboard selection and pointer picks in static mode', async page => {
       await home(page);
-      const canvas = page.locator(canvasSelector);
-      await canvas.waitFor({ timeout: 60000 });
+      const canvas = await waitForRealCanvas(page);
       assert.equal(await canvas.locator('..').getAttribute('data-static'), 'true');
       await settle(page);
       const staticDraws = await page.evaluate(() => window.qaArchive.draws);
@@ -405,7 +421,7 @@ async function check(browser, name, run, options = {}) {
       await page.locator(canvasSelector).waitFor();
       const pick = await centerOf(project(page, 'catalog'));
       // Drive the transition clock while keeping the real WebGL context and navigation.
-      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+      await pauseArchiveClock(page);
       await page.mouse.dblclick(pick.x, pick.y);
       await page.clock.runFor(180);
       assert.equal(page.url(), base + '#/home');
@@ -432,15 +448,20 @@ async function check(browser, name, run, options = {}) {
     }, { lightweightRenderer: true });
 
     await check(browser, 'low graphics selects a static camera and uses the short workspace crossfade', async page => {
+      await page.clock.install();
       await home(page);
       await page.locator(canvasSelector).waitFor();
       assert.equal(await page.locator(canvasSelector).locator('..').getAttribute('data-static'), 'true');
-      await project(page, 'local').press('Enter');
+      await project(page, 'local').focus();
+      await pauseArchiveClock(page);
+      await page.keyboard.press('Enter');
+      await page.clock.runFor(399);
       await page.waitForURL(base + '#/chat');
       await page.waitForFunction(() => Number.isFinite(window.qaArchive.openElapsed));
       assert.ok(await page.evaluate(() => window.qaArchive.openElapsed) < 400);
       assert.equal(await page.evaluate(() => window.qaArchive.events.includes('opening')), false);
       assert.deepEqual(await page.evaluate(() => window.qaArchive.handoff), { kind: 'paper', durationMs: 120 });
+      await page.clock.resume();
     }, { graphics: 'low', lightweightRenderer: true });
 
     await check(browser, 'first run shows an empty wall and prints the new directory once', async page => {

@@ -44,7 +44,7 @@ async function verifyDesktop(browser) {
   const context = await setup(browser, { width: 1280, height: 800 }, { boot: false, graphics: 'low' }, 'system');
   try {
     if (process.env.QA_ARCHIVE_GPU !== 'native') {
-      await context.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { value: 0.6 }));
+      await context.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { value: 0.4 }));
     }
     const page = await context.newPage();
     await setOsTheme(page, 'light');
