@@ -89,7 +89,7 @@ async function verifyArchivePreview(browser) {
     await page.waitForFunction(() => document.activeElement?.hasAttribute('data-inspector-heading'), null, { polling: 50 });
     await page.keyboard.press('Escape');
     await inspector.waitFor({ state: 'detached' });
-    assert.equal(await inspectorTrigger.evaluate(element => element === document.activeElement), true);
+    await inspectorTrigger.and(page.locator(':focus')).waitFor();
 
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '资料', exact: true }).press('Enter');
     await page.waitForURL(base + '#/chat/sources');

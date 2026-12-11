@@ -89,7 +89,7 @@ function readEntrance(heading) {
     const analysisPath = page.getByRole('textbox', { name: '分析文件路径', exact: true });
     await analysisPath.waitFor();
     assert.equal(await analysisPath.inputValue(), 'src/main.ts');
-    assert.equal(await analysisPath.evaluate(input => document.activeElement === input), true);
+    await analysisPath.and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: '分析', exact: true }).click();
     const structure = page.getByRole('list', { name: '文件结构', exact: true });
     await structure.getByText('connectKnowledge', { exact: true }).waitFor();
@@ -126,7 +126,7 @@ function readEntrance(heading) {
     await page.screenshot({ animations: 'disabled', path: path.join(output, 'gateway-form.png') });
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.equal(await manual.evaluate(button => document.activeElement === button), true);
+    await manual.and(page.locator(':focus')).waitFor();
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const reduced = await readEntrance(apiHeading);

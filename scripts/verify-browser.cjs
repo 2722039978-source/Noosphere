@@ -12,6 +12,7 @@ async function main() {
   await vite.listen();
   try {
     const { port } = vite.httpServer.address();
+    const failed = [];
     for (const script of ['tests/notebook-tasks-ui.cjs', 'tests/notebook-runtime-status.cjs', 'tests/notebook-model-space.cjs', 'tests/notebook-archive.cjs', 'tests/model-selection-ui.cjs', 'tests/local-model-switch-ui.cjs', 'tests/model-library-ui.cjs', 'tests/model-check-ui.cjs', 'tests/project-knowledge.cjs', '../scripts/agent-delivery-ui.cjs',
       'tests/chat-glass-ui.cjs', 'tests/refinement-ui.cjs', 'tests/modelops-navigation.cjs', 'tests/glass-contrast.cjs',
       'tests/window-drawers.cjs', 'tests/workbench-preferences.cjs', 'tests/archive-theme-ui.cjs',
@@ -26,8 +27,9 @@ async function main() {
         child.once('error', reject);
         child.once('exit', (status, signal) => signal ? reject(Error(signal)) : resolve(status));
       });
-      if (code !== 0) throw Error(`${script} exited with ${code}`);
+      if (code !== 0) failed.push(`${script} exited with ${code}`);
     }
+    if (failed.length) throw Error(failed.join('\n'));
   } finally {
     await vite.close();
   }
