@@ -163,6 +163,27 @@ func inactive(m Memory, ws workspaces.Workspace) string {
 	}
 	return ""
 }
+// projectCount matches the archive badge, which includes inactive memories.
+// Only the full list needs to re-read source files and verify their hashes.
+func (s *Service) projectCount(wsID string) (map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.eng == nil {
+		return nil, fmt.Errorf("记忆引擎不可用")
+	}
+	ws, err := s.manager.Workspace(wsID)
+	if err != nil {
+		return nil, err
+	}
+	count := 0
+	for _, m := range s.records(wsID) {
+		if m.Source.ProjectPath == ws.ProjectPath {
+			count++
+		}
+	}
+	return map[string]any{"workspace_id": ws.ID, "project_path": ws.ProjectPath, "count": count}, nil
+}
+
 func (s *Service) List(wsID string) ([]Memory, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -501,6 +522,11 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 		return nil
 	}
 	mux.HandleFunc("GET /api/workspaces/{id}/knowledge", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("count_only") == "true" {
+			count, err := s.projectCount(r.PathValue("id"))
+			respond(w, count, err)
+			return
+		}
 		items, err := s.List(r.PathValue("id"))
 		respond(w, map[string]any{"memories": items}, err)
 	})

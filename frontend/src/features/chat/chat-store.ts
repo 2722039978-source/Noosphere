@@ -75,6 +75,13 @@ interface ChatState {
 const sessionLists = new WeakMap<ChatSession[], ChatSession[]>();
 export const selectSessionList = (state: Pick<ChatState, 'sessions'>) => sessionLists.get(state.sessions) ?? state.sessions;
 
+export function selectStreamMessage(state: Pick<ChatState, 'sessions'>, sessionId: string, messageId: string) {
+  const messages = state.sessions.find(session => session.id === sessionId)?.messages;
+  if (!messages) return;
+  const last = messages[messages.length - 1];
+  return last?.id === messageId ? last : messages.find(message => message.id === messageId);
+}
+
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 let selectionEpoch = 0;
 
@@ -234,7 +241,7 @@ export const useChatStore = create<ChatState>()(
           const result = await api.getModelSelection(workspaceId, sessionId);
           if (epoch !== selectionEpoch) return false;
           if (result.workspace_id !== workspaceId || result.session_id !== sessionId || (result.bound && !result.model_id)) throw new Error('模型绑定响应不完整，请重试。');
-          if (result.bound) {
+          if (result.bound && get().sessions.some(s => s.id === sessionId && sessionWorkspaceId(s) === workspaceId && s.modelId !== result.model_id)) {
             set(st => ({ sessions: st.sessions.map(s => s.id === sessionId && sessionWorkspaceId(s) === workspaceId ? { ...s, modelId: result.model_id } : s) }));
             await flushChatPersistence();
           }
@@ -315,16 +322,25 @@ export const useChatStore = create<ChatState>()(
           }),
         })),
 
-      clearStreamingFlags: () =>
-        set((st) => ({
-          sessions: st.sessions.map((s) => ({
-            ...s,
-            messages: s.messages.map((m) =>
-              m.streaming && m.agentEngine === 2 && m.agentRunId ? { ...m, streaming: false, status: "completed", error: undefined } :
-              m.streaming ? { ...m, streaming: false, status: "interrupted", error: "上次生成已中断" } : m
-            ),
-          })),
-        })),
+      clearStreamingFlags: () => {
+        // IndexedDB compares session references. Keep settled history untouched on startup.
+        const current = get().sessions;
+        let restored: ChatSession[] | undefined;
+        current.forEach((session, index) => {
+          if (!session.messages.some(message => message.streaming)) return;
+          restored ??= current.slice();
+          restored[index] = {
+            ...session,
+            messages: session.messages.map(message => {
+              if (!message.streaming) return message;
+              return message.agentEngine === 2 && message.agentRunId
+                ? { ...message, streaming: false, status: 'completed', error: undefined }
+                : { ...message, streaming: false, status: 'interrupted', error: '上次生成已中断' };
+            }),
+          };
+        });
+        if (restored) set({ sessions: restored });
+      },
     }),
     {
       name: "noosphere-chat-v1",

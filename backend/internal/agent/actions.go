@@ -175,6 +175,36 @@ func (s *Actions) Close() {
 	s.mu.Unlock()
 	s.workers.Wait()
 }
+// PendingCounts summarizes a single task page without reading proposal payloads
+// over IPC or running the review checks required by the full actions view.
+func (s *Actions) PendingCounts(workspaceID string, runs []workspaces.Run) map[string]map[string]int {
+	page := make(map[string]*workspaces.RunProject, len(runs))
+	for _, r := range runs {
+		if r.WorkspaceID == workspaceID && r.Kind == "agent" {
+			page[r.ID] = r.Project
+		}
+	}
+	counts := make(map[string]map[string]int)
+	if len(page) == 0 {
+		return counts
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.items {
+		if a.WorkspaceID != workspaceID || a.Status != "pending" || a.RestoredHistory {
+			continue
+		}
+		if project, ok := page[a.RunID]; !ok || (project != nil && project.Path != a.Root) {
+			continue
+		}
+		if counts[a.RunID] == nil {
+			counts[a.RunID] = make(map[string]int)
+		}
+		counts[a.RunID][a.Root]++
+	}
+	return counts
+}
+
 func (s *Actions) List(workspaceID, runID string) []Action {
 	s.mu.Lock()
 	defer s.mu.Unlock()

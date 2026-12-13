@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the canonical build version. Overridden by -ldflags at build time.
-var Version = "1.2.0" // canonical source: scripts/build-config/VERSION
+var Version = "1.3.0" // canonical source: scripts/build-config/VERSION
 
 func main() {
 	ownedprocess.RunSupervisor()

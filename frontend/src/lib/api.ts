@@ -404,6 +404,9 @@ export const api = {
   listAgentActions: (workspaceId:string,runId:string) => invoke<{actions:AgentAction[]}>('list_agent_actions',{workspaceId,runId}),
   decideAgentAction: (workspaceId:string,id:string,decision:string) => invoke<AgentAction>('decide_agent_action',{workspaceId,id,decision}),
   listKnowledge: (workspaceId: string) => invoke<{ memories: KnowledgeMemory[] }>('list_knowledge', { workspaceId }),
+  countKnowledge: (workspaceId: string) => invoke<
+    { workspace_id: string; project_path: string; count: number } | { memories: KnowledgeMemory[] }
+  >('list_knowledge', { workspaceId, countOnly: true }),
   saveKnowledge: (workspaceId: string, memory: Partial<KnowledgeMemory> & Pick<KnowledgeMemory, 'content' | 'category' | 'source'> & { expected_project_path?: string }) => invoke<KnowledgeMemory>('save_knowledge', { workspaceId, memory }),
   suggestKnowledgeRevision: (workspaceId: string, memoryId: string, input: KnowledgeRevisionScope & { instruction: string; session_id?: string; model_id?: string }) => invoke<KnowledgeRevisionProposal>('suggest_knowledge_revision', { workspaceId, memoryId, input }),
   deleteKnowledge: (workspaceId: string, memoryId: string, input: KnowledgeRevisionScope) => invoke<{ deleted: boolean }>('delete_knowledge', { workspaceId, memoryId, input }),
@@ -415,7 +418,7 @@ export const api = {
   revealProjectFolder: (path: string) => invoke<void>('reveal_project_folder', { path }),
   openProjectWorkspace: (path: string) => invoke<Workspace>('open_project_workspace', { path }),
   saveWorkspace: (workspace: Partial<Workspace> & Pick<Workspace, 'name' | 'project_path' | 'default_model_id'>) => invoke<Workspace>('save_workspace', { workspace }),
-  listWorkspaceRuns: (workspaceId: string, tasksOnly = false) => invoke<{ runs: WorkspaceRun[] }>('list_workspace_runs', { workspaceId, tasksOnly }),
+  listWorkspaceRuns: (workspaceId: string, tasksOnly = false) => invoke<{ runs: WorkspaceRun[]; pending_approvals?: Record<string, Record<string, number>> }>('list_workspace_runs', { workspaceId, tasksOnly }),
   submitWorkspaceRun: (workspaceId: string, kind: WorkspaceRun['kind'], title: string, input: unknown) => invoke<WorkspaceRun>('submit_workspace_run', { workspaceId, kind, title, input }),
   getWorkspaceRun: (id: string) => invoke<WorkspaceRun>('get_workspace_run', { id }),
   getRunEvents: (id: string, after = 0) => invoke<{ events: RunEvent[] }>('get_run_events', { id, after }),

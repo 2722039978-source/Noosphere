@@ -23,20 +23,28 @@ pub async fn add_model(model: ModelConfig) -> Result<Value, ApiError> {
     }).await
 }
 
+// Legacy configurations can use the model's display name as the ID. Preserve
+// the entire ID as one Go ServeMux path segment, including literal % escapes.
+fn model_path(id: &str) -> Result<String, ApiError> {
+    if id.trim().is_empty() || matches!(id, "." | "..") || id.chars().any(char::is_control) {
+        return Err(ApiError::new("无效的模型标识"));
+    }
+    let mut url = reqwest::Url::parse("http://127.0.0.1/api/gateway/models")
+        .expect("static model path");
+    url.path_segments_mut().expect("static HTTP base").push(id);
+    Ok(url.path().to_owned())
+}
+
 #[tauri::command]
 pub async fn delete_model(id: String) -> Result<Value, ApiError> {
-    crate::commands::services::blocking(move || {
-        api_delete(&format!("/api/gateway/models/{id}"))
-    }).await
+    crate::commands::services::blocking(move || api_delete(&model_path(&id)?)).await
 }
 
 #[tauri::command]
 pub async fn test_model(id: String) -> Result<ModelDiagnostic, ApiError> {
     tauri::async_runtime::spawn_blocking(move || {
-        if id.is_empty() || id.contains('/') || id.contains('?') || id.contains('#') {
-            return Err(ApiError::new("无效的模型标识"));
-        }
-        model_diagnostic(&api_post_response(&format!("/api/gateway/models/{id}/test"), "{}")?)
+        let path = model_path(&id)?;
+        model_diagnostic(&api_post_response(&format!("{path}/test"), "{}")?)
     })
     .await
     .map_err(|error| ApiError::new(error.to_string()))?
@@ -77,6 +85,22 @@ fn model_diagnostic(body: &str) -> Result<ModelDiagnostic, ApiError> {
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn model_operations_address_exactly_one_id() {
+        assert_eq!(model_path("model-a").unwrap(), "/api/gateway/models/model-a");
+        assert_eq!(
+            model_path("org/model #1?%2F").unwrap(),
+            "/api/gateway/models/org%2Fmodel%20%231%3F%252F"
+        );
+        assert_eq!(
+            model_path("a\\b").unwrap(),
+            "/api/gateway/models/a%5Cb"
+        );
+        for id in ["", " ", ".", "..", "model\nid"] {
+            assert!(model_path(id).is_err(), "{id:?}");
+        }
+    }
 
     #[test]
     fn domain_error_in_successful_diagnostic_preserves_the_envelope() {

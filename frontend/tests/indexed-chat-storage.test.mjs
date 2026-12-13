@@ -77,3 +77,37 @@ test('a newer snapshot during commit is not lost by the earlier completion',asyn
  f.storage.setItem('noosphere-chat-v1',{state:newer,version:0});assert.equal(await first,true);
  assert.deepEqual((await createIndexedChatStorage(f.options).getItem('noosphere-chat-v1')).state,newer);
 });
+
+test('a synchronous clone failure after a queued delete rolls back the entire session transaction', async () => {
+  const f = fixture(null);
+  await f.storage.getItem('noosphere-chat-v1');
+  f.storage.setItem('noosphere-chat-v1', {state:sample, version:0});
+  assert.equal(await f.storage.flush(), true);
+  const next = { sessions:[{ ...sample.sessions[0], id:'two', invalid: () => {} }], activeId:'two' };
+  f.storage.setItem('noosphere-chat-v1', {state:next, version:0});
+  assert.equal(await f.storage.flush(), false);
+  assert.equal(f.storage.isDirty(), true);
+  assert.deepEqual((await createIndexedChatStorage(f.options).getItem('noosphere-chat-v1')).state, sample);
+  delete next.sessions[0].invalid;
+  f.storage.setItem('noosphere-chat-v1', {state:next, version:0});
+  assert.equal(await f.storage.flush(), true);
+  assert.deepEqual((await createIndexedChatStorage(f.options).getItem('noosphere-chat-v1')).state, next);
+});
+
+test('title migration writes only the normalized session and is clean on the next startup', async () => {
+  const f = fixture(null);
+  const question = 'A previously truncated long question from a legacy workspace';
+  const state = structuredClone(sample);
+  state.sessions[0].messages[0].content = question;
+  state.sessions[0].title = question.slice(0, 24);
+  await f.storage.getItem('noosphere-chat-v1');
+  f.storage.setItem('noosphere-chat-v1', {state, version:0});
+  assert.equal(await f.storage.flush(), true);
+  const migrated = createIndexedChatStorage(f.options);
+  assert.equal((await migrated.getItem('noosphere-chat-v1')).state.sessions[0].title, question);
+  assert.equal(migrated.isDirty(), true);
+  assert.equal(await migrated.flush(), true);
+  const reopened = createIndexedChatStorage(f.options);
+  assert.equal((await reopened.getItem('noosphere-chat-v1')).state.sessions[0].title, question);
+  assert.equal(reopened.isDirty(), false);
+});

@@ -123,10 +123,15 @@ test_*.py
 !/frontend/tests/model-task-navigation.test.mjs
 !/frontend/tests/composer-tokens.test.mjs
 !/frontend/tests/render-budget.test.mjs
+!/frontend/tests/archive-geometry.test.mjs
 *.spec.*
 /scripts/test-*
 /scripts/verify-t11-t12.cjs
 backend/python/codelens/requirements-dev.txt
+!/backend/internal/nebula/engine/idle_test.go
+!/backend/internal/nebula/engine/vector/index_test.go
+!/backend/internal/agent/pending_counts_test.go
+!/backend/internal/knowledge/count_test.go
 !/backend/internal/evalrunner/public_validation_test.go
 !/backend/internal/gateway/public_selection_test.go
 !/backend/internal/modelstore/public_versions_test.go

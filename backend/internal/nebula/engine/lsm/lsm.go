@@ -138,20 +138,34 @@ func (l *LSM) Stats() Stats {
 // older versions. The engine uses this on Open to rebuild the BM25 index —
 // yielding stale SSTable versions would resurrect deleted memories.
 func (l *LSM) ForEach(fn func(key, value []byte) bool) {
+	l.ForEachPrefix(nil, fn)
+}
+
+// ForEachPrefix narrows each sorted index before reading any SSTable values.
+// A nil or empty prefix covers the entire store.
+func (l *LSM) ForEachPrefix(prefix []byte, fn func(key, value []byte) bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
 	seen := make(map[string]bool)
-	l.mem.ForEach(func(k, v []byte) bool {
+	if !l.mem.forEachPrefix(prefix, func(k, v []byte) bool {
 		seen[string(k)] = true // memtable entry (incl. tombstone) masks all SSTables
 		if len(v) == 1 && v[0] == 0x00 {
 			return true
 		}
 		return fn(k, v)
-	})
+	}) {
+		return
+	}
 	for i := len(l.sstables) - 1; i >= 0; i-- {
 		sst := l.sstables[i]
-		for _, e := range sst.index {
+		start := sort.Search(len(sst.index), func(j int) bool {
+			return bytes.Compare(sst.index[j].key, prefix) >= 0
+		})
+		for _, e := range sst.index[start:] {
+			if !bytes.HasPrefix(e.key, prefix) {
+				break
+			}
 			if seen[string(e.key)] {
 				continue
 			}

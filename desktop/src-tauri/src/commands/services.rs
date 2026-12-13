@@ -99,24 +99,31 @@ mod bridge_tests {
 }
 
 #[tauri::command]
-pub fn start_backend(
+pub async fn start_backend(
     app: tauri::AppHandle,
-    state: State<ServiceState>,
+    state: State<'_, ServiceState>,
 ) -> Result<StartBackendResponse, ApiError> {
-    // A missing resource may have been restored since the initial launch.
-    state.initialize(crate::runtime::RuntimePaths::from_app(&app));
-    let status = state.request_start().map_err(ApiError::new)?;
-    Ok(StartBackendResponse { status })
+    let state = state.inner().clone();
+    blocking(move || {
+        // A missing resource may have been restored since the initial launch.
+        state.initialize(crate::runtime::RuntimePaths::from_app(&app));
+        let status = state.request_start().map_err(ApiError::new)?;
+        Ok(StartBackendResponse { status })
+    }).await
 }
 
 #[tauri::command]
-pub async fn check_health() -> Result<HealthResponse, ApiError> {
-    crate::commands::services::blocking(move || {
+pub async fn check_health(state: State<'_, ServiceState>) -> Result<HealthResponse, ApiError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        state.wait_for_initial_start();
         api_get("/health")
     }).await
 }
 
 #[tauri::command]
-pub fn get_backend_status(state: State<ServiceState>) -> Result<BackendStatus, ApiError> {
-    Ok(state.status())
+pub async fn get_backend_status(state: State<'_, ServiceState>) -> Result<BackendStatus, ApiError> {
+    // The supervisor can hold its lifecycle lock through a health probe.
+    let state = state.inner().clone();
+    blocking(move || Ok(state.status())).await
 }

@@ -63,7 +63,7 @@ export function ArchiveSpecimen() {
           }}>{label}</Button>)}
       </div>
     </div>
-    <div className="dark grid overflow-hidden rounded-panel border border-border-soft bg-bg-app text-text-1 min-[700px]:grid-cols-[16rem_minmax(0,1fr)]"
+    <div className="dark ns-paper grid overflow-hidden rounded-panel border border-border-soft bg-bg-app text-text-1 min-[700px]:grid-cols-[16rem_minmax(0,1fr)]"
       data-design-archive-view={variant} data-archive-theme="dark">
       <div className="min-w-0 bg-bg-panel p-4 min-[700px]:border-r min-[700px]:border-border-soft">
         <h3 className="mb-3 text-ui font-semibold">项目</h3>

@@ -49,6 +49,10 @@ func decode(w http.ResponseWriter, r *http.Request, value any) error {
 }
 
 func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
+	m.RegisterRoutesWithApprovals(mux, nil)
+}
+
+func (m *Manager) RegisterRoutesWithApprovals(mux *http.ServeMux, pending func(string, []Run) map[string]map[string]int) {
 	m.registerAttachmentRoutes(mux)
 	mux.HandleFunc("GET /api/workspaces", func(w http.ResponseWriter, r *http.Request) {
 		items, e := m.Workspaces()
@@ -103,6 +107,10 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
 			return
 		}
 		reply := map[string]any{"runs": items}
+		// runsPage has released the manager lock before we read the journal.
+		if pending != nil && q.Get("tasks_only") == "true" {
+			reply["pending_approvals"] = pending(r.PathValue("id"), items)
+		}
 		if next != "" && (q.Has("limit") || q.Has("cursor")) {
 			reply["next_cursor"] = next
 		}

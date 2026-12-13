@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ArrowDown, ArrowUpRight } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useBackend } from "@/hooks/useBackend";
-import { useChatStore, useChatPersistence } from "./chat-store";
+import { selectSessionList, useChatStore, useChatPersistence } from "./chat-store";
 import { cancelGeneration, sendChat, useGenerationStore } from "./chat-runtime";
 import { ChatInput, type ChatSubmitOptions } from "./ChatInput";
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,8 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const { models, modelsReady, modelsError, loadModels, health, deepSeekOCRAvailable } = useBackend();
   const location = useLocation();
   const navigate = useNavigate();
-  const allSessions = useChatStore((state) => state.sessions);
+  // MessageBubble subscribes to partial tokens. Keep the composer and history stable between batches.
+  const allSessions = useChatStore(selectSessionList);
   const workspaceId = useWorkspaceStore(state => state.activeId);
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
   const project = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId));

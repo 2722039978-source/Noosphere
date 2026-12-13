@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -332,4 +332,105 @@ test('normal chat stores thinking separately and never sends it back in later pr
   assert.deepEqual(second[1].find(message => message.role === 'assistant'), { role: 'assistant', content: '最终回复' });
   assert.ok(!JSON.stringify(second[1]).includes('内部思考'));
   second[2].onmessage({ done: true, content: '第二次回复' });
+});
+
+test('rehydration only writes interrupted sessions, and an unchanged model binding does not rewrite history', async t => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const store = runtime.useChatStore.getState();
+  const id = store.newSession();
+  await store.setModel('current');
+  for (const [key, extras] of [['partial', {}], ['registered', { agentEngine: 2, agentRunId: 'registered' }]]) {
+    store.appendMessage(id, { id: key, role: 'assistant', content: '', streaming: true, createdAt: 1, ...extras });
+  }
+  await runtime.flushChatPersistence();
+  const puts = [];
+  const put = IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype, 'put', function (...args) {
+    if (this.name === 'sessions') puts.push(args[0].id);
+    return put.apply(this, args);
+  });
+  const restore = async () => {
+    await runtime.useChatStore.persist.rehydrate();
+    assert.equal(await runtime.flushChatPersistence(), true);
+    const session = runtime.useChatStore.getState().sessions.find(s => s.id === id);
+    assert.deepEqual(session.messages.map(m => [m.streaming, m.status]), [[false, 'interrupted'], [false, 'completed']]);
+  };
+  await restore();
+  assert.deepEqual(puts, [id]);
+  puts.length = 0;
+  await restore();
+  assert.deepEqual(puts, []);
+  t.mock.method(globalThis.__workspaceChatApi, 'getModelSelection', async () =>
+    ({ workspace_id: 'alpha', session_id: id, model_id: 'current', bound: true }));
+  assert.equal(await store.syncModel(id), true);
+  await runtime.flushChatPersistence();
+  assert.deepEqual(puts, []);
+});
+
+test('rebinding a project during context preparation stops the old request before the model sees it', async () => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const id = runtime.useChatStore.getState().newSession();
+  const before = requests.length;
+  const { workspaces } = runtime.useWorkspaceStore.getState();
+  try {
+    assert.equal(runtime.sendChat(id, 'check origin'), true);
+    runtime.useWorkspaceStore.setState({ workspaces: workspaces.map(ws => ws.id === 'alpha' ?
+      { ...ws, project_path: 'C:/new', project_binding_id: 'new-binding' } : ws) });
+    resolveSearch({ workspace_id: 'alpha', project_id: 'project-alpha', context: 'OLD', mode: 'lexical', warnings: [], citations: [] });
+    await tick();
+    assert.equal(requests.length, before);
+    const message = runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.at(-1);
+    assert.equal(message.status, 'failed');
+    assert.match(message.error, /项目绑定/);
+  } finally {
+    await runtime.cancelGeneration();
+    runtime.useWorkspaceStore.setState({ workspaces });
+  }
+});
+
+test('reindexing the same project drops stale retrieval evidence while preserving the question', async () => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const id = runtime.useChatStore.getState().newSession();
+  const { workspaces } = runtime.useWorkspaceStore.getState();
+  try {
+    assert.equal(runtime.sendChat(id, 'check latest'), true);
+    runtime.useWorkspaceStore.setState({ workspaces: workspaces.map(ws => ws.id === 'alpha' ?
+      { ...ws, project_id: 'new-index' } : ws) });
+    resolveSearch({ workspace_id: 'alpha', project_id: 'project-alpha', context: 'STALE', mode: 'lexical', warnings: [],
+      citations: [{ id: 'R1', kind: 'code', title: 'old', excerpt: 'STALE', workspace_id: 'alpha', project_id: 'project-alpha' }] });
+    await tick();
+    const request = requests.at(-1);
+    assert.equal(request[5], id);
+    assert.equal(request[1].at(-1).content, 'check latest');
+    const message = runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.at(-1);
+    assert.deepEqual(message.citations, []);
+    assert.match(message.contextWarnings.join(), /无法核对/);
+    request[2].onmessage({ done: true, content: 'answer' });
+  } finally {
+    await runtime.cancelGeneration();
+    runtime.useWorkspaceStore.setState({ workspaces });
+  }
+});
+
+test('token batches update the live bubble without invalidating the conversation list', async () => {
+  const { useChatStore, selectSessionList, selectStreamMessage } = runtime;
+  const store = useChatStore.getState();
+  const id = store.newSession();
+  store.appendMessage(id, { id: 'stream', role: 'assistant', content: '', streaming: true, createdAt: 1 });
+  const snapshot = selectSessionList(useChatStore.getState());
+  for (let i = 1; i <= 100; i++) {
+    store.appendToken(id, 'stream', 'x', 'y');
+    const state = useChatStore.getState();
+    assert.equal(selectSessionList(state), snapshot);
+    assert.equal(selectStreamMessage(state, id, 'stream').content.length, i);
+    assert.equal(selectStreamMessage(state, id, 'stream').reasoningContent.length, i);
+    assert.equal(selectStreamMessage(state, id, 'wrong-id'), undefined);
+    assert.equal(selectStreamMessage(state, 'wrong-session', 'stream'), undefined);
+  }
+  store.finishMessage(id, 'stream');
+  const final = selectSessionList(useChatStore.getState());
+  assert.notEqual(final, snapshot);
+  assert.equal(final.find(s => s.id === id).messages.at(-1).content, 'x'.repeat(100));
+  assert.equal(final.find(s => s.id === id).messages.at(-1).streaming, false);
+  await runtime.flushChatPersistence();
 });

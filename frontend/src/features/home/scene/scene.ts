@@ -2,29 +2,14 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { renderPixelRatio } from '../render-budget';
 import { createArchiveLighting } from './archive-lighting';
-import { CardAppearance } from './appearance';
-import { ARCHIVE_CASSETTES, poolCell, COLUMN_SPACING, ROW_SPACING, type ArchiveCell } from './archive-loop';
-import { ARCHIVE_VISIBLE_PROJECTS, type ProjectArchiveCard, type ProjectArchiveTransition } from './project-archive';
-import { isArchiveSurface, readProjectLook, type ProjectLook } from './project-look';
+import { instrumentMaterial } from './appearance';
+import { ArchiveRack, type RackPart } from './archive-rack';
+import { ARCHIVE_CASSETTES, LOOP_ADDRESSES } from './archive-loop';
+import { ARCHIVE_VISIBLE_PROJECTS, type ArchiveLayout, type ProjectArchiveCard, type ProjectArchiveTransition } from './project-archive';
+import { readProjectLook, type ProjectLook } from './project-look';
 import { ProjectWall } from './project-wall';
 
-type ArchiveSceneOptions = { indexInset?: () => number };
-
-function removeBakedLabelRelief(geometry: THREE.BufferGeometry, recess: THREE.Box3) {
-  const index = geometry.index;
-  if (!index) return;
-  const position = geometry.getAttribute('position');
-  const isRelief = (vertex: number) =>
-    position.getZ(vertex) > recess.max.z + .02 &&
-    position.getX(vertex) >= recess.min.x && position.getX(vertex) <= recess.max.x &&
-    position.getY(vertex) >= recess.min.y && position.getY(vertex) <= recess.max.y;
-  const retained: number[] = [];
-  for (let i = 0; i < index.count; i += 3) {
-    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
-    if (!isRelief(a) || !isRelief(b) || !isRelief(c)) retained.push(a, b, c);
-  }
-  geometry.setIndex(retained);
-}
+type ArchiveSceneOptions = { preferPerformance?: boolean; indexInset?: () => number };
 
 export class ArchiveScene {
   private disposed = false;
@@ -63,7 +48,6 @@ export class ArchiveScene {
   private release() {
     this.warmupTarget?.dispose();
     this.warmupTarget = undefined;
-    this.projectWall?.dispose();
     this.releaseObject(this.scene);
     this.lighting.dispose();
     this.scene.clear();
@@ -74,18 +58,17 @@ export class ArchiveScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(34, 16 / 9, .5, 150);
-  private instances: THREE.InstancedMesh[] = [];
+  private exposure = -1;
   private drawingSize = new THREE.Vector2();
   private model = new THREE.Group();
-  private appearance: CardAppearance;
   private cursor = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
-  private positions: THREE.Vector3[] = [];
-  private cells: ArchiveCell[] = [];
   private lighting: ReturnType<typeof createArchiveLighting>;
-  private floor: THREE.MeshStandardMaterial;
   private reduced = false;
   private highQuality = true;
+  private studio = false;
+  private atRest = false;
+  private sampling: 'native' | 'overview' | 'inspection' = 'native';
   private projectCards: readonly ProjectArchiveCard[] = [];
   private projectCardRevision = '[]';
   private projectLook: ProjectLook;
@@ -94,6 +77,7 @@ export class ArchiveScene {
   private projectHover: string | null = null;
   private pickedProject: string | null = null;
   private inspecting = false;
+  private layout: ArchiveLayout = 'wave';
   private projectTransition: ProjectArchiveTransition = { kind: 'idle' };
   onProjectSelect?: (id: string) => void;
   onProjectOpen?: (id: string) => void;
@@ -102,28 +86,19 @@ export class ArchiveScene {
   constructor(private container: HTMLElement, private options: ArchiveSceneOptions = {}) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: false,
-      powerPreference: "high-performance",
+      alpha: true,
+      powerPreference: options.preferPerformance ? "high-performance" : "default",
     });
     this.resize();
     this.renderer.info.autoReset = false;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.transmissionResolutionScale = .5;
+    this.renderer.transmissionResolutionScale = 1;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     container.appendChild(this.renderer.domElement);
     this.projectLook = readProjectLook(container);
-    this.scene.background = new THREE.Color(this.projectLook.background);
-    this.scene.fog = new THREE.Fog(this.projectLook.background, 22, 47);
     this.lighting = createArchiveLighting(this.renderer, this.scene);
-    this.appearance = new CardAppearance(this.projectLook, this.scene.environment);
-    this.floor = new THREE.MeshStandardMaterial({ roughness: .95 });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), this.floor);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -4.63;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
     this.applyLook(this.projectLook);
     this.bindPointer();
   }
@@ -141,6 +116,7 @@ export class ArchiveScene {
     this.projectCardRevision = revision;
     this.projectCards = visible;
     this.projectWall?.setCards(visible);
+    this.renderer.shadowMap.needsUpdate = true;
     this.onInvalidate?.();
   }
 
@@ -156,6 +132,15 @@ export class ArchiveScene {
     if (this.projectHover === id) return;
     this.projectHover = id;
     this.projectWall?.hover(id);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.onInvalidate?.();
+  }
+
+  setLayout(layout: ArchiveLayout) {
+    if (layout === this.layout) return;
+    this.layout = layout;
+    this.projectWall?.setLayout(layout);
+    this.renderer.shadowMap.needsUpdate = true;
     this.onInvalidate?.();
   }
 
@@ -183,87 +168,65 @@ export class ArchiveScene {
   refreshTheme() {
     const next = readProjectLook(this.container);
     const previous = this.projectLook;
-    if (previous.dark === next.dark && previous.background === next.background && previous.ink === next.ink &&
-      previous.metadata === next.metadata && previous.amber === next.amber && previous.teal === next.teal &&
+    if (previous.background === next.background && previous.amber === next.amber && previous.teal === next.teal &&
       previous.signal === next.signal) return false;
     this.projectLook = next;
     this.applyLook(next);
-    this.appearance.applyLook(next);
     this.projectWall?.applyLook(next);
     this.onInvalidate?.();
     return true;
   }
 
   private applyLook(look: ProjectLook) {
-    (this.scene.background as THREE.Color).set(look.background);
-    (this.scene.fog as THREE.Fog).color.set(look.background);
-    this.floor.color.set(look.background);
+    this.renderer.setClearColor(look.background, 0);
     this.lighting.apply(look);
   }
 
   async load() {
     if (this.disposed) return;
-    const gltf = await new GLTFLoader().loadAsync(
-      "/assets/archive-cassette.glb",
-    );
-    if (this.disposed) { this.releaseObject(gltf.scene); return; }
-    gltf.scene.updateMatrixWorld(true);
-    const meshes: THREE.Mesh[] = [];
-    const arrayMeshes = new Map<string, THREE.Mesh>();
-    gltf.scene.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      const surface: unknown = o.userData.archiveArraySurface;
-      if (typeof surface === 'string') arrayMeshes.set(surface, o);
-      else meshes.push(o);
-    });
-    const count = ARCHIVE_CASSETTES;
-    for (let index = 0; index < count; index++) {
-      const cell = poolCell(index);
-      this.cells.push(cell);
-      this.positions.push(this.cellPosition(cell));
-    }
-    let guide: THREE.BufferGeometry | undefined;
-    const printed = meshes.find(mesh => (mesh.material as THREE.Material).name.replace(/\.\d+$/, '') === 'Printed_Label');
-    printed?.geometry.computeBoundingBox();
-    const labelBounds = printed?.geometry.boundingBox?.clone().applyMatrix4(printed.matrixWorld);
+    const [gltf] = await Promise.all([
+      new GLTFLoader().loadAsync("/assets/archive-cassette.glb"),
+      this.lighting.load(),
+    ]);
+    const asset = new THREE.Group().add(...gltf.scenes);
+    if (this.disposed) { this.releaseObject(asset); return; }
+    asset.updateMatrixWorld(true);
     const bounds = new THREE.Box3();
-    for (const mesh of meshes) {
-      const source = mesh.material as THREE.Material;
-      const name = source.name.replace(/\.\d+$/, '');
-      if (!isArchiveSurface(name) && name !== 'Amber_Lightguide') continue;
-      const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    let labelBounds: THREE.Box3 | undefined;
+    const parts: RackPart[] = [];
+    let dial: THREE.Texture | null = null;
+    let pipe: THREE.MeshPhysicalMaterial | undefined, latch: THREE.MeshPhysicalMaterial | undefined;
+    const anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    asset.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const array = object.userData.archiveArraySurface;
+      const geometry = object.geometry.clone().applyMatrix4(object.matrixWorld);
       geometry.computeBoundingBox();
-      if (name === 'Amber_Lightguide') {
-        guide = geometry;
-        continue;
+      const source = object.material as THREE.MeshStandardMaterial;
+      if (array) {
+        parts.push({ name: array, geometry, source });
+        return;
       }
+      const name = source.name.replace(/\.\d+$/, '');
       bounds.union(geometry.boundingBox!);
-      if (name === 'Internal_Ceramic' && labelBounds) removeBakedLabelRelief(geometry, labelBounds);
-      const { high, array } = this.appearance.create(name, source.side, geometry);
-      const castsShadow = name === 'Optical_Diffuser' || name === 'Ivory_Edges';
-      const selectedMesh = new THREE.Mesh(geometry, high);
-      selectedMesh.castShadow = castsShadow;
-      selectedMesh.receiveShadow = true;
-      this.model.add(selectedMesh);
-      if (!array) continue;
-      // Repeated cassettes use the reduced meshes bundled alongside the
-      // original close-up geometry. Both use the same surface palette.
-      const arrayMesh = arrayMeshes.get(name);
-      const arrayGeometry = arrayMesh ? arrayMesh.geometry.clone().applyMatrix4(arrayMesh.matrixWorld) : geometry;
-      const instance = new THREE.InstancedMesh(arrayGeometry, array, count);
-      instance.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      instance.castShadow = castsShadow;
-      instance.receiveShadow = true;
-      instance.frustumCulled = false;
-      this.instances.push(instance);
-      this.scene.add(instance);
-    }
-    this.releaseObject(gltf.scene);
+      const material = instrumentMaterial(name, source, geometry, anisotropy);
+      if (name === 'Internal_Ceramic') dial = material.map;
+      if (name === 'Printed_Label') labelBounds = geometry.boundingBox!;
+      if (name === 'Amber_Lightguide') pipe = material;
+      if (name === 'Index_Latch') latch = material;
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      mesh.castShadow = !material.transmission && !material.transparent;
+      mesh.receiveShadow = name === 'Internal_Ceramic' || name === 'Satin_Steel';
+      this.model.add(mesh);
+    });
     this.scene.add(this.model);
+    if (!dial || !labelBounds || !pipe || !latch) throw new Error('档案模型缺少必要的部件');
+    const rack = new ArchiveRack(this.scene, parts, dial);
+    this.releaseObject(asset);
     const wall = new ProjectWall({
-      scene: this.scene, camera: this.camera, model: this.model, guide, labelBounds, bounds,
-      instances: this.instances, cells: this.cells, positions: this.positions, appearance: this.appearance,
-      anisotropy: this.renderer.capabilities.getMaxAnisotropy(),
+      scene: this.scene, camera: this.camera, model: this.model, rack, pipe, latch, bounds, labelBounds,
+      anisotropy,
       aimHeroLight: (target, cx, cy, ambientTime, accent, strength) => this.lighting.aimHero(target, cx, cy, ambientTime, accent, strength),
       insetFraction: () => {
         const width = this.container.clientWidth;
@@ -272,6 +235,7 @@ export class ArchiveScene {
       },
     }, this.projectLook);
     this.projectWall = wall;
+    wall.setLayout(this.layout);
     wall.setCards(this.projectCards);
     wall.select(this.projectSelection);
     wall.hover(this.projectHover);
@@ -288,11 +252,13 @@ export class ArchiveScene {
     this.preparation ??= this.prepareScene();
     return this.preparation;
   }
-  private warmShaders() {
+  private warmShaders(scope: THREE.Object3D = this.scene) {
     const renderer = this.renderer;
     const context = renderer.getContext();
-    const remaining = renderer.compile(this.scene, this.camera);
-    const expires = performance.now() + 1800;
+    const remaining = renderer.compile(scope, this.camera, this.scene);
+    // A cold graphics driver can spend several seconds on the glass and
+    // transmission programs. The poster and project rows stay usable meanwhile.
+    const expires = performance.now() + 6000;
     return new Promise<void>((resolve, reject) => {
       let timer: number | undefined;
       const stop = (error?: Error) => {
@@ -320,21 +286,25 @@ export class ArchiveScene {
   }
   private async prepareScene() {
     if (this.disposed) return;
-    // Compile the stable shader variants before revealing the canvas. Material
-    // interpolation only changes uniforms, not shader defines, after this point.
+    // Precompile both the full instrument and the instanced ribbon.
     this.update(0, false);
     this.model.visible = true;
-    this.appearance.setQuality(1);
     // Include the extracted card even while its entrance starts outside the view.
     this.model.traverse(object => { if (object instanceof THREE.Mesh) object.frustumCulled = false; });
-    // Transmission first renders opaque surfaces into a linear offscreen target.
-    // Precompile that variant too, otherwise it first compiles as the card enters.
+    // The transmission pass only draws opaque objects. Give compile() a
+    // read-only view without reparenting meshes or compiling glass twice.
+    const opaque = new THREE.Group();
+    this.scene.traverse(object => {
+      if (object instanceof THREE.Mesh && !object.material.transparent && !object.material.transmission) {
+        opaque.children.push(object);
+      }
+    });
     const target = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace });
     this.warmupTarget = target;
     const toneMapping = this.renderer.toneMapping;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.setRenderTarget(target);
-    try { await this.warmShaders(); }
+    try { await this.warmShaders(opaque); }
     finally {
       if (!this.disposed) {
         this.renderer.setRenderTarget(null);
@@ -352,10 +322,21 @@ export class ArchiveScene {
     const renderer = this.renderer;
     const { x: width, y: height } = renderer.getSize(this.drawingSize);
     const pixelRatio = renderer.getPixelRatio();
+    // A single triangle per part exercises the same programs. Sending all
+    // 317k faces to a temporary 16px surface stalls software renderers.
+    const ranges = new Map<THREE.BufferGeometry, number>();
+    this.scene.traverse(object => {
+      if (!(object instanceof THREE.Mesh) || ranges.has(object.geometry)) return;
+      const geometry: THREE.BufferGeometry = object.geometry;
+      ranges.set(geometry, geometry.drawRange.count);
+      geometry.setDrawRange(geometry.drawRange.start, 3);
+    });
     renderer.setDrawingBufferSize(16, 16, 1);
     try {
       renderer.render(this.scene, this.camera);
     } finally {
+      for (const [geometry, count] of ranges) geometry.setDrawRange(geometry.drawRange.start, count);
+      renderer.shadowMap.needsUpdate = true;
       renderer.setDrawingBufferSize(width, height, pixelRatio);
     }
   }
@@ -365,10 +346,11 @@ export class ArchiveScene {
     this.reduced = value;
     this.updateShadowQuality();
   }
-  setQuality(high: boolean) {
-    if (this.highQuality === high) return;
+  setQuality(high: boolean, studio = false) {
+    if (this.highQuality === high && this.studio === studio) return;
+    this.studio = studio;
     this.highQuality = high;
-    this.renderer.transmissionResolutionScale = high ? 0.5 : 0.25;
+    this.renderer.transmissionResolutionScale = high ? 1 : .65;
     this.updateShadowQuality();
     this.resize();
   }
@@ -378,18 +360,22 @@ export class ArchiveScene {
     this.renderer.shadowMap.autoUpdate = this.highQuality && !this.reduced;
     this.renderer.shadowMap.needsUpdate = true;
   }
-  private cellPosition(cell: ArchiveCell) {
-    return new THREE.Vector3(
-      (cell.lane - 2) * COLUMN_SPACING,
-      -4.6,
-      (cell.row - 15.5) * ROW_SPACING,
-    );
+  setZoom(value: number) {
+    this.projectWall?.setZoom(value);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.onInvalidate?.();
+  }
+  resetView() {
+    this.projectWall?.resetView();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.onInvalidate?.();
   }
   resize() {
     const w = this.container.clientWidth,
       h = this.container.clientHeight;
     if (!w || !h || this.disposed) return;
-    const ratio = renderPixelRatio(w, h, devicePixelRatio, this.highQuality);
+    const ratio = renderPixelRatio(w, h, devicePixelRatio, this.highQuality,
+      this.sampling === 'inspection', this.sampling === 'overview');
     const size = this.renderer.getSize(this.drawingSize);
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
       this.renderer.setDrawingBufferSize(w, h, ratio);
@@ -415,63 +401,62 @@ export class ArchiveScene {
     };
 
     canvas.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !this.projectWall) return;
       startX = event.clientX;
       startY = event.clientY;
-      if (event.button === 0 && this.projectWall?.isInspecting()) {
-        dragging = true;
-        canvas.style.cursor = 'grabbing';
-        try { canvas.setPointerCapture(event.pointerId); } catch {}
-      }
+      dragging = true;
+      canvas.style.cursor = 'grabbing';
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* Synthetic pointers have no capture. */ }
     });
     canvas.addEventListener('pointermove', event => {
-      if (dragging && this.projectWall?.isInspecting()) {
-        this.projectWall.rotateBy(event.movementX, event.movementY);
+      if (dragging && this.projectWall) {
+        const height = Math.max(1, canvas.clientHeight);
+        this.projectWall.dragBy(event.movementX / height, event.movementY / height, event.shiftKey);
+        this.renderer.shadowMap.needsUpdate = true;
         this.onInvalidate?.();
         return;
       }
       const now = performance.now();
-      if (now - lastPick < 30) return;
+      if (now - lastPick < 28) return;
       lastPick = now;
       const bounds = canvas.getBoundingClientRect();
       if (bounds.width && bounds.height && !this.reduced) {
         const nx = (2 * (event.clientX - bounds.left) / bounds.width) - 1;
-        const ny = 1 - (2 * (event.clientY - bounds.top) / bounds.height);
+        const ny = 1 - 2 * (event.clientY - bounds.top) / bounds.height;
         this.projectWall?.setPointer(nx, ny);
         this.onInvalidate?.();
       }
-      if (this.projectWall?.isInspecting()) {
-        canvas.style.cursor = 'grab';
-        return;
-      }
-      const hit = hitAtPointer(event);
-      const id = hit?.id ?? null;
-      canvas.style.cursor = hit ? 'pointer' : 'default';
+      const id = this.projectWall?.isInspecting() ? null : hitAtPointer(event)?.id ?? null;
+      canvas.style.cursor = id ? 'pointer' : 'grab';
       if (id !== this.pickedProject) {
         this.pickedProject = id;
         this.onProjectHover?.(id);
       }
     });
+    const stopDrag = () => {
+      dragging = false;
+      canvas.style.cursor = 'grab';
+      this.projectWall?.releaseOrbit();
+      this.renderer.shadowMap.needsUpdate = true;
+      this.onInvalidate?.();
+    };
     canvas.addEventListener('pointerup', event => {
-      if (dragging) {
-        dragging = false;
-        canvas.style.cursor = this.projectWall?.isInspecting() ? 'grab' : 'default';
-        return;
-      }
+      if (dragging) stopDrag();
       if (event.button !== 0 || Math.hypot(event.clientX - startX, event.clientY - startY) > 6) return;
       if (this.projectWall?.isInspecting()) return;
-      // Selection can reframe this part of the array before the second click.
+      // Selection can shift a plate before the second click.
       if (projectClick && event.timeStamp - projectClick.time <= 550 &&
         Math.hypot(event.clientX - projectClick.x, event.clientY - projectClick.y) <= 8) return;
       const hit = hitAtPointer(event);
       if (!hit) return;
-      // Every click on the 3D archive wall emits a live radial ripple wave!
       this.projectWall?.emitPulseAt(hit.cell);
       this.onInvalidate?.();
       if (!hit.id) return;
       projectClick = { id: hit.id, x: event.clientX, y: event.clientY, time: event.timeStamp };
       this.onProjectSelect?.(hit.id);
     });
-    canvas.addEventListener('pointercancel', () => { dragging = false; });
+    canvas.addEventListener('pointercancel', stopDrag);
+    canvas.addEventListener('lostpointercapture', () => { if (dragging) stopDrag(); });
     canvas.addEventListener('dblclick', event => {
       if (this.projectWall?.isInspecting()) return;
       if (!projectClick || event.timeStamp - projectClick.time > 550 ||
@@ -480,7 +465,7 @@ export class ArchiveScene {
       projectClick = undefined;
     });
     canvas.addEventListener('pointerleave', () => {
-      dragging = false;
+      if (dragging) return;
       canvas.style.cursor = 'default';
       this.pickedProject = null;
       this.projectWall?.setPointer(0, 0);
@@ -492,9 +477,32 @@ export class ArchiveScene {
   update(time: number, render = true) {
     if (this.disposed || !this.projectWall) return false;
     const busy = this.projectWall.update(time, this.reduced);
-    this.container.dataset.inspection = this.projectWall.detail > .98 ? 'ready' : busy ? 'lifting' : 'preview';
-    this.renderer.info.reset();
-    if (render) this.renderer.render(this.scene, this.camera);
+    const exposure = Math.min(1, this.projectWall.layoutProgress * 1.9 + this.projectWall.detail * 2.1);
+    if (this.exposure !== exposure) {
+      this.exposure = exposure;
+      this.container.style.setProperty('--ns-exposed', String(exposure));
+    }
+    const arrangement = this.projectWall.layoutProgress === 0 ? 'wave'
+      : this.projectWall.layoutProgress === 1 ? 'mobius' : 'moving';
+    const inspection = this.projectWall.detail > .98 ? 'ready' : busy ? 'lifting' : 'preview';
+    if (this.container.dataset.arrangement !== arrangement) this.container.dataset.arrangement = arrangement;
+    if (this.container.dataset.inspection !== inspection) this.container.dataset.inspection = inspection;
+    if (render) {
+      // Keep the live camera at its native budget during travel. Supersample
+      // the final frame for the small type, glass edges and etched divisions.
+      const still = !busy && this.highQuality;
+      if (still !== this.atRest) {
+        this.atRest = still;
+        this.container.toggleAttribute('data-rest', still);
+      }
+      const sampling = still && this.inspecting ? 'inspection' : still && this.studio ? 'overview' : 'native';
+      if (sampling !== this.sampling) {
+        this.sampling = sampling;
+        this.resize();
+      }
+      this.renderer.info.reset();
+      this.renderer.render(this.scene, this.camera);
+    }
     return busy;
   }
 
@@ -506,7 +514,9 @@ export class ArchiveScene {
     return {
       drawCalls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
-      archiveCount: this.positions.length,
+      archiveCount: this.layout === 'wave' ? ARCHIVE_CASSETTES : LOOP_ADDRESSES.length,
+      archiveLayout: this.layout,
+      layoutProgress: this.projectWall?.layoutProgress ?? 0,
       projectCount: this.projectCards.length,
       extraction: this.projectWall?.lift ?? 0,
       cameraDetail: this.projectWall?.detail ?? 0,

@@ -70,6 +70,26 @@ async function verifyArchivePreview(browser) {
     await page.mouse.move(target.x + 44, target.y + 15, { steps: 3 });
     await page.mouse.up();
     assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+    const zoomIn = controls.getByRole('button', { name: '放大', exact: true });
+    const zoomOut = controls.getByRole('button', { name: '缩小', exact: true });
+    const reset = controls.getByRole('button', { name: '复位视角', exact: true });
+    assert.equal(await zoomOut.isDisabled(), true);
+    await zoomIn.press('Enter');
+    await reset.filter({ hasText: '120%' }).waitFor();
+    for (let i = 0; i < 4; i++) await page.keyboard.press('=');
+    await reset.filter({ hasText: '240%' }).waitFor();
+    assert.equal(await zoomIn.isDisabled(), true);
+    await page.keyboard.down('Shift');
+    await page.mouse.down();
+    await page.mouse.move(target.x - 55, target.y + 50, { steps: 3 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    await page.keyboard.press('-');
+    await reset.filter({ hasText: '190%' }).waitFor();
+    await page.keyboard.press('0');
+    await reset.filter({ hasText: '100%' }).waitFor();
+    assert.equal(await zoomOut.isDisabled(), true);
+    assert.equal(await selected.getAttribute('aria-pressed'), 'true');
     await page.keyboard.press('Escape');
     await inspect.waitFor();
     assert.equal(await inspect.getAttribute('aria-pressed'), 'false');
@@ -148,12 +168,35 @@ async function verifyStartup(browser) {
     await progress.getByText('已加载', { exact: true }).waitFor();
     await progress.getByText('同步本地与 API 模型…', { exact: true }).waitFor();
     assert.equal(await curtain.getAttribute('data-state'), 'holding');
+    assert.equal(await curtain.getAttribute('data-archive-layout'), 'wave');
     assert.equal(await progress.getByRole('listitem').count(), 3);
     assert.equal(await curtain.getByRole('button', { name: '直接进入', exact: true }).count(), 0);
 
     await page.evaluate(() => window.releaseStartupModels());
     await page.locator('[data-startup-curtain][data-state="revealing"]').getByText('100%', { exact: true }).waitFor();
     await curtain.waitFor({ state: 'detached' });
+    const modes = page.getByRole('group', { name: '档案排列' });
+    const cover = page.locator('.ns-archive-masthead');
+    const graphic = locator => locator.evaluate(node => getComputedStyle(node, '::after').backgroundImage);
+    assert.match(await graphic(cover), /archive-wave\.webp/);
+    await modes.getByRole('button', { name: '莫比乌斯环', exact: true }).click();
+    assert.match(await graphic(cover), /archive-fallback-dark\.webp/);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Reopen the curtain with a saved arrangement, then with an unknown preference.
+    for (const [choice, expected, file] of [
+      ['mobius', 'mobius', 'archive-fallback-dark.webp'], ['unknown', 'wave', 'archive-wave.webp'],
+    ]) {
+      if (choice === 'unknown') await page.evaluate(() => localStorage.setItem('noosphere-archive-layout-v1', 'unknown'));
+      await page.reload();
+      await progress.getByText('同步本地与 API 模型…', { exact: true }).waitFor();
+      assert.equal(await curtain.getAttribute('data-archive-layout'), expected);
+      assert.ok((await graphic(curtain)).includes(file));
+      await page.evaluate(() => window.releaseStartupModels());
+      await curtain.waitFor({ state: 'detached' });
+      assert.equal(await page.locator('main[data-archive-layout]').getAttribute('data-archive-layout'), expected);
+      assert.ok((await page.locator('img[data-archive-fallback]').getAttribute('src')).endsWith(file));
+    }
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.getByRole('button', { name: '进入工作区', exact: true }).click();
     await page.waitForURL(base + '#/chat');
     await page.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();

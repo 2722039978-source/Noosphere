@@ -119,7 +119,17 @@ if (require.main === module) (async () => {
       await page.getByRole('button', { name: /返回生成中的会话/ }).waitFor();
       await page.getByRole('textbox', { name: '输入问题' }).fill('不应提交'); assert.ok(await page.getByRole('button', { name: '发送', exact: true }).isDisabled());
       await page.getByRole('button', { name: '删除会话 ' + source.title, exact: true }).click();
+      const confirmation = page.getByRole('dialog', { name: '停止生成并删除会话？' });
+      await confirmation.waitFor();
+      assert.equal(await page.evaluate(() => window.qa.cancels.length), 1);
+      await confirmation.getByRole('button', { name: '停止并删除' }).click();
       await page.waitForFunction(() => window.qa.cancels.length === 2);
+      // Cancellation is immediate. The store keeps the session during the undo window.
+      await page.evaluate(async () => {
+        const { useChatStore } = await window.qa.store();
+        window.qa.hasSession = id => useChatStore.getState().sessions.some(session => session.id === id);
+      });
+      await page.waitForFunction(id => !window.qa.hasSession(id), source.id);
       await emit(page, 3, { token: '删除后迟到', done: true }); assert.ok(!(await readStore(page)).some(s => s.id === source.id));
       await page.evaluate(async () => await (await window.qa.store()).flushChatPersistence());
       await page.reload(); await page.getByRole('textbox', { name: '输入问题' }).waitFor(); assert.ok(!(await readStore(page)).some(s => s.id === source.id));
@@ -157,7 +167,7 @@ if (require.main === module) (async () => {
         await board.waitForURL(base + '#/chat');
         await board.getByRole('textbox', { name: '输入问题', exact: true }).waitFor();
         const sidebar = board.getByRole('complementary', { name: '项目与会话', exact: true });
-        await sidebar.getByRole('button', { name: '切换项目：第二项目', exact: true }).waitFor();
+        await board.getByRole('banner').getByRole('button', { name: '切换项目：第二项目', exact: true }).waitFor();
         await sidebar.getByRole('link', { name: '资料', exact: true }).press('Enter');
         await board.waitForURL(base + '#/chat/sources');
         await board.locator('main h1').waitFor();
@@ -219,8 +229,12 @@ if (require.main === module) (async () => {
       } finally { await reduced.close(); }
     });
     await check('dark theme persists and the native minimum viewport remains usable', async () => {
-      await page.goto(base + '#/settings'); await page.getByRole('button', { name: '切换深色', exact: true }).click();
+      await page.goto(base + '#/settings'); await page.locator('main h1').waitFor();
+      // Legacy light preferences must not change the dark reading surface.
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+      await page.evaluate(() => localStorage.setItem('noosphere-theme', 'light'));
       await page.reload(); assert.ok(await page.locator('html').evaluate(el => el.classList.contains('dark')));
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
       await page.setViewportSize({ width: 900, height: 600 }); await page.goto(base + '#/chat'); await page.getByRole('textbox', { name: '输入问题' }).waitFor();
       const box = await page.getByRole('textbox', { name: '输入问题' }).boundingBox(); assert.ok(box.y + box.height < 600);
       await page.screenshot({ path: path.join(output, 'rhine-chat-dark.png'), animations: 'disabled' });

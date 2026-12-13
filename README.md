@@ -12,7 +12,7 @@ Noosphere 是本地优先的 AI 项目工作台。每个项目有自己的对话
 
 以下画面截取自 Windows x64 桌面版 v1.2.0，使用示例项目、附件和本地演示连接。
 
-在「项目」中选择目录，三维档案墙会抬起对应的卡带。左侧列表也支持键盘选取和进入工作区。
+在「项目」中选择目录，三维档案墙会抬起对应的卡带。左侧列表也支持键盘选取和进入工作区。v1.3.0 增加了波浪和莫比乌斯环两种排列。若希望减少显卡占用，在项目页右下角将「档案画质」调为「低画质」或「静态图」。静态图保留项目列表和键盘操作。
 
 ![Noosphere 的三维项目档案与最近项目列表，星图文档站已选中](screenshots/v1.2.0/project-archive.png)
 
@@ -55,12 +55,12 @@ Noosphere 是本地优先的 AI 项目工作台。每个项目有自己的对话
 
 ## 开始使用
 
-1. 打开 [GitHub Releases](https://github.com/2722039978-source/Noosphere/releases/latest)，下载适用的软件包。Windows 可运行安装器，或完整解压 ZIP 后启动 `Noosphere.exe`，便携版使用系统 WebView2 Runtime。Linux 可用 `sudo apt install ./Noosphere-1.2.0-linux-x64.deb` 安装 deb（文件名以下载的版本为准），或给 AppImage 添加执行权限后启动。
+1. 打开 [GitHub Releases](https://github.com/2722039978-source/Noosphere/releases/latest)，下载适用的软件包。Windows 可运行安装器，或完整解压 ZIP 后启动 `Noosphere.exe`，便携版使用系统 WebView2 Runtime。Linux 可用 `sudo apt install ./Noosphere-1.3.0-linux-x64.deb` 安装 deb（文件名以下载的版本为准），或给 AppImage 添加执行权限后启动。
 2. 首次启动时，先选择或启动模型。接入云端服务时，在「模型 → API 连接」填写连接信息。配置完成后，从同一个模型菜单选择本地模型或标有「API」的模型。
 3. 在「项目」选择「打开目录」。也可以直接打开检测到的目录。最近项目按打开时间排列，左侧列表可以用方向键选择、按 `Enter` 进入工作区。应用上次退出时如果留在某个项目里，下次启动会恢复该项目。
 4. 直接提问，或用附件按钮添加资料。按 `Ctrl+K` 搜索对话、任务、记忆和资料。按 `Ctrl+\` 切换检查器，按 `Ctrl+Shift+O` 返回所有项目。
 
-桌面发行面向 Windows x64 和 Linux x64。Linux 包在 Ubuntu 22.04 桌面环境验收。AppImage 普通启动需要 FUSE 和系统图形运行库，缺少 FUSE 时可用 `./Noosphere-1.2.0-linux-x64.AppImage --appimage-extract-and-run`。 [发行与验收状态](CROSS_PLATFORM_ACCEPTANCE.md)
+桌面发行面向 Windows x64 和 Linux x64。Linux 包在 Ubuntu 22.04 桌面环境验收。AppImage 普通启动需要 FUSE 和系统图形运行库，缺少 FUSE 时可用 `./Noosphere-1.3.0-linux-x64.AppImage --appimage-extract-and-run`。 [发行与验收状态](CROSS_PLATFORM_ACCEPTANCE.md)
 
 ### 开放式本地模型库
 

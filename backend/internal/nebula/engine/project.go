@@ -149,5 +149,11 @@ func (e *Engine) ReplacePrefixContext(ctx context.Context, prefix string, record
 		e.indexTexts[key] = record.Text
 	}
 	e.hnsw = graph
+	if len(puts) != 0 || len(deletes) != 0 {
+		e.recordRevision++
+	}
+	if stats.GraphRebuilt {
+		e.vectorRevision++
+	}
 	return stats, nil
 }

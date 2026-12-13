@@ -88,7 +88,7 @@
   --color-ring: var(--ring);
 }
 
-/* Dark-only warm charcoal & amber-specimen palette aligned with Sakiko Portfolio 2.0 */
+/* Warm charcoal surfaces for reading, editing and dialogs */
 :root, .dark, [data-theme='dark'] {
   --notebook-color-scheme: dark;
   --surface-chassis: #111214;
@@ -187,4 +187,72 @@
   --err: var(--signal);
   --info: var(--accent-optics);
   --warn: var(--accent-amber-ink);
+}
+
+/* The archive and navigation share one stock. Keep reading surfaces and
+   portalled controls on their own palette, independently of the OS theme. */
+.ns-paper {
+  color-scheme: light;
+  --paper: #f8f4ec;
+  --ink: #131314;
+  --orange: #ff610a;
+  --surface-chassis: var(--paper);
+  --surface-shell: var(--paper);
+  --surface-card: #fffaf2;
+  --surface-well: #f4efe6;
+  --surface-frosted: rgba(248, 244, 236, .96);
+  --text-1: var(--ink);
+  --text-2: #413d38;
+  --text-3: #655e56;
+  --text-3-ink: var(--text-3);
+  --border-hairline: #27211930;
+  --border-seam: #27211970;
+  --border-active: #272119bf;
+  --control-edge: #6e6960;
+  --border-subtle: var(--border-hairline);
+  --border-soft: var(--border-seam);
+  --border-strong: var(--border-active);
+  --bg-app: var(--surface-chassis);
+  --bg-panel: var(--surface-shell);
+  --bg-input: var(--surface-well);
+  --bg-elevated: var(--surface-card);
+  --accent-amber: var(--orange);
+  --accent-amber-tint: #ff610a19;
+  --accent-amber-edge: #c1460080;
+  --accent-amber-ink: #9f3900;
+  --accent-optics-ink: #425600;
+  --accent-optics-tint: #9bbe262c;
+  --accent-optics-edge: #6a8c0080;
+  --accent-signal-edge: #b9341e66;
+  --signal: #ac2d1a;
+  --signal-hover: #9b240f;
+  --signal-tint: #e554411a;
+  --signal-tint-ink: #9b240f;
+  --ok: var(--accent-optics-ink);
+  --warn: var(--accent-amber-ink);
+  --err: var(--signal);
+  --info: var(--text-2);
+  --specular-top: none;
+  --key-top: none;
+  --well-inset: none;
+  --shadow-card: none;
+  --shadow-dock: none;
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--surface-card);
+  --card-foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-hover: #292724;
+  --primary-foreground: #fffaf1;
+  --secondary: #e9e3d9;
+  --secondary-foreground: var(--ink);
+  --muted: #eee7dd;
+  --muted-foreground: var(--text-3);
+  --accent: var(--secondary);
+  --accent-foreground: var(--ink);
+  --border: var(--border-seam);
+  --input: var(--border-active);
+  --ring: #b94100;
+  color: var(--ink);
+  background-color: var(--paper);
 }

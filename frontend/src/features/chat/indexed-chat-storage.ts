@@ -37,9 +37,15 @@ export function createIndexedChatStorage<T extends Snapshot>(options: Options<T>
       const tx = db.transaction(['sessions','metadata'], 'readwrite');
       const store = tx.objectStore('sessions');
       const ids = new Set(value.state.sessions.map((session) => session.id));
-      for (const id of saved.keys()) if (!ids.has(id)) store.delete(id);
-      for (const session of value.state.sessions) if (saved.get(session.id) !== session) store.put(session);
-      tx.objectStore('metadata').put({ ids: [...ids], activeId: value.state.activeId, version: value.version ?? 0 }, 'snapshot');
+      try {
+        for (const id of saved.keys()) if (!ids.has(id)) store.delete(id);
+        for (const session of value.state.sessions) if (saved.get(session.id) !== session) store.put(session);
+        tx.objectStore('metadata').put({ ids: [...ids], activeId: value.state.activeId, version: value.version ?? 0 }, 'snapshot');
+      } catch (error) {
+        // A synchronous put failure (e.g. DataCloneError) leaves earlier requests queued.
+        tx.abort();
+        throw error;
+      }
       tx.oncomplete = () => resolve();
       tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('会话事务未提交。'));
     });
@@ -62,6 +68,10 @@ export function createIndexedChatStorage<T extends Snapshot>(options: Options<T>
     });
     return chain;
   };
+  const queueWrite = (value: StorageValue<T>) => {
+    pending = value;
+    timer ??= setTimeout(() => { void flush(); }, 250);
+  };
   return {
     async getItem(name) {
       try {
@@ -78,7 +88,10 @@ export function createIndexedChatStorage<T extends Snapshot>(options: Options<T>
           const byId = new Map(snapshot.sessions.map((session) => [session.id, session]));
           const ordered = snapshot.meta.ids.map((id) => byId.get(id));
           value = {version:snapshot.meta.version,state:options.validate({sessions:ordered,activeId:snapshot.meta.activeId})};
-          saved = new Map(value.state.sessions.map((session) => [session.id,session]));
+          // Validation may migrate old titles or repair the active session ID.
+          saved = new Map(value.state.sessions.map(session => [session.id, byId.get(session.id)!]));
+          if (value.state.activeId !== snapshot.meta.activeId ||
+              value.state.sessions.some(session => session !== saved.get(session.id))) queueWrite(value);
         } else {
           const raw = options.legacy().getItem(name);
           if (raw) {
@@ -93,8 +106,7 @@ export function createIndexedChatStorage<T extends Snapshot>(options: Options<T>
     },
     setItem(_name,value) {
       if (!loaded || blocked) return;
-      pending = value;
-      timer ??= setTimeout(() => { void flush(); }, 250);
+      queueWrite(value);
     },
     async removeItem() {
       if (!loaded || blocked) return;

@@ -6,27 +6,26 @@ export function AppShell({ sidebar, toolbar, inspector, children }: {
   inspector?: ReactNode;
   children: ReactNode;
 }) {
-  const mainRef = useRef<HTMLElement>(null);
+  const glow = useRef<HTMLDivElement>(null);
   const rafRef = useRef(0);
   const nextPoint = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
   const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
-    const el = mainRef.current;
-    if (!el || document.documentElement.dataset.motion === 'off') return;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    nextPoint.current = {
-      x: ((event.clientX - rect.left) / rect.width) * 100,
-      y: ((event.clientY - rect.top) / rect.height) * 100,
-    };
+    const el = glow.current;
+    if (!el || document.documentElement.dataset.motion !== 'full' ||
+        document.documentElement.dataset.surfaceQuality === 'low' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    nextPoint.current = { x: event.clientX, y: event.clientY };
     if (!rafRef.current) {
       rafRef.current = requestAnimationFrame(() => {
         rafRef.current = 0;
         const point = nextPoint.current;
-        if (point && mainRef.current) {
-          mainRef.current.style.setProperty('--pointer-x', `${point.x.toFixed(1)}%`);
-          mainRef.current.style.setProperty('--pointer-y', `${point.y.toFixed(1)}%`);
+        if (point && glow.current) {
+          // Scope the custom properties to the decoration. Updating them on
+          // main invalidates inherited styles throughout the conversation.
+          const rect = glow.current.getBoundingClientRect();
+          glow.current.style.setProperty('--pointer-x', (point.x - rect.left) + 'px');
+          glow.current.style.setProperty('--pointer-y', (point.y - rect.top) + 'px');
         }
       });
     }
@@ -39,13 +38,12 @@ export function AppShell({ sidebar, toolbar, inspector, children }: {
     <div className="flex min-h-0 flex-1">
       {sidebar}
       <main
-        ref={mainRef}
         id="workspace-main"
         tabIndex={-1}
         onPointerMove={handlePointerMove}
         className="relative isolate flex min-w-0 flex-1 flex-col focus-visible:-outline-offset-2"
       >
-        <div aria-hidden="true" className="ns-stage-glow" />
+        <div ref={glow} aria-hidden="true" className="ns-stage-glow" />
         <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       </main>
       {inspector}

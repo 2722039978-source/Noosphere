@@ -23,7 +23,7 @@ export function WorkspaceHandoff() {
 
   useLayoutEffect(() => {
     if (!frame || !overlay.current) return;
-    const fade = frame.image ? 200 : 120;
+    const fade = frame.deadline !== undefined || frame.image ? 200 : 120;
     const duration = frame.deadline === undefined ? fade : Math.max(1, Math.min(fade, frame.deadline - performance.now()));
     overlay.current.style.setProperty('--archive-fade-time', duration + 'ms');
     const timer = window.setTimeout(() => {
@@ -34,8 +34,9 @@ export function WorkspaceHandoff() {
   }, [frame]);
 
   if (!frame) return null;
-  return <div ref={overlay} key={frame.id} aria-hidden="true" className="ns-archive-crossfade"
-    data-workspace-handoff={frame.image ? 'frame' : 'paper'}>
+  return <div ref={overlay} key={frame.id} aria-hidden="true" className="ns-archive-crossfade ns-paper"
+    data-workspace-handoff={frame.image ? 'frame' : 'paper'}
+    data-archive-transfer={frame.deadline !== undefined ? '' : undefined}>
     {frame.image && <img alt="" src={frame.image} className="ns-handoff-image" draggable={false} />}
   </div>;
 }

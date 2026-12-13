@@ -278,6 +278,21 @@ impl<P: ManagedProcess> Lifecycle<P> {
         Ok("starting".into())
     }
 
+    fn initial_start_pending(&self) -> bool {
+        self.worker_started && !self.stopping && !self.was_ready
+            && (self.attempts == 0 || (self.attempts == 1 && self.process.is_some()))
+    }
+
+    fn listener_ready(&mut self, instance: &str) -> bool {
+        if self.stopping || self.ready || self.process.is_none() || self.instance != instance {
+            return false;
+        }
+        // The stdout handshake only schedules a probe. Never publish a connection
+        // until the authenticated health response confirms this exact instance.
+        self.next_check = Instant::now();
+        true
+    }
+
     fn shutdown(&mut self) -> Option<P> {
         self.stopping = true;
         self.ready = false;
@@ -395,10 +410,10 @@ impl BackendService {
             }
         }
         state.worker_started = true;
-        let shared = self.state.clone();
+        let service = self.clone();
         std::thread::spawn(move || {
-            let mut host = RealHost;
-            let (mutex, wake) = &*shared;
+            let mut host = RealHost(&service);
+            let (mutex, wake) = &*service.state;
             let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if state.stopping {
@@ -410,6 +425,9 @@ impl BackendService {
                 } else {
                     None
                 });
+                if !state.initial_start_pending() {
+                    wake.notify_all();
+                }
                 let delay = state
                     .next_check
                     .saturating_duration_since(Instant::now())
@@ -422,13 +440,32 @@ impl BackendService {
         });
     }
 
+    fn listener_ready(&self, instance: &str) {
+        let (mutex, wake) = &*self.state;
+        if mutex.lock().unwrap_or_else(|e| e.into_inner()).listener_ready(instance) {
+            wake.notify_all();
+        }
+    }
+
+    // Called only on the blocking pool. A first IPC request racing startup
+    // should not have to wait for the frontend's next offline polling interval.
+    pub(crate) fn wait_for_initial_start(&self) {
+        if backend_connection().is_ok() {
+            return;
+        }
+        let (mutex, wake) = &*self.state;
+        let state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+        let budget = Duration::from_secs(2).saturating_sub(state.started_at.elapsed());
+        drop(wake.wait_timeout_while(state, budget, |state| state.initial_start_pending()));
+    }
+
     pub(crate) fn request_start(&self) -> Result<String, String> {
         let (mutex, wake) = &*self.state;
         let result = mutex
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .request_start();
-        wake.notify_one();
+        wake.notify_all();
         result
     }
 
@@ -449,9 +486,9 @@ impl BackendService {
     }
 }
 
-struct RealHost;
+struct RealHost<'a>(&'a BackendService);
 
-impl Host for RealHost {
+impl Host for RealHost<'_> {
     type Process = OwnedProcess;
     fn spawn(&mut self, paths: &RuntimePaths, instance: &str) -> Result<OwnedProcess, String> {
         let token = crate::local_auth::new_token()?;
@@ -515,7 +552,13 @@ impl Host for RealHost {
         let stdout = child.stdout.take().expect("stdout was piped");
         let reader_port = port.clone();
         let reader_upgrade = upgrade.clone();
-        std::thread::spawn(move || read_backend_output(stdout, log, reader_port, reader_upgrade));
+        let service = self.0.clone();
+        let instance = instance.to_owned();
+        std::thread::spawn(move || {
+            read_backend_output(stdout, log, reader_port, reader_upgrade, || {
+                service.listener_ready(&instance)
+            });
+        });
         let mut process = OwnedProcess {
             child,
             port,
@@ -547,7 +590,13 @@ impl Host for RealHost {
     }
 }
 
-fn read_backend_output(stdout: impl std::io::Read, mut log: fs::File, port: Arc<AtomicU16>, upgrade: Arc<AtomicU8>) {
+fn read_backend_output(
+    stdout: impl std::io::Read,
+    mut log: fs::File,
+    port: Arc<AtomicU16>,
+    upgrade: Arc<AtomicU8>,
+    listener_ready: impl Fn(),
+) {
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         match line.as_str() {
             "NOOSPHERE_UPGRADE_START" => {
@@ -563,6 +612,7 @@ fn read_backend_output(stdout: impl std::io::Read, mut log: fs::File, port: Arc<
         if let Some(value) = line.strip_prefix("NOOSPHERE_READY ") {
             if let Ok(value) = value.parse::<u16>() {
                 if value != 0 && port.compare_exchange(0, value, Ordering::Release, Ordering::Relaxed).is_ok() {
+                    listener_ready();
                     continue;
                 }
             }
@@ -906,6 +956,50 @@ mod tests {
         state.tick(&mut host, now + Duration::from_secs(4));
         assert!(state.ready);
         assert_eq!(host.spawns, 1);
+    }
+
+    #[test]
+    fn handshake_wakes_only_its_pending_probe_and_still_requires_identity() {
+        let mut state = lifecycle();
+        assert!(!state.initial_start_pending());
+        state.worker_started = true;
+        assert!(state.initial_start_pending());
+        let mut host = FakeHost {
+            listening: Arc::new(AtomicBool::new(false)),
+            ..Default::default()
+        };
+        let now = Instant::now() + Duration::from_secs(5);
+        state.tick(&mut host, now);
+        let instance = state.instance.clone();
+        let scheduled = state.next_check;
+        assert!(!state.listener_ready("old-instance"));
+        assert_eq!(state.next_check, scheduled);
+        host.listening.store(true, Ordering::Relaxed);
+        assert!(state.listener_ready(&instance));
+        assert!(state.next_check < scheduled);
+        assert!(state.initial_start_pending());
+        assert!(!state.ready);
+        host.foreign = true;
+        state.tick(&mut host, now);
+        assert!(!state.ready);
+        assert!(!state.initial_start_pending());
+        assert!(!state.listener_ready(&instance));
+        assert_eq!(host.spawns, 1);
+    }
+
+    #[test]
+    fn first_valid_port_schedules_one_probe_and_preserves_upgrade_markers() {
+        let port = Arc::new(AtomicU16::new(0));
+        let upgrade = Arc::new(AtomicU8::new(0));
+        let probes = AtomicUsize::new(0);
+        let stdout = b"NOOSPHERE_UPGRADE_START\r\nNOOSPHERE_READY 0\nNOOSPHERE_READY xxx\nNOOSPHERE_UPGRADE_DONE\nNOOSPHERE_READY 1234\r\nNOOSPHERE_READY 5678\n";
+        read_backend_output(&stdout[..], tempfile::tempfile().unwrap(), port.clone(), upgrade.clone(), || {
+            assert_eq!(port.load(Ordering::Acquire), 1234);
+            assert_eq!(upgrade.load(Ordering::Acquire), 2);
+            probes.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(probes.load(Ordering::Relaxed), 1);
+        assert_eq!(port.load(Ordering::Acquire), 1234);
     }
 
     #[test]

@@ -640,7 +640,7 @@ export function ChatInput({
         {streaming ? (
           <Button type="button" size="icon-sm" variant="secondary" onClick={onStop} aria-label="停止生成"><Square aria-hidden="true" /></Button>
         ) : (
-          <Button type="button" size="icon-sm" onClick={submit} disabled={!canSend || remembering} aria-label="发送"><ArrowUp aria-hidden="true" /></Button>
+          <Button type="button" size="icon-sm" onClick={submit} disabled={!canSend || remembering} className="ns-send-button" aria-label="发送"><ArrowUp aria-hidden="true" /></Button>
         )}
       </div>
     </div>

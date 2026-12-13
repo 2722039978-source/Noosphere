@@ -1,6 +1,4 @@
-// Dynamic archive wave, selection ripple, spring physics and inspection kinematics
-// restored from the original Rhine Lab 3D reference motion library.
-
+/** Smooth incidence for both the cassette field and the closed ribbon. */
 export const smooth = (t: number) => {
   t = Math.max(0, Math.min(1, t));
   return t * t * t * (10 + t * (-15 + 6 * t));
@@ -62,19 +60,6 @@ export function idleWave(row: number, lane: number, time: number) {
     0.115 * Math.sin((time * Math.PI * 2) / 7.2 + row * 0.32 - lane * 0.48) +
     0.042 * Math.sin((time * Math.PI * 2) / 11.5 - row * 0.18 + lane * 0.34)
   );
-}
-
-/** Backward-compatible static height profile helper. */
-export function archiveHeight(row: number, lane: number) {
-  return 0.76 * settlingWave(row - 12, 26.56) * columnStrength(lane, 2);
-}
-
-export const INSPECTION_LIFT = 3.55;
-export const ALIGNMENT_EPSILON = 0.001;
-
-export function returnStep(angle: number, dt: number, reduced = false) {
-  const next = angle * Math.exp(-dt * (reduced ? 35 : 7.5));
-  return Math.abs(next) <= ALIGNMENT_EPSILON ? 0 : next;
 }
 
 export interface Spring {

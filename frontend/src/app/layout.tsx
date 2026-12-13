@@ -30,7 +30,7 @@ const settingSections = [
 
 function ToolSidebar({ model, drawer = false, onNavigate }: { model: boolean; drawer?: boolean; onNavigate?: () => void }) {
   const { hash } = useLocation();
-  return <aside aria-label={model ? '模型' : '设置'} className={cn('ns-shell h-full min-h-0 shrink-0 flex-col', drawer ? 'flex w-full' : 'hidden w-[248px] border-r border-border-seam lg:flex')}>
+  return <aside aria-label={model ? '模型' : '设置'} className={cn('ns-shell ns-paper ns-navigation h-full min-h-0 shrink-0 flex-col', drawer ? 'flex w-full' : 'hidden w-[248px] border-r border-border-seam lg:flex')}>
     <h2 className="border-b border-border-soft px-5 py-4 text-view font-semibold">{model ? '模型' : '设置'}</h2>
     <div className="min-h-0 flex-1 overflow-y-auto p-3">
       <nav aria-label={model ? '模型导航' : '设置导航'} className="grid gap-1">

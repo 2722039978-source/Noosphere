@@ -12,7 +12,7 @@ const phone = { width: 390, height: 844 };
 const canvasSelector = '[data-project-wall] [data-loaded="true"] canvas';
 
 function addFixture(context, options = {}) {
-  return context.addInitScript(async ({ empty, blockWebGL, graphics, preserveCanvas }) => {
+  return context.addInitScript(async ({ empty, blockWebGL, graphics, preserveCanvas, summary }) => {
     if (!/^https?:$/.test(location.protocol)) return;
     if (!window.qa || !window.__TAURI_INTERNALS__) {
       await new Promise(resolve => window.addEventListener('noosphere-qa-fixture-ready', resolve, { once: true }));
@@ -37,6 +37,17 @@ function addFixture(context, options = {}) {
       ? [{ ...first, name: '本地工作区', project_path: '', project_id: '' }]
       : [first, second, third];
     window.qaArchive = { contexts: [], draws: 0, lastDraw: 0, attempts: 0, events: [], approvalCalls: [], signals: new Set(), poses: new Set() };
+    window.qaArchive.reveals = [];
+    document.addEventListener('animationstart', event => {
+      if (!event.target.matches?.('.ns-archive-poster') || event.pseudoElement) return;
+      const wall = event.target.closest('[data-project-wall]');
+      window.qaArchive.reveals.push({
+        animation: event.animationName,
+        ready: wall?.dataset.state === 'ready' && !!wall.querySelector('[data-loaded="true"] canvas'),
+        interactive: getComputedStyle(event.target).pointerEvents !== 'none',
+        single: event.target.querySelector('img').src.endsWith('/archive-return.webp'),
+      });
+    });
     localStorage.setItem('noosphere-experience-v1', JSON.stringify({ graphics: graphics || 'high', boot: false }));
     localStorage.setItem('noosphere-theme', 'dark');
     localStorage.removeItem('noosphere-project-v1');
@@ -56,11 +67,23 @@ function addFixture(context, options = {}) {
           return { ...payload.selection, bound: true, model_id: model.id };
         case 'list_workspace_runs':
           window.qaArchive.approvalCalls.push([command, payload.workspaceId]);
+          if (summary) {
+            const runs = payload.workspaceId === first.id ? [
+              pendingRun, { ...pendingRun, id: 'v2', status: 'waiting_approval' },
+              { ...pendingRun, id: 'other-path', status: 'waiting_approval', project: { path: '/elsewhere' } },
+              { ...pendingRun, id: 'old-root' },
+            ] : [];
+            return { runs, pending_approvals: { [pendingRun.id]: { [first.project_path]: 2 }, 'old-root': { '/elsewhere': 1 } } };
+          }
           return { runs: !empty && payload.workspaceId === first.id ? [pendingRun] : [] };
         case 'list_agent_actions':
           window.qaArchive.approvalCalls.push([command, payload.workspaceId, payload.runId]);
           return { actions: !empty && payload.runId === pendingRun.id ? [pendingAction] : [] };
         case 'list_knowledge':
+          if (summary && payload.countOnly) {
+            const ws = window.qa.workspaces.find(item => item.id === payload.workspaceId);
+            return { count: 17, workspace_id: ws.id, project_path: ws.project_path };
+          }
           return { memories: !empty && payload.workspaceId === first.id ? [
             { id: 'index-column-note', workspace_id: first.id, source: { project_path: first.project_path } },
           ] : [] };
@@ -281,6 +304,7 @@ async function useLightweightRenderer(context) {
       async load() {}
       async prepare() {}
       resize() { this.renderer.domElement.width = 96; this.renderer.domElement.height = 64; }
+      setLayout() { this.onInvalidate?.(); }
       setProjects() { this.onInvalidate?.(); }
       selectProject() { this.onInvalidate?.(); }
       hoverProject() { this.onInvalidate?.(); }
@@ -366,6 +390,46 @@ async function check(browser, name, run, options = {}) {
       }
     }, { reducedMotion: 'reduce' });
 
+    await check(browser, 'the poster survives a delayed GPU and follows the actual reveal animation', async page => {
+      await page.addInitScript(() => {
+        const gl = WebGL2RenderingContext.prototype;
+        const wait = gl.clientWaitSync;
+        window.holdFrame = true;
+        gl.clientWaitSync = function (...args) {
+          if (window.holdFrame) { window.frameWaiting = true; return this.TIMEOUT_EXPIRED; }
+          return wait.apply(this, args);
+        };
+        document.addEventListener('animationstart', event => {
+          if (event.animationName !== 'ns-archive-scan') return;
+          const scan = event.target.getAnimations().find(a => a.animationName === event.animationName);
+          scan.pause();
+          window.heldScan = scan;
+        });
+      });
+      await home(page);
+      await page.waitForFunction(() => window.frameWaiting, null, { polling: 50 });
+      assert.equal(await wall(page).getAttribute('data-state'), 'pending');
+      assert.equal(await wall(page).locator('[data-archive-fallback]').count(), 1);
+      assert.equal(await page.locator(canvasSelector).count(), 0);
+      await project(page, 'catalog').click();
+      assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
+      await page.evaluate(() => { window.holdFrame = false; });
+      await page.waitForFunction(() => window.heldScan?.playState === 'paused');
+      await page.waitForTimeout(800);
+      assert.equal(await wall(page).locator('.ns-archive-poster[data-exit="scan"]').count(), 1);
+      await page.evaluate(() => window.heldScan.cancel());
+      await wall(page).locator('.ns-archive-poster').waitFor({ state: 'detached' });
+      assert.equal(await wall(page).getAttribute('data-state'), 'ready');
+    }, { lightweightRenderer: true });
+
+    await check(browser, 'task summaries include both approval flows without fetching proposals', async page => {
+      await home(page);
+      await project(page, 'local').getByText('2 待审批任务', { exact: true }).waitFor();
+      await project(page, 'local').getByTitle('记忆').filter({ hasText: '17' }).waitFor();
+      assert.equal(await page.locator('[data-project-signal="approval"]').count(), 1);
+      assert.equal(await page.evaluate(() => qaArchive.approvalCalls.some(([cmd]) => cmd === 'list_agent_actions')), false);
+    }, { graphics: 'off', summary: true });
+
     await check(browser, 'the real archive spans the stage, renders its approval signal and continues drawing', async page => {
       await home(page);
       assert.equal(await page.evaluate(() => window.qa.workspaces.length), 3);
@@ -396,10 +460,23 @@ async function check(browser, name, run, options = {}) {
       assert.equal(await page.getByRole('list', { name: '最近项目' }).getByRole('button').count(), 3);
       assert.equal(await page.getByRole('img').count(), 0);
       await page.waitForFunction(() => window.qaArchive.signals.has('approval'), null, { polling: 50 });
+      await page.locator('.ns-archive-poster').waitFor({ state: 'detached' });
+      assert.deepEqual(await page.evaluate(() => window.qaArchive.reveals), [
+        { animation: 'ns-archive-scan', ready: true, interactive: false, single: false },
+      ], 'only reveal rendered frames and never block pointer input');
       const baseline = await page.evaluate(() => ({ draws: window.qaArchive.draws, poses: window.qaArchive.poses.size }));
       await page.waitForFunction(({ draws, poses }) => window.qaArchive.draws > draws && window.qaArchive.poses.size > poses,
         baseline, { polling: 50 });
       await screenshot(page, 'stage7-archive-dark.png', canvas);
+      await page.mouse.move(1050, 410);
+      assert.equal(await canvas.evaluate(el => el.matches(':hover')), true);
+      await page.waitForTimeout(1900);
+      await settle(page, 550);
+      const idle = await page.evaluate(() => qaArchive.draws);
+      await page.waitForTimeout(420);
+      assert.equal(await page.evaluate(() => qaArchive.draws), idle, 'a stationary pointer must let the GPU sleep');
+      await page.mouse.move(1100, 420);
+      await page.waitForFunction(n => qaArchive.draws > n, idle, { polling: 50 });
     }, { preserveCanvas: Boolean(process.env.QA_ARCHIVE_SCREENSHOTS) });
 
     await check(browser, 'the real scene accepts hover, keyboard selection and pointer picks in static mode', async page => {
@@ -407,6 +484,7 @@ async function check(browser, name, run, options = {}) {
       const canvas = await waitForRealCanvas(page);
       assert.equal(await canvas.locator('..').getAttribute('data-static'), 'true');
       await settle(page);
+      assert.deepEqual(await page.evaluate(() => window.qaArchive.reveals), [], 'no scan in reduced motion');
       const staticDraws = await page.evaluate(() => window.qaArchive.draws);
       await page.waitForTimeout(360);
       assert.equal(await page.evaluate(() => window.qaArchive.draws), staticDraws, 'the static scene stops submitting idle frames');
@@ -428,6 +506,55 @@ async function check(browser, name, run, options = {}) {
       assert.equal(await page.locator('[data-project-row][aria-pressed="true"]').count(), 1);
       assert.equal(page.url(), base + '#/home');
     }, { graphics: 'low', reducedMotion: 'reduce', preserveCanvas: Boolean(process.env.QA_ARCHIVE_SCREENSHOTS) });
+
+    await check(browser, 'wave and Mobius share one canvas, project and persisted arrangement', async page => {
+      await home(page);
+      const canvas = await waitForRealCanvas(page);
+      const button = name => page.getByRole('button', { name, exact: true });
+      const group = page.getByRole('group', { name: '档案排列', exact: true });
+      await group.waitFor();
+      const arranged = name => page.locator('[data-loaded="true"][data-arrangement="' + name + '"]').waitFor();
+      assert.equal(await button('波浪').getAttribute('aria-pressed'), 'true');
+      await arranged('wave');
+      await project(page, 'local').press('ArrowDown');
+      await canvas.evaluate(element => { window.qaArchive.canvas = element; });
+      await button('莫比乌斯环').press('Enter');
+      await arranged('mobius');
+      assert.equal(await button('莫比乌斯环').getAttribute('aria-pressed'), 'true');
+      assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
+      assert.equal(await canvas.evaluate(element => element === window.qaArchive.canvas), true);
+      await button('检视').click();
+      await page.locator('[data-inspection="ready"]').waitFor();
+      await page.keyboard.press('Escape');
+      await arranged('mobius');
+      assert.equal(await button('莫比乌斯环').getAttribute('aria-pressed'), 'true');
+      await button('波浪').click();
+      await arranged('wave');
+      await button('莫比乌斯环').click();
+      await arranged('mobius');
+      assert.equal(await canvas.evaluate(element => element === window.qaArchive.canvas), true);
+      assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
+      await page.reload();
+      await waitForRealCanvas(page);
+      await arranged('mobius');
+      assert.equal(await button('莫比乌斯环').getAttribute('aria-pressed'), 'true');
+      await button('波浪').click();
+      await arranged('wave');
+      assert.equal(await button('波浪').getAttribute('aria-pressed'), 'true');
+    }, { graphics: 'low', reducedMotion: 'reduce' });
+
+    await check(browser, 'static posters follow the layout choice without creating a WebGL canvas', async page => {
+      await home(page);
+      await verifyFallback(page, 'dark');
+      const image = wall(page).locator('[data-archive-fallback]');
+      assert.match(await image.getAttribute('src'), /archive-wave\.webp$/);
+      await page.getByRole('button', { name: '莫比乌斯环', exact: true }).click();
+      await verifyFallback(page, 'dark');
+      assert.match(await image.getAttribute('src'), /archive-fallback-dark\.webp$/);
+      await page.getByRole('button', { name: '波浪', exact: true }).click();
+      await verifyFallback(page, 'dark');
+      assert.match(await image.getAttribute('src'), /archive-wave\.webp$/);
+    }, { graphics: 'off' });
 
     await check(browser, 'double click opens, disposes WebGL, and keyboard return settles the cabinet', async page => {
       await page.clock.install();
@@ -458,6 +585,9 @@ async function check(browser, name, run, options = {}) {
       await page.locator(canvasSelector).waitFor();
       await page.waitForFunction(() => window.qaArchive.events.includes('returning'));
       await page.locator('main[data-archive-transition="idle"]').waitFor();
+      assert.deepEqual(await page.evaluate(() => window.qaArchive.reveals.at(-1)), {
+        animation: 'ns-archive-crossfade', ready: true, interactive: false, single: true,
+      }, 'the returning model should match the single plate, not the loop');
       assert.equal(await project(page, 'catalog').getAttribute('aria-pressed'), 'true');
     }, { lightweightRenderer: true });
 
@@ -477,6 +607,50 @@ async function check(browser, name, run, options = {}) {
       assert.deepEqual(await page.evaluate(() => window.qaArchive.handoff), { kind: 'paper', durationMs: 120 });
       await page.clock.resume();
     }, { graphics: 'low', lightweightRenderer: true });
+
+    await check(browser, 'the entire project index, including a second page, supports inspection', async page => {
+      await page.addInitScript(async () => {
+        if (!/^https?:$/.test(location.protocol)) return;
+        if (!window.qa) await new Promise(resolve => window.addEventListener('noosphere-qa-fixture-ready', resolve, { once: true }));
+        const [first] = window.qa.workspaces;
+        for (let i = 4; i <= 15; i++) window.qa.workspaces.push({
+          ...first, id: 'extra-' + i, name: '附加工作区 ' + i, project_path: 'D:/Fixtures/Archive/' + i,
+        });
+      });
+      await home(page);
+      const rows = page.getByRole('list', { name: '最近项目' }).getByRole('button');
+      await rows.nth(14).waitFor();
+      await page.locator(canvasSelector).waitFor({ timeout: 60000 });
+      await rows.first().press('End');
+      // The row receives focus before React commits the page containing its cassette.
+      await rows.last().and(page.locator(':focus[aria-pressed="true"]')).waitFor();
+      assert.equal(await rows.last().getAttribute('aria-pressed'), 'true');
+      const controls = page.getByRole('group', { name: '档案控制台' });
+      await controls.getByRole('button', { name: '检视', exact: true }).click();
+      await page.locator('[data-project-wall] [data-inspection="ready"]').waitFor();
+      await controls.getByRole('button', { name: '下一个项目', exact: true }).click();
+      await page.locator('[data-project-wall] [data-inspection="preview"]').waitFor();
+      assert.equal(await rows.first().getAttribute('aria-pressed'), 'true');
+      await controls.getByRole('button', { name: '上一个项目', exact: true }).click();
+      assert.equal(await rows.last().getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }, { graphics: 'low' });
+
+    await check(browser, 'first run can inspect a blank specimen without adding a project', async page => {
+      await home(page);
+      const controls = page.getByRole('group', { name: '档案控制台' });
+      const specimen = controls.getByRole('button', { name: '检视样片', exact: true });
+      await specimen.waitFor({ timeout: 60000 });
+      await specimen.click();
+      await page.locator('[data-project-wall] [data-inspection="ready"]').waitFor();
+      await controls.getByRole('button', { name: '放大', exact: true }).click();
+      await controls.getByRole('button', { name: '复位视角' }).filter({ hasText: '120%' }).waitFor();
+      await page.keyboard.press('Escape');
+      await specimen.waitFor();
+      assert.equal(await page.locator('[data-project-row]').count(), 0);
+      assert.equal(await page.getByRole('button', { name: '打开目录', exact: true }).isDisabled(), true);
+      assert.equal(await page.evaluate(() => window.qa.workspaces.some(item => !!item.project_path)), false);
+    }, { empty: true, graphics: 'low' });
 
     await check(browser, 'first run shows an empty wall and prints the new directory once', async page => {
       await home(page);

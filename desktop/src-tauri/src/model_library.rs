@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -133,7 +133,12 @@ impl Library {
         if file.metadata().map_err(|e| e.to_string())?.len() > MAX_INDEX_BYTES {
             return Err("模型注册表超出大小限制".into());
         }
-        let lib: Self = serde_json::from_reader(file.take(MAX_INDEX_BYTES))
+        Self::read_index(file)
+    }
+    fn read_index(reader: impl Read) -> Result<Self, String> {
+        // serde_json's stream deserializer reads one byte at a time. Buffer
+        // the bounded source so a large registry doesn't issue one syscall per byte.
+        let lib: Self = serde_json::from_reader(BufReader::new(reader.take(MAX_INDEX_BYTES)))
             .map_err(|e| format!("模型注册表损坏，请从备份恢复：{e}"))?;
         if lib.version != 1 {
             return Err(format!(

@@ -48,7 +48,11 @@ pub async fn list_agent_actions(workspace_id:String,run_id:String)->Result<Value
 #[tauri::command]
 pub async fn decide_agent_action(workspace_id:String,id:String,decision:String)->Result<Value,ApiError>{validate_id(&workspace_id)?;validate_id(&id)?;if !["approve","reject","cancel","rollback"].contains(&decision.as_str()){return Err(ApiError::new("无效的操作决定"));}request(format!("/api/workspaces/{workspace_id}/actions/{id}"),Some(serde_json::json!({"decision":decision}))).await}
 #[tauri::command]
-pub async fn list_knowledge(workspace_id:String)->Result<Value,ApiError>{validate_id(&workspace_id)?;request(format!("/api/workspaces/{workspace_id}/knowledge"),None).await}
+pub async fn list_knowledge(workspace_id: String, count_only: Option<bool>) -> Result<Value, ApiError> {
+    validate_id(&workspace_id)?;
+    let query = if count_only == Some(true) { "?count_only=true" } else { "" };
+    request(format!("/api/workspaces/{workspace_id}/knowledge{query}"), None).await
+}
 #[tauri::command]
 pub async fn save_knowledge(workspace_id:String,memory:Value)->Result<Value,ApiError>{validate_id(&workspace_id)?;request(format!("/api/workspaces/{workspace_id}/knowledge"),Some(memory)).await}
 #[tauri::command]

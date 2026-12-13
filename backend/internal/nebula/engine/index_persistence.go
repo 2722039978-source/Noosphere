@@ -92,15 +92,23 @@ func atomicWrite(path string, data []byte) error {
 
 // Records returns a stable copy of live values in a namespace, including after restart.
 func (e *Engine) Records(prefix string) map[string][]byte {
+	records, _ := e.RecordsSince(prefix, 0)
+	return records
+}
+
+// RecordsSince returns a full snapshot, or nil when the caller's snapshot is
+// still current. Revisions only apply to this engine instance and prefix.
+func (e *Engine) RecordsSince(prefix string, revision uint64) (map[string][]byte, uint64) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if revision != 0 && revision == e.recordRevision {
+		return nil, revision
+	}
 	out := make(map[string][]byte)
-	e.lsm.ForEach(func(k, v []byte) bool {
-		if strings.HasPrefix(string(k), prefix) {
-			value, _ := decodeRecord(v)
-			out[string(k)] = append([]byte(nil), value...)
-		}
+	e.lsm.ForEachPrefix([]byte(prefix), func(k, v []byte) bool {
+		value, _ := decodeRecord(v)
+		out[string(k)] = append([]byte(nil), value...)
 		return true
 	})
-	return out
+	return out, e.recordRevision
 }

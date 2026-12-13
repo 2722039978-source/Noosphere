@@ -238,35 +238,56 @@
   background:
     radial-gradient(ellipse 64% 40% at 52% 2%, rgba(255, 158, 76, 0.13) 0%, rgba(255, 134, 48, 0.04) 44%, transparent 74%),
     radial-gradient(ellipse 40% 30% at 88% 96%, rgba(185, 228, 50, 0.055) 0%, transparent 68%);
-  will-change: transform, opacity;
-  animation: ns-studio-drift 16s ease-in-out infinite alternate;
+  animation: ns-studio-drift 2.4s ease-in-out;
 }
 
-:root[data-motion='off'] .ns-stage-glow::before {
+:root:not([data-motion='full']) .ns-stage-glow::before,
+:root[data-surface-quality='low'] .ns-stage-glow::before {
   animation: none;
 }
 
-/* Focused composer dock casts a warm amber halo onto the dark desk */
+/* The surround carries text focus so the textarea stays uninterrupted. */
 .ns-composer-dock {
-  transition: border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-normal) var(--motion-ease);
+  position: relative;
+  border-radius: 4px;
+  box-shadow: 0 8px 32px #0003;
+  transition: border-color var(--motion-fast) var(--motion-ease);
 }
 
-.ns-composer-dock:focus-within {
-  border-color: rgba(255, 148, 66, 0.48);
-  box-shadow:
-    var(--specular-top),
-    0 0 0 1px rgba(255, 148, 66, 0.24),
-    0 16px 42px -12px rgba(255, 148, 66, 0.22),
-    var(--shadow-dock);
+.ns-composer-dock:focus-within { border-color: var(--accent-amber); }
+.ns-composer-dock:has(textarea:focus-visible) {
+  box-shadow: 0 0 0 1px var(--accent-amber-edge);
+}
+.ns-composer-dock textarea:focus-visible { outline: none; }
+.ns-composer-dock:focus-within::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  pointer-events: none;
+  background: var(--accent-amber);
 }
 
-/* Startup curtain studio halo & reveal transitions */
+.ns-composer-dock .ns-send-button {
+  background: #ffebce;
+  color: #141310;
+  box-shadow: none;
+}
+
+.ns-composer-dock .ns-send-button:enabled:hover { background: var(--accent-amber); }
+@media (forced-colors: active) {
+  .ns-composer-dock textarea:focus-visible { outline: 2px solid Highlight; }
+}
+
+/* The first frame shares the same paper and static render as the archive. */
+[data-archive-layout='wave'] { --archive-cover: url('/assets/archive/archive-wave.webp'); }
+[data-archive-layout='mobius'] { --archive-cover: url('/assets/archive/archive-fallback-dark.webp'); }
+
 .ns-startup-curtain {
-  background-color: var(--surface-chassis);
-  background-image:
-    radial-gradient(ellipse 56% 40% at 50% 24%, rgba(255, 152, 68, 0.13) 0%, rgba(255, 132, 46, 0.035) 45%, transparent 72%),
-    radial-gradient(ellipse 36% 28% at 78% 82%, rgba(185, 228, 50, 0.05) 0%, transparent 68%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='11' viewBox='0 0 9 11'%3E%3Crect width='1' height='1' x='1' y='2' fill='%237b736a' opacity='.13'/%3E%3Crect width='1' height='1' x='6' y='7' fill='%237b736a' opacity='.13'/%3E%3C/svg%3E");
+  background-image: radial-gradient(circle, #463e351e .7px, transparent .9px);
+  background-size: 20px 20px;
   transition: opacity 420ms var(--motion-ease), transform 420ms var(--motion-ease);
 }
 
@@ -285,16 +306,18 @@
   animation: ns-beam-pulse 1.6s ease-in-out infinite;
 }
 
-/* Fluid page & view transitions eliminating abrupt route cuts */
+/* Route changes only move the reading plane. The archive choreographs
+ * its own entrance so the paper stays opaque throughout the handoff. */
 @keyframes ns-view-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.994);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
+  from { opacity: .12; transform: translate3d(0, var(--route-shift, 8px), 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes ns-page-rule {
+  0% { transform: scaleX(0); opacity: 0; }
+  22% { opacity: .9; }
+  70% { transform: scaleX(1); opacity: .55; }
+  100% { transform: scaleX(1); opacity: 0; }
 }
 
 @keyframes ns-reticle-in {
@@ -319,19 +342,27 @@
   }
 }
 
-.ns-view-enter {
-  animation: ns-view-in 280ms var(--motion-ease) backwards;
-}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='off']) .ns-view-enter[data-page='content'] {
+    animation: ns-view-in 260ms var(--motion-ease) backwards;
+  }
 
-.ns-view-enter .ns-surface,
-.ns-view-enter [data-project-brief] {
-  animation: ns-view-in 320ms var(--motion-ease) backwards;
-}
+  .ns-view-enter[data-navigation='POP'] { --route-shift: -8px; }
 
-.ns-view-enter .ns-surface:nth-of-type(2) { animation-delay: 40ms; }
-.ns-view-enter .ns-surface:nth-of-type(3) { animation-delay: 80ms; }
-.ns-view-enter .ns-surface:nth-of-type(4) { animation-delay: 120ms; }
-.ns-view-enter .ns-surface:nth-of-type(5) { animation-delay: 160ms; }
+  :root:not([data-motion='off']) .ns-view-enter[data-page='content']::before {
+    content: '';
+    position: absolute;
+    z-index: 4;
+    inset: 0 0 auto;
+    height: 2px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--accent-amber) 86%, #ffdf9b);
+    transform-origin: left;
+    animation: ns-page-rule .36s cubic-bezier(.24,.65,.27,1) both;
+  }
+
+  .ns-view-enter[data-navigation='POP']::before { transform-origin: right !important; }
+}
 
 .ns-reticle-enter {
   animation: ns-reticle-in 320ms var(--motion-ease) backwards;
@@ -385,4 +416,104 @@
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.ns-desktop-titlebar.ns-paper {
+  border-color: var(--border-active);
+}
+
+.ns-wordmark {
+  font: 800 19px/1 Arial, var(--font-sans);
+  letter-spacing: -.044em;
+  -webkit-text-stroke: .4px;
+}
+
+.ns-desktop-titlebar .ns-well {
+  background: transparent;
+}
+
+.ns-desktop-titlebar .ns-well:hover {
+  background: var(--secondary);
+}
+
+.ns-navigation {
+  border-right-color: var(--border-active);
+}
+
+.ns-navigation .ns-navigation-link {
+  min-height: 38px;
+  font-size: 15px;
+  color: var(--ink);
+  border-radius: 2px;
+}
+
+.ns-navigation-link > svg { width: 18px; height: 18px; }
+.ns-navigation .ns-navigation-link[aria-current='page'] {
+  color: var(--paper);
+  background: var(--ink);
+  border-color: var(--ink);
+  --signal-tint-ink: #ffac97;
+}
+
+.ns-navigation .ns-lightguide::before {
+  border-radius: 0;
+  inset-block: 0;
+  background: var(--orange);
+  box-shadow: none;
+  width: 3px;
+}
+
+.ns-navigation li.ns-active-wash {
+  background: #e6ddcf;
+  border-radius: 2px;
+}
+
+.ns-navigation :is(section, footer) { border-color: var(--border-hairline); }
+.ns-navigation h2 { font-weight: 600; color: var(--ink); }
+.ns-navigation section h2 { font-size: 13px; }
+.ns-navigation section h3 { font-size: 12px; }
+.ns-navigation .ns-well { border-color: var(--border-seam); }
+.ns-navigation .ns-well:hover { background: var(--secondary); }
+
+[data-project-brief] {
+  border-radius: 4px;
+  box-shadow: none;
+  background: #1d1e20;
+}
+
+[data-project-brief]::after { display: none; }
+[data-project-brief] h1 { font-size: 24px; line-height: 1.38; }
+[data-project-brief] p { margin-top: 3px; font-size: 12px; }
+
+.ns-startup-progress .ns-wordmark { font-size: clamp(24px, 2.6vw, 36px); }
+.ns-startup-progress header { border-color: var(--border-active); }
+.ns-startup-progress header .ns-wordmark { margin-bottom: 5px; }
+@media (min-width: 64rem) {
+  .ns-startup-curtain {
+    grid-template-columns: minmax(340px, 36%) 1fr;
+    gap: 4vw;
+    padding-inline: clamp(32px, 5vw, 108px);
+  }
+  .ns-startup-curtain::after {
+    content: '';
+    width: min(100%, calc((100vh - 48px) * 1.3834));
+    aspect-ratio: 2800 / 2024;
+    background: var(--archive-cover) center / contain no-repeat;
+  }
+  .ns-startup-curtain[data-archive-layout='wave']::after {
+    mask-image: radial-gradient(ellipse 51% 58% at 50% 42%, black 52%, #000c 71%, transparent 100%);
+  }
+}
+
+@media (min-width: 80rem) {
+  .ns-desktop-titlebar[data-workspace='true'] { grid-template-columns: minmax(0, 1.34fr) auto minmax(0, 1fr); }
+  .ns-desktop-titlebar .ns-wordmark + button {
+    border-left: 1px solid var(--border-seam);
+    border-radius: 0;
+    padding-left: 12px;
+  }
+}
+
+@media (max-width: 40rem) {
+  .ns-wordmark { padding-inline: 3px; font-size: 17px; gap: 6px; }
 }

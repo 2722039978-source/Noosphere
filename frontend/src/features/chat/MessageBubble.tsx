@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from "react";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { StatusDot } from '@/components/ui/status-dot';
 import { CitationChip } from '@/components/workbench/CitationChip';
 import { splitProjectReferences } from './chat-backup';
-import { useChatStore, type ChatMessage } from "./chat-store";
+import { selectStreamMessage, useChatStore, type ChatMessage } from "./chat-store";
 import { AgentTaskRecord } from '@/components/AgentTaskRecord';
 import { MessageEvidence, useOpenMessageCitation } from './MessageEvidence';
 import { addNotebookCitations, citationLabel, messageCitationIndex } from './message-citations';
@@ -115,7 +115,15 @@ interface Props {
   scrollContainer?: RefObject<HTMLDivElement>;
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, onRegenerate, highlightRequest, scrollContainer, workspaceId, sessionId }: Props) {
+const noSubscription = () => () => {};
+
+export const MessageBubble = memo(function MessageBubble({ message: snapshot, onRegenerate, highlightRequest, scrollContainer, workspaceId, sessionId }: Props) {
+  // Subscribe only for the active reply. Restored history needs no per-message listeners.
+  const message = useSyncExternalStore(
+    snapshot.streaming && sessionId ? useChatStore.subscribe : noSubscription,
+    () => snapshot.streaming && sessionId ? selectStreamMessage(useChatStore.getState(), sessionId, snapshot.id) ?? snapshot : snapshot,
+    () => snapshot,
+  );
   const isUser = message.role === "user";
   const messageRef = useRef<HTMLDivElement>(null);
   const highlighted = highlightRequest !== undefined;

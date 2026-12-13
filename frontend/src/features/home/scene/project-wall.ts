@@ -1,534 +1,368 @@
 import * as THREE from 'three';
-import type { CardAppearance } from './appearance';
-import { cellKey, COLUMN_SPACING, ROW_SPACING, type ArchiveCell } from './archive-loop';
-import {
-  archiveWave,
-  baselineSelectionWave,
-  columnStrength,
-  damp,
-  idleWave,
-  INSPECTION_LIFT,
-  returnStep,
-  settlingWave,
-  smooth,
-  spring,
-  type Spring,
-} from './motion';
-import { ARCHIVE_MOTION, PROJECT_CELLS, clampProgress, projectEase, type ProjectArchiveCard, type ProjectArchiveTransition } from './project-archive';
-import { ProjectLabels } from './project-labels';
-import type { ProjectLook } from './project-look';
+import { ARCHIVE_CASSETTES, createArchiveLoop, LOOP_ADDRESSES, PROJECT_SLOTS, type ArchiveCell } from './archive-loop';
+import { ArchiveLayouts } from './archive-layouts';
+import type { ArchiveRack } from './archive-rack';
+import { contactShadow } from './contact-shadow';
+import { baselineSelectionWave, damp, smooth, spring, type Spring } from './motion';
+import { ARCHIVE_MOTION, clampProgress, type ArchiveLayout, type ProjectArchiveCard, type ProjectArchiveTransition } from './project-archive';
+import { ProjectLabel } from './project-labels';
+import { indexColors, type ProjectLook } from './project-look';
 
-type Track = { value: number; goal: number; from: number; start: number; duration: number };
-const track = (value: number): Track => ({ value, goal: value, from: value, start: 0, duration: 0 });
-
-function advance(track: Track, goal: number, now: number, duration: number) {
-  if (track.goal !== goal) {
-    track.from = track.value;
-    track.goal = goal;
-    track.start = now;
-    track.duration = duration;
-  }
-  if (!duration) track.duration = 0;
-  const progress = duration && track.duration
-    ? clampProgress((now - track.start) * 1000 / track.duration) : 1;
-  track.value = THREE.MathUtils.lerp(track.from, track.goal, projectEase(progress));
-  return progress < 1;
-}
-
-const selectedLift = 1.65;
-const occupiedLift = .16;
-const hoverLift = .24;
-const defaultAim = new THREE.Vector3(-1.091, .72, .481);
-const archiveYaw = THREE.MathUtils.degToRad(52);
-const archiveElevation = THREE.MathUtils.degToRad(25);
-const overviewDirection = new THREE.Vector3(
-  -Math.sin(archiveYaw) * Math.cos(archiveElevation), Math.sin(archiveElevation),
-  Math.cos(archiveYaw) * Math.cos(archiveElevation),
-);
-const inspectionDirection = new THREE.Vector3(-.10, .09, 1).normalize();
-
-type Pulse = { row: number; lane: number; time: number };
-type CardPose = { lift: Spring; emphasis: Track; alert: Track; running: Track };
 type SceneParts = {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   model: THREE.Group;
-  guide?: THREE.BufferGeometry;
-  labelBounds?: THREE.Box3;
+  rack: ArchiveRack;
+  pipe: THREE.MeshPhysicalMaterial;
+  latch: THREE.MeshPhysicalMaterial;
+  labelBounds: THREE.Box3;
   bounds: THREE.Box3;
-  instances: THREE.InstancedMesh[];
-  cells: ArchiveCell[];
-  positions: THREE.Vector3[];
-  appearance: CardAppearance;
   anisotropy: number;
-  aimHeroLight?: (target: THREE.Vector3, cursorX: number, cursorY: number, ambientTime: number, accent?: THREE.Color, accentStrength?: number) => void;
+  aimHeroLight: (target: THREE.Vector3, cursorX: number, cursorY: number, time: number, accent: THREE.Color, strength: number) => void;
   insetFraction: () => number;
 };
 
-/** Supplies dynamic wave, ripple, spring extraction, inspection & texture state to the archive rig. */
+const { lerp, clamp } = THREE.MathUtils;
+const ivory = new THREE.Color('#c5b299');
+const standby = new THREE.Color('#ae9070');
+const colors = indexColors.map(color => new THREE.Color(color));
+
+/** Keep one continuous pose from the selected leaf through to the optical instrument. */
 export class ProjectWall {
+  private cells = createArchiveLoop();
+  private mounts = LOOP_ADDRESSES.map(index => this.cells[index]);
+  private layouts = new ArchiveLayouts();
+  private frustum = new THREE.Frustum();
+  private crop = new THREE.Matrix4();
+  private sphere = new THREE.Sphere();
   private cards: readonly ProjectArchiveCard[] = [];
-  private byCell = new Map<string, ProjectArchiveCard>();
-  private poses = new Map<string, CardPose>();
-  private labels?: ProjectLabels;
-  private guide?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-  private layoutHash = '';
+  private slots = new Map<number, ProjectArchiveCard>();
+  private lifts = new Map<string, Spring>();
+  private label: ProjectLabel;
   private transition: ProjectArchiveTransition = { kind: 'idle' };
-  private transitionStart?: number;
-  private motionOwner?: string;
-  private settledReturn?: string;
   private selected: string | null = null;
   private hovered: string | null = null;
   private inspecting = false;
+  private activeId?: string;
+  private lastTime?: number;
+  private studioTime = 0;
+  private entrance?: number;
+  private pulses: { index: number; time: number }[] = [];
 
-  /* Spring-damped spatial motion & wave choreography (restored from 8902496) */
-  private lastTime = 0;
-  private focusX = spring(0);
-  private focusZ = spring(0);
-  private shoulder = spring(12);
-  private laneFocus = spring(2);
   private inspectBlend = spring(0);
-  private rotationY = 0;
-  private targetRotationY = 0;
-  private rotationX = 0;
-  private targetRotationX = 0;
+  private zoom = spring(1);
+  private magnification = 1;
+  private yaw = spring(0);
+  private pitch = spring(0);
+  private targetYaw = 0;
+  private targetPitch = 0;
+  private pan = new THREE.Vector2();
+  private pointer = new THREE.Vector2();
+  private cursor = new THREE.Vector2();
 
-  /* Entrance sweeping scan wave + radial click/selection ripple pulses */
-  private entranceScan = 22.0;
-  private entranceBlend = 1.0;
-  private entranceTriggered = false;
-  private pulses: Pulse[] = [];
-  private pendingSelectionPulse = false;
-
-  private cursorX = track(0);
-  private cursorY = track(0);
-  private pointerGoalX = 0;
-  private pointerGoalY = 0;
-  private heroAccent = new THREE.Color('#FF9442');
-  private heroAccentStrength = 0;
-  private heroLightTarget = new THREE.Vector3();
-  private box = new THREE.Box3();
-  private matrix = new THREE.Matrix4();
-  private point = new THREE.Vector3();
-  private inspectionTarget = new THREE.Vector3();
-  private dummy = new THREE.Object3D();
-  private color = new THREE.Color();
+  private shadow = contactShadow();
   private amber = new THREE.Color();
   private teal = new THREE.Color();
   private signal = new THREE.Color();
-  private visibleColor = new THREE.Color(1, 1, 1);
-  private blankColor = new THREE.Color();
-  private activeId?: string;
+  private light = new THREE.Color();
+  private color = new THREE.Color();
+  private pose = new THREE.Object3D();
+  private euler = new THREE.Euler();
+  private rig = new THREE.Quaternion();
+  private facing = new THREE.Quaternion();
+  private matrix = new THREE.Matrix4();
+  private localRay = new THREE.Ray();
+  private point = new THREE.Vector3();
+  private target = new THREE.Vector3();
+
   lift = 0;
   detail = 0;
   settled = true;
   completedFrames = 0;
 
-  constructor(private parts: SceneParts, private look: ProjectLook) {
-    const { scene, guide, anisotropy, labelBounds } = parts;
-    if (guide) {
-      const material = new THREE.MeshBasicMaterial({
-        color: '#ffffff', toneMapped: false, fog: true, transparent: true, polygonOffset: true,
-        polygonOffsetFactor: -2, polygonOffsetUnits: -3, depthWrite: false,
-      });
-      this.guide = new THREE.InstancedMesh(guide, material, parts.cells.length);
-      this.guide.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.guide.frustumCulled = false;
-      scene.add(this.guide);
-    }
-    if (labelBounds) this.labels = new ProjectLabels(scene, anisotropy, labelBounds);
-    parts.bounds.getCenter(this.inspectionTarget);
+  constructor(private parts: SceneParts, look: ProjectLook) {
+    this.label = new ProjectLabel(parts.model, parts.anisotropy, parts.labelBounds);
+    parts.scene.add(this.shadow);
     this.applyLook(look);
   }
 
-  dispose() { this.labels?.dispose(); }
-
-  updateFont() { this.labels?.markFontLoaded(); this.labels?.sync(this.cards, this.look); }
-
   applyLook(look: ProjectLook) {
-    this.look = look;
-    this.blankColor.set(look.blank);
     this.amber.set(look.amber);
     this.teal.set(look.teal);
     this.signal.set(look.signal);
-    this.renderOccupancy();
-    this.labels?.sync(this.cards, look);
+  }
+
+  updateFont() {
+    this.label.refreshFont();
+    this.parts.rack.labelProjects(this.cards);
   }
 
   setCards(cards: readonly ProjectArchiveCard[]) {
-    const nextLayout = JSON.stringify(cards.map(card => card.id));
     this.cards = cards;
-    this.labels?.sync(cards, this.look);
-    if (this.layoutHash !== nextLayout) {
-      this.layoutHash = nextLayout;
-      this.byCell = new Map(cards.map((card, index) => [cellKey(PROJECT_CELLS[index]), card]));
-      const ids = new Set(cards.map(card => card.id));
-      for (const id of this.poses.keys()) if (!ids.has(id)) this.poses.delete(id);
-      this.renderOccupancy();
-    } else {
-      cards.forEach((card, index) => this.byCell.set(cellKey(PROJECT_CELLS[index]), card));
+    this.parts.rack.labelProjects(cards);
+    this.slots.clear();
+    cards.forEach((card, index) => this.slots.set(PROJECT_SLOTS[index], card));
+    for (const id of this.lifts.keys()) {
+      if (!cards.some(card => card.id === id)) this.lifts.delete(id);
     }
   }
 
-  private renderOccupancy() {
-    for (const instance of this.parts.instances) {
-      this.parts.cells.forEach((cell, index) => instance.setColorAt(index,
-        this.byCell.has(cellKey(cell)) ? this.visibleColor : this.blankColor));
-      if (instance.instanceColor) instance.instanceColor.needsUpdate = true;
-    }
-  }
+  setLayout(layout: ArchiveLayout) { this.layouts.setLayout(layout); }
+  get layoutProgress() { return this.layouts.progress; }
 
-  triggerEntrance() {
-    this.entranceScan = 22.0;
-    this.entranceBlend = 1.0;
-    this.entranceTriggered = true;
-    this.emitPulseAt({ row: 12, lane: 2 });
-  }
+  triggerEntrance() { this.entrance = undefined; }
 
   emitPulseAt(cell: ArchiveCell) {
-    const now = this.lastTime || performance.now() / 1000;
-    this.pulses.push({ row: cell.row, lane: cell.lane, time: now });
-    if (this.pulses.length > 6) this.pulses.shift();
+    this.pulses.push({ index: cell.index, time: performance.now() / 1000 });
+    if (this.pulses.length > 4) this.pulses.shift();
   }
 
   select(id: string | null) {
-    if (this.selected !== id) {
-      this.settledReturn = undefined;
-      if (this.selected !== null && id !== null) this.pendingSelectionPulse = true;
-      this.targetRotationY = 0;
-      this.targetRotationX = 0;
-    }
+    if (id === this.selected) return;
     this.selected = id;
+    this.resetView();
+    const index = this.cards.findIndex(card => card.id === id);
+    if (index >= 0 && this.completedFrames) this.emitPulseAt(this.cells[PROJECT_SLOTS[index]]);
   }
-
   hover(id: string | null) { this.hovered = id; }
-
   setInspecting(value: boolean) {
     if (this.inspecting === value) return;
     this.inspecting = value;
-    if (!value) {
-      this.targetRotationY = 0;
-      this.targetRotationX = 0;
-    }
+    this.resetView();
   }
-
   isInspecting() { return this.inspecting; }
-
-  rotateBy(dx: number, dy: number) {
-    if (!this.inspecting) return;
-    this.targetRotationY = THREE.MathUtils.clamp(this.targetRotationY + dx * 0.0055, -0.85, 0.85);
-    this.targetRotationX = THREE.MathUtils.clamp(this.targetRotationX + dy * 0.0032, -0.26, 0.26);
+  resetView() {
+    // Reset over the short arc even after several complete turns.
+    this.yaw.value = THREE.MathUtils.euclideanModulo(this.yaw.value + Math.PI, 2 * Math.PI) - Math.PI;
+    this.targetPitch = this.targetYaw = 0;
+    this.pan.set(0, 0);
+    this.magnification = 1;
+  }
+  setZoom(value: number) {
+    this.magnification = value;
+    const limit = (value - 1) * .5;
+    this.pan.clampScalar(-limit, limit);
   }
 
-  setPointer(nx: number, ny: number) {
-    this.pointerGoalX = THREE.MathUtils.clamp(nx, -1, 1);
-    this.pointerGoalY = THREE.MathUtils.clamp(ny, -1, 1);
+  dragBy(dx: number, dy: number, pan: boolean) {
+    if (pan && this.magnification > 1 && this.inspecting) {
+      const limit = (this.magnification - 1) * .5;
+      this.pan.set(clamp(this.pan.x + dx, -limit, limit), clamp(this.pan.y - dy, -limit, limit));
+      return;
+    }
+    this.targetYaw = this.inspecting ? this.targetYaw + dx * 4.95 : clamp(this.targetYaw + dx * 3.8, -.75, .75);
+    const pitchLimit = this.inspecting ? 1.41 : .74;
+    this.targetPitch = clamp(this.targetPitch + dy * 3.1, -pitchLimit, pitchLimit);
+  }
+  releaseOrbit() {
+    if (!this.inspecting) this.resetView();
+  }
+
+  setPointer(x: number, y: number) {
+    this.pointer.set(clamp(x, -1, 1), clamp(y, -1, 1));
   }
 
   setTransition(transition: ProjectArchiveTransition) {
-    const previous = this.transition;
-    if (previous.kind === transition.kind && previous.id === transition.id && previous.startedAt === transition.startedAt) return;
     this.transition = transition;
-    this.transitionStart = transition.startedAt;
-    this.motionOwner = transition.id ?? this.selected ?? undefined;
-    if (transition.kind === 'returning') {
-      this.settledReturn = this.motionOwner;
-      this.inspecting = false;
-      this.targetRotationY = 0;
-      this.targetRotationX = 0;
-    }
-    if (transition.kind === 'opening') {
-      this.inspecting = false;
-      this.targetRotationY = 0;
-      this.targetRotationX = 0;
-    }
+    if (transition.kind !== 'idle') this.resetView();
   }
 
-  private getPose(card: ProjectArchiveCard, lift: number, emphasis: number) {
-    let pose = this.poses.get(card.id);
-    if (!pose) {
-      pose = {
-        lift: spring(lift),
-        emphasis: track(emphasis),
-        alert: track(Number(Boolean(card.pendingApprovalCount))),
-        running: track(Number(Boolean(card.running && !card.pendingApprovalCount))),
-      };
-      this.poses.set(card.id, pose);
+  private motion(now: number, reduced: boolean) {
+    const { kind, startedAt } = this.transition;
+    const elapsed = (now - (startedAt ?? now)) * 1000;
+    const dt = this.lastTime === undefined ? 0 : clamp(now - this.lastTime, 0, .064);
+    this.lastTime = now;
+    if (!reduced) this.studioTime += dt;
+    this.entrance ??= now;
+    const intro = reduced || kind !== 'idle' ? 0 : 1 - clampProgress((now - this.entrance) / .94);
+    let busy = intro > 0;
+    const ease = (state: Spring, goal: number, rate: number) => {
+      if (!reduced && this.completedFrames) damp(state, goal, rate, dt);
+      if (reduced || !this.completedFrames || Math.abs(state.value - goal) < .0005 && Math.abs(state.velocity) < .003) {
+        state.value = goal;
+        state.velocity = 0;
+      } else busy = true;
+      return state.value;
+    };
+
+    this.cursor.lerp(this.pointer, reduced ? 1 : 1 - Math.exp(-dt * 11));
+    if (this.cursor.distanceToSquared(this.pointer) > .00001) busy = true;
+    if (reduced) this.pulses.length = 0;
+    while (this.pulses.length && now - this.pulses[0].time > 1.4) this.pulses.shift();
+    const transitioning = kind !== 'idle';
+    const active = (transitioning ? this.transition.id : undefined) ?? this.selected;
+    // Opening the already inspected card should never briefly fold it back.
+    const inspecting = this.inspecting && (!transitioning || kind === 'opening');
+    let detail = ease(this.inspectBlend, inspecting ? 1 : 0, 12);
+    let print = 1;
+    if (!reduced) {
+      if (kind === 'opening') {
+        // Travel is eased once in the pose calculation. A second ease here
+        // squeezes most of the movement into the very first few frames.
+        detail = Math.max(detail, clampProgress(elapsed / ARCHIVE_MOTION.openMs));
+        busy ||= elapsed < ARCHIVE_MOTION.openMs;
+      } else if (kind === 'returning') {
+        // Let the poster dissolve before seating the project in its slot.
+        detail = 1 - clampProgress((elapsed - 70) / (ARCHIVE_MOTION.returnMs - 70));
+        busy ||= startedAt !== undefined && elapsed < ARCHIVE_MOTION.returnMs;
+      } else if (kind === 'printing') {
+        print = clampProgress(elapsed / ARCHIVE_MOTION.printMs);
+        busy ||= print < 1;
+      }
     }
-    return pose;
+    const pitch = ease(this.pitch, this.targetPitch, 16);
+    const yaw = ease(this.yaw, this.targetYaw, 16);
+    const zoom = ease(this.zoom, this.inspecting ? this.magnification : 1, 14);
+    for (const card of this.cards) {
+      const goal = card.id === active ? 1 : card.id === this.hovered ? .116 : 0;
+      let lift = this.lifts.get(card.id);
+      if (!lift) {
+        lift = spring(goal);
+        this.lifts.set(card.id, lift);
+      }
+      ease(lift, goal, 17);
+    }
+    const selectedIndex = Math.max(this.cards.findIndex(card => card.id === active), 0);
+    const focus = this.cells[PROJECT_SLOTS[selectedIndex]];
+    if (this.layouts.update(focus, reduced || !this.completedFrames, dt)) busy = true;
+    this.settled = !busy && !this.pulses.length;
+    this.detail = detail;
+    return { detail, print, pitch, yaw, zoom, active, intro };
   }
 
   update(now: number, reduced: boolean) {
-    const { cells, positions, instances, model, appearance, camera, scene } = this.parts;
-    const dt = this.lastTime > 0 ? Math.min(Math.max(now - this.lastTime, 0.001), 0.05) : 0.016;
-    this.lastTime = now;
-
-    if (!this.entranceTriggered && !reduced) {
-      this.entranceTriggered = true;
-      this.entranceScan = 22.0;
-      this.entranceBlend = 1.0;
-    }
-
-    const kind = this.transition.kind;
-    const transitioning = kind !== 'idle' && this.cards.some(card => card.id === this.motionOwner);
-    const transitionId = transitioning ? this.motionOwner : undefined;
-    const activeId = transitionId ?? this.selected;
-    const reverseHold = kind === 'returning' && this.transitionStart === undefined;
-    if (transitioning && this.transitionStart === undefined && !reverseHold) this.transitionStart = now;
-    const currentTime = (now - (this.transitionStart ?? now)) * 1000;
-
-    let transitionDetail = 0, overrideLift: number | undefined, print = 1, busy = false;
-    if (transitioning && !reduced) {
-      if (kind === 'printing') {
-        print = clampProgress(currentTime / ARCHIVE_MOTION.printMs);
-        busy = print < 1;
-      } else if (kind === 'opening') {
-        transitionDetail = projectEase((currentTime - 90) / (ARCHIVE_MOTION.openMs - 90));
-        overrideLift = THREE.MathUtils.lerp(selectedLift, INSPECTION_LIFT, projectEase(currentTime / 285));
-        busy = currentTime < ARCHIVE_MOTION.openMs;
-      } else if (kind === 'returning') {
-        transitionDetail = reverseHold ? 1 : 1 - projectEase(currentTime / 390);
-        overrideLift = reverseHold ? INSPECTION_LIFT : INSPECTION_LIFT * (1 - projectEase((currentTime - 130) / (ARCHIVE_MOTION.returnMs - 130)));
-        busy = !reverseHold && currentTime < ARCHIVE_MOTION.returnMs;
-      }
-    } else if (transitioning && kind === 'returning') {
-      overrideLift = 0;
-    }
-
-    const selectedIndex = this.cards.findIndex(card => card.id === activeId);
-    const selectedCell = PROJECT_CELLS[selectedIndex];
-    if (this.pendingSelectionPulse && selectedCell && !reduced) {
-      this.pulses.push({ row: selectedCell.row, lane: selectedCell.lane, time: now });
-      if (this.pulses.length > 6) this.pulses.shift();
-      this.pendingSelectionPulse = false;
-    }
-
-    /* Advance entrance sweep wave & expire completed radial ripple pulses */
-    if (reduced) {
-      this.entranceBlend = 0;
-      this.pulses.length = 0;
-    } else if (this.entranceBlend > 0.002) {
-      this.entranceScan += dt * 1.45;
-      if (this.entranceScan > 25.4) this.entranceBlend *= Math.exp(-dt * 2.8);
-      if (this.entranceBlend > 0.004) busy = true;
-      else this.entranceBlend = 0;
-    }
-    this.pulses = this.pulses.filter(p => now - p.time < 3.2);
-    if (this.pulses.length > 0) busy = true;
-
-    const firstFrame = this.completedFrames === 0;
-    const rate = reduced ? 35 : 5.4;
-    const goalFocusX = selectedCell ? (selectedCell.lane - 2) * COLUMN_SPACING : 0;
-    const goalFocusZ = selectedCell ? (selectedCell.row - 12) * ROW_SPACING : 0;
-    const goalShoulder = selectedCell ? selectedCell.row : 12;
-    const goalLane = selectedCell ? selectedCell.lane : 2;
-    const goalInspect = this.inspecting && !transitioning && Boolean(selectedCell) ? 1 : 0;
-
-    if (firstFrame || reverseHold) {
-      this.focusX.value = goalFocusX; this.focusX.velocity = 0;
-      this.focusZ.value = goalFocusZ; this.focusZ.velocity = 0;
-      this.shoulder.value = goalShoulder; this.shoulder.velocity = 0;
-      this.laneFocus.value = goalLane; this.laneFocus.velocity = 0;
-      this.inspectBlend.value = goalInspect; this.inspectBlend.velocity = 0;
-    } else {
-      damp(this.focusX, goalFocusX, rate, dt);
-      damp(this.focusZ, goalFocusZ, rate, dt);
-      damp(this.shoulder, goalShoulder, reduced ? 35 : 5.0, dt);
-      damp(this.laneFocus, goalLane, reduced ? 35 : 4.2, dt);
-      damp(this.inspectBlend, goalInspect, reduced ? 35 : 5.8, dt);
-      if (
-        Math.abs(this.focusX.value - goalFocusX) > 0.003 ||
-        Math.abs(this.focusZ.value - goalFocusZ) > 0.003 ||
-        Math.abs(this.shoulder.value - goalShoulder) > 0.01 ||
-        Math.abs(this.inspectBlend.value - goalInspect) > 0.003
-      ) busy = true;
-    }
-
-    /* Smooth drag rotation in inspection mode, aligned cleanly via returnStep on exit */
-    const rotBlend = 1 - Math.exp(-dt * (reduced ? 35 : 8.5));
-    if (this.inspecting) {
-      this.rotationY = THREE.MathUtils.lerp(this.rotationY, this.targetRotationY, rotBlend);
-      this.rotationX = THREE.MathUtils.lerp(this.rotationX, this.targetRotationX, rotBlend);
-      if (Math.abs(this.rotationY - this.targetRotationY) > 0.002 || Math.abs(this.rotationX - this.targetRotationX) > 0.002) busy = true;
-    } else {
-      this.rotationY = returnStep(this.rotationY, dt, reduced);
-      this.rotationX = returnStep(this.rotationX, dt, reduced);
-      if (this.rotationY !== 0 || this.rotationX !== 0) busy = true;
-    }
-
-    busy = advance(this.cursorX, reduced ? 0 : this.pointerGoalX, now, reduced ? 0 : 220) || busy;
-    busy = advance(this.cursorY, reduced ? 0 : this.pointerGoalY, now, reduced ? 0 : 220) || busy;
-
-    const detail = Math.max(transitionDetail, THREE.MathUtils.clamp(this.inspectBlend.value, 0, 1));
-    const waveField = (row: number, lane: number) => {
-      let h = 0.76 * settlingWave(row - this.shoulder.value, 26.56) * columnStrength(lane, this.laneFocus.value);
-      if (!reduced) {
-        if (this.entranceBlend > 0.001) {
-          h += archiveWave(row, lane, this.entranceScan) * this.entranceBlend * 0.85;
-        }
-        h += idleWave(row, lane, now) * (1 - detail * 0.75);
-        if (this.pulses.length) {
-          let ripple = 0;
-          for (const pulse of this.pulses) {
-            const dist = Math.hypot(row - pulse.row, (lane - pulse.lane) * 2.2);
-            ripple += baselineSelectionWave(dist, now - pulse.time);
-          }
-          h += THREE.MathUtils.clamp(ripple, -0.75, 0.75) * (1 - detail * 0.85);
-        }
-      }
-      return h;
-    };
-
-    model.visible = false;
-    this.activeId = undefined;
-    this.lift = 0;
-    this.detail = detail;
-    this.heroAccentStrength = 0;
-    appearance.setDetail(detail);
-
-    for (const [index, cell] of cells.entries()) {
-      const p = positions[index];
-      const card = this.byCell.get(cellKey(cell));
-      const selected = card?.id === activeId && Boolean(card);
-      const hover = card?.id === this.hovered && Boolean(card);
-      const standing = selected && this.settledReturn !== card?.id;
-      const goalLift = standing
-        ? (this.inspecting ? INSPECTION_LIFT : selectedLift)
-        : hover ? hoverLift : 0;
-      const emphasis = Number(selected || hover);
-      const pose = card ? this.getPose(card, firstFrame ? (this.entranceBlend > 0.2 ? 0 : goalLift) : 0, firstFrame ? emphasis : 0) : undefined;
-      if (pose) {
-        if (reduced || (selected && overrideLift !== undefined)) {
-          pose.lift.value = overrideLift ?? goalLift;
-          pose.lift.velocity = 0;
-        } else {
-          /* Delay initial extraction slightly until the intro wave reaches the center */
-          const effectiveGoal = this.entranceBlend > 0.55 && this.entranceScan < 23.6 ? 0.25 : goalLift;
-          damp(pose.lift, effectiveGoal, standing ? 5.6 : 6.8, dt);
-          if (Math.abs(pose.lift.value - effectiveGoal) > 0.004 || Math.abs(pose.lift.velocity) > 0.01) busy = true;
-        }
-        busy = advance(pose.emphasis, emphasis, now, reduced ? 0 : ARCHIVE_MOTION.hoverMs) || busy;
-        const pending = Boolean(card?.pendingApprovalCount && card.pendingApprovalCount > 0);
-        busy = advance(pose.alert, Number(pending), now, reduced ? 0 : ARCHIVE_MOTION.hoverMs) || busy;
-        busy = advance(pose.running, Number(Boolean(card?.running) && !pending), now, reduced ? 0 : ARCHIVE_MOTION.hoverMs) || busy;
-      }
-
-      const lift = selected && overrideLift !== undefined ? overrideLift : Math.max(0, pose?.lift.value ?? 0);
-      const extracted = selected && lift > .18;
-      const fieldY = waveField(cell.row, cell.lane);
-      const tilt = (waveField(cell.row + .5, cell.lane) - waveField(cell.row - .5, cell.lane)) * .034 * (1 - smooth(lift / selectedLift));
-      this.dummy.position.set(p.x, p.y + fieldY + (card ? occupiedLift : 0) + lift, p.z);
-      this.dummy.rotation.set(
-        extracted ? tilt + this.rotationX : tilt,
-        extracted ? this.rotationY : 0,
-        0,
-      );
-      this.dummy.scale.setScalar(extracted ? 0 : 1);
-      this.dummy.updateMatrix();
-      for (const inst of instances) inst.setMatrixAt(index, this.dummy.matrix);
-      if (extracted) {
-        model.visible = true;
-        model.position.copy(this.dummy.position);
-        model.rotation.copy(this.dummy.rotation);
-        appearance.setQuality(smooth(lift / selectedLift));
-        this.activeId = card?.id;
-      }
-      if (selected) this.lift = lift;
-      if (card) {
-        this.labels?.attach(card.id, this.dummy.position, this.dummy.rotation,
-          card.id === transitionId && kind === 'printing' ? print : 1);
-      }
-      if (this.guide) {
-        this.dummy.scale.setScalar(pose ? 1 : 0);
-        this.dummy.updateMatrix();
-        this.guide.setMatrixAt(index, this.dummy.matrix);
-        if (pose) {
-          const activity = Math.max(pose.running.value, pose.alert.value);
-          const hoveredOnly = hover && !selected && !pose.alert.value;
-          const limeAmount = hoveredOnly ? 1 : pose.running.value;
-          this.color.copy(this.amber).lerp(this.teal, limeAmount).lerp(this.signal, pose.alert.value);
-          this.color.multiplyScalar(THREE.MathUtils.lerp(.42, 1.0, Math.max(pose.emphasis.value, activity)));
-          if (extracted) {
-            this.heroAccent.copy(this.color);
-            const breathe = reduced ? 1 : .86 + .14 * Math.sin(now * 1.9);
-            this.heroAccentStrength = THREE.MathUtils.lerp(.08, .38, smooth(lift / selectedLift)) * breathe;
-          }
-        } else {
-          this.color.setRGB(0, 0, 0);
-        }
-        this.guide.setColorAt(index, this.color);
-      }
-    }
-    for (const instance of instances) instance.instanceMatrix.needsUpdate = true;
-    if (this.guide) {
-      this.guide.instanceMatrix.needsUpdate = true;
-      this.guide.instanceColor!.needsUpdate = true;
-    }
-
-    /* Camera sweeps gently from side-orbit during entrance wave, and smoothly pushes in for detail/inspection */
-    const aim = defaultAim.clone().add(new THREE.Vector3(this.focusX.value, 0, this.focusZ.value));
-    this.heroLightTarget.copy(model.visible ? model.position : aim);
-    if (model.visible) this.heroLightTarget.y += 1.9;
-    this.parts.aimHeroLight?.(this.heroLightTarget, this.cursorX.value, this.cursorY.value, reduced ? 0 : now, this.heroAccent, this.heroAccentStrength);
-
-    const introOrbit = reduced ? 0 : this.entranceBlend * (1 - smooth((this.entranceScan - 22.4) / 2.2));
-    const dynamicYaw = archiveYaw + THREE.MathUtils.degToRad(16 * introOrbit) - this.cursorX.value * 0.045 * (1 - detail);
-    const dynamicElev = archiveElevation + THREE.MathUtils.degToRad(6 * introOrbit) + this.cursorY.value * 0.025 * (1 - detail);
-    const liveOverviewDir = new THREE.Vector3(
-      -Math.sin(dynamicYaw) * Math.cos(dynamicElev),
-      Math.sin(dynamicElev),
-      Math.cos(dynamicYaw) * Math.cos(dynamicElev),
-    );
-    const direction = liveOverviewDir.lerp(inspectionDirection, detail).normalize();
-    const distance = THREE.MathUtils.lerp(29 + 3.5 * introOrbit, 13.8, detail);
-    if (model.visible && detail > 0) {
-      aim.lerp(this.point.copy(model.position).add(this.inspectionTarget), detail);
-    }
-    camera.position.copy(aim).addScaledVector(direction, distance);
-    camera.lookAt(aim);
+    const { scene, camera, rack, pipe, latch, model } = this.parts;
+    const { detail, print, pitch, yaw, zoom, active, intro } = this.motion(now, reduced);
     const inset = this.parts.insetFraction();
     const clearAspect = camera.aspect * (1 - inset);
-    const overviewSpan = Math.max(6.85, 6.7 / clearAspect);
-    const inspectionSpan = Math.max(4.65, 5.4 / clearAspect);
-    const span = THREE.MathUtils.lerp(overviewSpan, inspectionSpan, detail);
+    const span = Math.max(10.15, 14.05 / clearAspect);
+    const distance = 25;
+    camera.position.set(0, 0, distance);
     camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(span / (2 * distance)));
     camera.setViewOffset(camera.aspect, 1, -.5 * inset * camera.aspect, 0, camera.aspect, 1);
     camera.updateMatrixWorld();
-    const fog = scene.fog as THREE.Fog;
-    fog.near = distance + THREE.MathUtils.lerp(5.5, 2.0, detail);
-    fog.far = distance + THREE.MathUtils.lerp(22, 16, detail);
+
+    // Work in the visible aperture. The left part of the canvas lies behind
+    // the project list and must not cost another column of glass and shadows.
+    this.crop.set(1 / (1 - inset), 0, 0, -inset / (1 - inset), 0, 1, 0, 0,
+      0, 0, 1, 0, 0, 0, 0, 1);
+    this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.matrix.premultiply(this.crop));
+    const mix = smooth(this.layoutProgress);
+    const time = reduced ? 0 : this.studioTime;
+    const cx = reduced ? 0 : this.cursor.x, cy = reduced ? 0 : this.cursor.y;
+    const drift = Math.sin(time * .66) * .044;
+    const arc = Math.sin(Math.PI * intro);
+    this.rig.setFromEuler(this.euler.set(.065 * mix + cy * .077 + pitch + arc * .062,
+      -.09 * mix + cx * .124 + yaw - arc * .081 + drift, -.024 * mix + drift * .31, 'YXZ'));
+    this.facing.setFromEuler(this.euler.set(.067 + pitch + cy * .045, .432 + yaw + cx * .065, .097, 'YXZ'));
+    const zoomScale = Math.min(span * .1545, span * clearAspect * .149);
+    const closed = smooth((detail - .045) / .77);
+
+    this.lift = 0;
+    this.activeId = undefined;
+    model.visible = false;
+    rack.begin();
+    const pose = this.pose;
+    this.light.copy(this.amber);
+
+    for (const cell of this.layoutProgress < .5 ? this.cells : this.mounts) {
+      const { index } = cell;
+      const card = this.slots.get(index);
+      // A first-run specimen can be inspected without creating a project,
+      // a click target or a thumbnail in the user's archive.
+      const specimen = !this.cards.length && index === PROJECT_SLOTS[0];
+      const selected = specimen || (!!card && card.id === active);
+      if (closed >= 1 && !selected) continue;
+      const lift = card ? this.lifts.get(card.id)!.value : specimen ? 1 : 0;
+      let ripple = 0;
+      for (const pulse of this.pulses) {
+        const gap = Math.abs(index - pulse.index);
+        const center = this.cells[pulse.index].field;
+        const grid = Math.hypot(cell.field.row - center.row, (cell.field.lane - center.lane) * 2.2);
+        const radius = lerp(grid, Math.min(gap, ARCHIVE_CASSETTES - gap) * .37, mix);
+        ripple += baselineSelectionWave(radius, (now - pulse.time) * 2.3);
+      }
+      if (!this.layouts.arrange(pose, cell, time, intro, lift, !!card || specimen, selected,
+          clamp(ripple, -.78, .78), reduced, closed)) continue;
+      pose.position.applyQuaternion(this.rig);
+      pose.quaternion.premultiply(this.rig);
+      pose.position.y += drift;
+      // Leave a guard band for the neighbouring cases that cast into view.
+      if (!selected && !card) {
+        this.sphere.set(pose.position, 3.72 * pose.scale.x);
+        if (!this.frustum.intersectsSphere(this.sphere)) continue;
+      }
+      const highlight = !!card && card.id === this.hovered && !selected;
+      const accent = card?.pendingApprovalCount ? this.signal : card?.running || highlight ? this.teal : this.amber;
+      if (selected) {
+        this.lift = lift;
+        this.light.copy(accent);
+        this.activeId = card?.id;
+        const expand = smooth(detail);
+        // The same assembly stays under the cursor throughout the entire
+        // extraction. Neither the case depth nor the surface set is swapped.
+        model.visible = true;
+        model.position.copy(pose.position).lerp(this.target.set(
+          this.pan.x * zoomScale * 4.6, (.092 + this.pan.y * 3.5) * zoomScale, 5), expand);
+        model.position.z += 1.32 * Math.sin(expand * Math.PI);
+        model.quaternion.copy(pose.quaternion).slerp(this.facing, expand);
+        const size = zoomScale * zoom * (distance - 5) / distance;
+        model.scale.setScalar(lerp(pose.scale.x, size, expand) * Math.max(.001, print));
+        if (card) {
+          model.updateMatrix();
+          rack.indicate(model.matrix, accent);
+        }
+        this.label.sync(card, card ? this.cards.indexOf(card) : -1);
+        pipe.color.copy(accent);
+        pipe.emissive.copy(accent).multiplyScalar(.95);
+        latch.color.copy(card?.pendingApprovalCount ? this.signal : this.teal);
+        continue;
+      }
+      pose.updateMatrix();
+      const color = card ? colors[((card.ordinal ?? this.cards.indexOf(card) + 1) - 1) % colors.length] : ivory;
+      this.color.copy(color);
+      if (highlight || card?.running || card?.pendingApprovalCount) this.color.copy(accent);
+      if (card) rack.indicate(pose.matrix, accent);
+      rack.mount(index, pose.matrix, this.color, card ? accent : standby, card ? this.cards.indexOf(card) : -1);
+    }
+    rack.commit();
+
+    const shadow = this.shadow;
+    const foot = zoomScale * 2.22;
+    shadow.position.set(0, -lerp(3.36 + drift * .32, foot, detail), -.85);
+    const width = .53 + .47 * Math.abs(Math.cos(yaw + .43));
+    shadow.scale.set(lerp(16.4, zoomScale * 7.35 * width, detail), lerp(2.75, 1.37, detail), 1);
+    shadow.material.uniforms.detail.value = detail;
+    shadow.material.uniforms.side.value = Math.cos(yaw + .43);
+    shadow.material.uniforms.accent.value.copy(this.light);
+    shadow.visible = zoom < 1.1 && (mix > 0 || detail > 0);
+    shadow.material.uniforms.strength.value = Math.max(mix, smooth(detail));
+    this.parts.aimHeroLight(this.target.copy(model.position).multiplyScalar(detail), cx, cy, time, this.light, .15);
     scene.updateMatrixWorld();
     this.completedFrames++;
-    this.settled = !busy;
-    return busy;
+    return !this.settled;
   }
 
   projectViewportBounds(id: string) {
     const cardIndex = this.cards.findIndex(card => card.id === id);
     if (cardIndex < 0 || !this.completedFrames) return;
-    const { bounds, camera, cells, instances, model } = this.parts;
-    if (bounds.isEmpty() || !instances.length) return;
+    const { bounds, camera, rack, model } = this.parts;
     if (model.visible && this.activeId === id) {
       this.matrix.copy(model.matrixWorld);
     } else {
-      const key = cellKey(PROJECT_CELLS[cardIndex]);
-      const cellIndex = cells.findIndex(cell => cellKey(cell) === key);
-      if (cellIndex < 0) return;
-      instances[0].getMatrixAt(cellIndex, this.matrix);
-      this.matrix.premultiply(instances[0].matrixWorld);
+      if (!rack.getPose(PROJECT_SLOTS[cardIndex], this.matrix)) return;
     }
     let left = 1, top = 1, right = 0, bottom = 0;
     for (const x of [bounds.min.x, bounds.max.x]) {
       for (const y of [bounds.min.y, bounds.max.y]) {
         for (const z of [bounds.min.z, bounds.max.z]) {
           this.point.set(x, y, z).applyMatrix4(this.matrix).project(camera);
-          if (this.point.z < -1 || this.point.z > 1) continue;
-          const screenX = (.5 + this.point.x * .5);
-          const screenY = (.5 - this.point.y * .5);
-          left = Math.min(left, screenX);
-          top = Math.min(top, screenY);
-          right = Math.max(right, screenX);
-          bottom = Math.max(bottom, screenY);
+          const sx = .5 + this.point.x * .5, sy = .5 - this.point.y * .5;
+          left = Math.min(left, sx);
+          top = Math.min(top, sy);
+          right = Math.max(right, sx);
+          bottom = Math.max(bottom, sy);
         }
       }
     }
@@ -540,38 +374,33 @@ export class ProjectWall {
     return { x: left, y: top, width: right - left, height: bottom - top };
   }
 
-  pickDetailed(ray: THREE.Ray): { id: string | null; cell: ArchiveCell } | null {
-    const { instances, cells, model } = this.parts;
-    const instance = instances[0];
-    if (!instance) return null;
-    if (!instance.geometry.boundingBox) instance.geometry.computeBoundingBox();
-    const bounds = instance.geometry.boundingBox!;
+  pickDetailed(ray: THREE.Ray) {
+    const { rack, model, bounds } = this.parts;
+    if (this.detail > .25) return null;
     let nearest = Infinity;
-    let best: { id: string | null; cell: ArchiveCell } | null = null;
-    const test = (matrix: THREE.Matrix4, cell: ArchiveCell, cardId?: string) => {
-      this.box.copy(bounds).applyMatrix4(matrix);
-      if (!ray.intersectBox(this.box, this.point)) return;
-      const distance = ray.origin.distanceToSquared(this.point);
+    let chosen: ArchiveCell | undefined;
+    if (model.visible) {
+      this.matrix.copy(model.matrixWorld).invert();
+      this.localRay.copy(ray).applyMatrix4(this.matrix);
+      if (this.localRay.intersectBox(bounds, this.point)) {
+        nearest = ray.origin.distanceToSquared(this.point.applyMatrix4(model.matrixWorld));
+        const index = Math.max(this.cards.findIndex(card => card.id === this.activeId), 0);
+        chosen = this.cells[PROJECT_SLOTS[index]];
+      }
+    }
+    // Test in each plate's own coordinate system. A world AABB would fill
+    // the gaps and let the rear strand steal clicks at the crossover.
+    for (const cell of this.cells) {
+      if (!rack.getPose(cell.index, this.matrix)) continue;
+      this.localRay.copy(ray).applyMatrix4(this.matrix.invert());
+      if (!this.localRay.intersectBox(bounds, this.point)) continue;
+      const distance = ray.origin.distanceToSquared(this.point.applyMatrix4(this.matrix.invert()));
       if (distance < nearest) {
         nearest = distance;
-        best = { id: cardId ?? null, cell };
+        chosen = cell;
       }
-    };
-    for (let index = 0; index < cells.length; index++) {
-      instance.getMatrixAt(index, this.matrix);
-      if (!this.matrix.elements[0] && !this.matrix.elements[1] && !this.matrix.elements[2]) continue;
-      this.matrix.premultiply(instance.matrixWorld);
-      test(this.matrix, cells[index], this.byCell.get(cellKey(cells[index]))?.id);
     }
-    if (model.visible && this.activeId) {
-      const idx = this.cards.findIndex(c => c.id === this.activeId);
-      const cell = PROJECT_CELLS[idx] ?? { row: 12, lane: 2 };
-      test(model.matrixWorld, cell, this.activeId);
-    }
-    return best;
-  }
-
-  pick(ray: THREE.Ray) {
-    return this.pickDetailed(ray)?.id ?? null;
+    if (!chosen) return null;
+    return { id: this.slots.get(chosen.index)?.id ?? null, cell: chosen };
   }
 }

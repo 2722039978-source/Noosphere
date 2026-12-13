@@ -103,13 +103,24 @@ func (m *MemTable) Delete(key []byte) bool {
 func (m *MemTable) Size() int { m.mu.RLock(); defer m.mu.RUnlock(); return m.size }
 
 func (m *MemTable) ForEach(fn func(key, value []byte) bool) {
+	m.forEachPrefix(nil, fn)
+}
+
+func (m *MemTable) forEachPrefix(prefix []byte, fn func(key, value []byte) bool) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for node := m.head.next[0]; node != nil; node = node.next[0] {
-		if !fn(node.key, node.value) {
-			return
+	node := m.head
+	for i := m.level - 1; i >= 0; i-- {
+		for node.next[i] != nil && bytes.Compare(node.next[i].key, prefix) < 0 {
+			node = node.next[i]
 		}
 	}
+	for node = node.next[0]; node != nil && bytes.HasPrefix(node.key, prefix); node = node.next[0] {
+		if !fn(node.key, node.value) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *MemTable) Snapshot() []kvPair {

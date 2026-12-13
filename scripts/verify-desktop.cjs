@@ -367,6 +367,10 @@ async function main() {
     } });
     assert.ok(memory.id);
     await ipc('save_knowledge', { workspaceId: ws.id, memory: { ...memory, status: 'confirmed' } });
+    assert.deepEqual(await ipc('list_knowledge', { workspaceId: ws.id, countOnly: true }),
+      { workspace_id: ws.id, project_path: ws.project_path, count: 1 });
+    assert.equal((await ipc('list_knowledge', { workspaceId: ws.id })).memories[0].id, memory.id);
+    assert.deepEqual((await ipc('list_workspace_runs', { workspaceId: ws.id, tasksOnly: true })).pending_approvals, {});
     const lookup = await ipc('prepare_context', { workspaceId: ws.id, query: 'fixture_greet delivery proof' });
     assert.ok(lookup.citations.some(citation => citation.memory_id === memory.id));
     const isolated = await ipc('prepare_context', { workspaceId: other.id, query: 'fixture_greet delivery proof' });

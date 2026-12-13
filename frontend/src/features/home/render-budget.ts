@@ -26,7 +26,7 @@ export class FrameBudget {
     this.previousFrame = now;
     if (previous === undefined) return false;
     const interval = now - previous;
-    if (interval <= 0 || interval > 250) { this.intervals = []; return false; }
+    if (interval <= 0 || interval > sampleExpiryMS) { this.intervals = []; return false; }
     this.intervals.push(interval);
     if (this.intervals.length < minimumSamples || (this.intervals.length < targetSamples &&
       this.intervals.reduce((sum, interval) => sum + interval, 0) < sampleWindowMS)) return false;
@@ -35,7 +35,14 @@ export class FrameBudget {
     return slow;
   }
 }
-export function renderPixelRatio(width: number, height: number, dpr: number, high: boolean) {
+export function renderPixelRatio(width: number, height: number, dpr: number, high: boolean, inspecting = false, studio = false) {
   const pixelBudget = high ? 5_000_000 : 3_000_000;
-  return Math.min(dpr || 1, high ? 2 : 1.5, Math.max(1, Math.sqrt(pixelBudget / Math.max(1, width * height))));
+  const pixels = Math.max(1, width * height);
+  // MSAA smooths silhouettes, but misses subpixel glints *inside* the glass.
+  // Auto keeps the array at native resolution. A deliberate high-quality
+  // choice can use spare pixels on the laid-out cases as well as the reader.
+  const limit = inspecting ? 3_800_000 : 3_100_000;
+  const extra = (inspecting || studio) && high && dpr >= 1
+    ? Math.min(inspecting ? 1.65 : 1.45, Math.sqrt(limit / pixels)) : 0;
+  return Math.min(Math.max(dpr || 1, extra), high ? 2 : 1.5, Math.max(high ? 1 : 0, Math.sqrt(pixelBudget / pixels)));
 }

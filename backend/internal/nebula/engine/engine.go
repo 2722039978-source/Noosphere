@@ -34,10 +34,15 @@ type Engine struct {
 	embedder   embed.Embedder
 	dataDir    string
 
+	vectorRevision uint64 // guarded by mu
+	savedRevision  uint64 // guarded by saveMu
+	recordRevision uint64 // guarded by mu; includes metadata-only changes
+
 	// BM25 pre-built inverted index
 	invertedIndex map[string]map[string]int // term -> docKey -> term frequency
 	docLengths    map[string]int            // docKey -> token count
 	totalDocs     int
+	totalTokens   int
 
 	// Lifecycle
 	stopCh chan struct{}
@@ -75,15 +80,16 @@ func Open(opts *Options) (*Engine, error) {
 	hnsw := vector.NewHNSW(16, 50)
 
 	e := &Engine{
-		lsm:           l,
-		hnsw:          hnsw,
-		embedder:      embed.NewMockEmbedder(opts.EmbedDim),
-		dataDir:       opts.DataDir,
-		invertedIndex: make(map[string]map[string]int),
-		docLengths:    make(map[string]int),
-		stopCh:        make(chan struct{}),
-		doneCh:        make(chan struct{}),
-		indexTexts:    make(map[string]string),
+		lsm:            l,
+		hnsw:           hnsw,
+		embedder:       embed.NewMockEmbedder(opts.EmbedDim),
+		dataDir:        opts.DataDir,
+		invertedIndex:  make(map[string]map[string]int),
+		docLengths:     make(map[string]int),
+		stopCh:         make(chan struct{}),
+		doneCh:         make(chan struct{}),
+		indexTexts:     make(map[string]string),
+		recordRevision: 1,
 	}
 
 	// Rebuild BM25 index from LSM data
@@ -128,8 +134,13 @@ func (e *Engine) setEmbedder(ctx context.Context, emb embed.Embedder) error {
 	if e.closed {
 		return fmt.Errorf("engine closed")
 	}
+	// Do not let a pending periodic save replace the on-disk model between
+	// reading its cache and publishing the matching in-memory index.
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
 	cache := e.vectorCache(embeddingIdentity(emb))
 	fresh := vector.NewHNSW(16, 50)
+	changed := cache == nil
 	var dim int
 	keys := make([]string, 0, len(e.indexTexts))
 	for key := range e.indexTexts {
@@ -146,6 +157,7 @@ func (e *Engine) setEmbedder(ctx context.Context, emb embed.Embedder) error {
 		}
 		vec := cache[key].Vector
 		if cache[key].Text != text || len(vec) == 0 {
+			changed = true
 			var err error
 			if contextual, ok := emb.(interface {
 				EmbedContext(context.Context, string) ([]float32, error)
@@ -169,6 +181,10 @@ func (e *Engine) setEmbedder(ctx context.Context, emb embed.Embedder) error {
 	}
 	e.mu.Lock()
 	e.embedder, e.hnsw = emb, fresh
+	e.vectorRevision++
+	if !changed && len(cache) == fresh.Stats()["nodes"].(int) {
+		e.savedRevision = e.vectorRevision
+	}
 	e.mu.Unlock()
 	return nil
 }
@@ -215,9 +231,11 @@ func (e *Engine) PutText(key string, value []byte, indexText string) error {
 	e.removeFromIndex(key)
 	e.addToIndex(key, indexText)
 	e.indexTexts[key] = indexText
+	e.recordRevision++
 
 	// Update vector index
 	e.hnsw.Delete(key)
+	e.vectorRevision++
 	if embedErr != nil {
 		log.Printf("[engine] embed error; keyword retrieval available: %v", embedErr)
 		return nil
@@ -252,7 +270,9 @@ func (e *Engine) Delete(key string) error {
 	}
 	e.removeFromIndex(key)
 	delete(e.indexTexts, key)
+	e.recordRevision++
 	e.hnsw.Delete(key)
+	e.vectorRevision++
 	return nil
 }
 
@@ -372,6 +392,7 @@ const (
 func (e *Engine) addToIndex(docKey, text string) {
 	tokens := tokenize(text)
 	e.docLengths[docKey] = len(tokens)
+	e.totalTokens += len(tokens)
 	for _, t := range tokens {
 		if e.invertedIndex[t] == nil {
 			e.invertedIndex[t] = make(map[string]int)
@@ -385,12 +406,15 @@ func (e *Engine) removeFromIndex(docKey string) {
 	if _, exists := e.docLengths[docKey]; !exists {
 		return
 	}
-	for term, docs := range e.invertedIndex {
+	// Editing a single memory only changes postings for its previous text.
+	for _, term := range tokenize(e.indexTexts[docKey]) {
+		docs := e.invertedIndex[term]
 		delete(docs, docKey)
 		if len(docs) == 0 {
 			delete(e.invertedIndex, term)
 		}
 	}
+	e.totalTokens -= e.docLengths[docKey]
 	delete(e.docLengths, docKey)
 	if e.totalDocs > 0 {
 		e.totalDocs--
@@ -401,6 +425,7 @@ func (e *Engine) rebuildIndex() {
 	e.invertedIndex = make(map[string]map[string]int)
 	e.docLengths = make(map[string]int)
 	e.totalDocs = 0
+	e.totalTokens = 0
 	e.lsm.ForEach(func(k, v []byte) bool {
 		_, text := decodeRecord(v)
 		e.indexTexts[string(k)] = text
@@ -421,12 +446,7 @@ func (e *Engine) bm25SearchScoped(query string, topK int, keyPrefix string) []Se
 		return nil
 	}
 
-	// Compute average document length
-	var totalLen int
-	for _, l := range e.docLengths {
-		totalLen += l
-	}
-	avgDL := float64(totalLen) / float64(e.totalDocs)
+	avgDL := float64(e.totalTokens) / float64(e.totalDocs)
 	N := float64(e.totalDocs)
 
 	// Compute IDF for query terms
@@ -494,6 +514,11 @@ func (e *Engine) saveVectors() {
 	e.saveMu.Lock()
 	defer e.saveMu.Unlock()
 	e.mu.RLock()
+	revision := e.vectorRevision
+	if revision == e.savedRevision {
+		e.mu.RUnlock()
+		return
+	}
 	nodes := e.hnsw.ExportNodes()
 	snapshot := vectorSnapshot{Model: embeddingIdentity(e.embedder), Entries: make(map[string]cachedVector, len(nodes))}
 	for _, node := range nodes {
@@ -510,6 +535,9 @@ func (e *Engine) saveVectors() {
 		log.Printf("[engine] vector save error: %v", err)
 		return
 	}
+	// Mark only the captured revision. A concurrent write during serialization
+	// or an unsuccessful publication must still be flushed on the next tick.
+	e.savedRevision = revision
 	log.Printf("[engine] saved %d vectors to disk", len(nodes))
 }
 

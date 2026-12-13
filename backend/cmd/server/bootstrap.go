@@ -96,7 +96,6 @@ func bootstrapWithParent(cfg *config.AppConfig, parent context.Context) *App {
 	} else {
 		app.Workspaces = manager
 		gw.SetWorkspaceManager(manager)
-		manager.RegisterRoutes(mux)
 		registerDeliveryRoutes(mux, manager, cfg.Modules.DevOps.Enabled)
 		knowledgeService := knowledge.New(manager, eng)
 		knowledgeService.SetChatRewriter(knowledgeRewriter(manager, gw))
@@ -118,8 +117,10 @@ func bootstrapWithParent(cfg *config.AppConfig, parent context.Context) *App {
 		actions, actionErr := agent.OpenActions(filepath.Join(dataDir, "agent-actions"), manager, agent.NewNativeExecutor(cfg.Modules.DevOps.Enabled))
 		if actionErr != nil {
 			lc.SetError("agent_actions", actionErr)
+			manager.RegisterRoutes(mux)
 		} else {
 			app.Actions = actions
+			manager.RegisterRoutesWithApprovals(mux, actions.PendingCounts)
 			actions.RegisterRoutes(mux)
 			lc.SetState("agent_actions", core.StateRunning)
 		}

@@ -1,7 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { api, errMessage, type ChatAttachmentTurn, type ContextCitation, type StreamChunk, type PreparedContext } from "@/lib/api";
-import { flushChatPersistence, newMsgId, useChatStore, useChatPersistence } from "./chat-store";
+import { flushChatPersistence, newMsgId, selectStreamMessage, useChatStore, useChatPersistence } from "./chat-store";
 import { createStreamRunner, type RunIdentity, type RunPhase } from "./stream-runner";
 import type { ChatSubmitOptions } from "./ChatInput";
 import { useWorkspaceStore } from "@/stores/workspace-store";
@@ -198,13 +198,17 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
       ]);
       if (signal.aborted) return [];
       const live = useWorkspaceStore.getState().workspaces.find(item => item.id === workspaceId);
-      const sameProject = live?.project_path === projectPath && live?.project_id === projectId;
-      const explicit = sameProject ? selected.citations : [];
+      // Check the original workspace even when the user has navigated away.
+      if (!live || live.project_path !== projectPath || live.project_binding_id !== workspace?.project_binding_id) {
+        throw new Error('准备对话期间项目绑定已变化，请核对项目后重新发送。');
+      }
+      const sameIndex = live.project_id === projectId;
+      const explicit = sameIndex ? selected.citations : [];
       const durable = [...(artifact ? [artifact] : []), ...attachments, ...explicit];
-      const retrieved = memory.citations.slice(0, Math.max(0, maxCitationSnapshots - durable.length));
-      const context = retrieved.length === memory.citations.length ? memory.context : formatReferencePrompt(retrieved);
+      const retrieved = sameIndex ? memory.citations.slice(0, Math.max(0, maxCitationSnapshots - durable.length)) : [];
+      const context = sameIndex && retrieved.length === memory.citations.length ? memory.context : formatReferencePrompt(retrieved);
       const evidence = [...retrieved, ...durable];
-      const warnings = selected.incomplete || explicit.length !== selected.citations.length
+      const warnings = selected.incomplete || explicit.length !== selected.citations.length || (!sameIndex && (memory.context || memory.citations.length))
         ? ['部分所选资料无法核对，已从本次对话中排除。', ...memory.warnings].slice(0, 8) : memory.warnings;
       useChatStore.getState().updateMessage(sessionId, messageId, { contextCount: evidence.length, citations: evidence, contextWarnings: warnings, retrievalMode: memory.mode, status: "streaming" });
       const memoryHint = !options?.agentMode && memoryCandidate(user.content)
@@ -244,7 +248,7 @@ export async function prepareChatShutdown() {
 // The runtime outlives route changes, but never outlives its source session/message.
 const unsubscribe = useChatStore.subscribe((state) => {
   const run = chatRunner.active;
-  if (run && !state.sessions.find((session) => session.id === run.sessionId)?.messages.some((message) => message.id === run.messageId)) {
+  if (run && !selectStreamMessage(state, run.sessionId, run.messageId)) {
     void cancelGeneration();
   }
 });

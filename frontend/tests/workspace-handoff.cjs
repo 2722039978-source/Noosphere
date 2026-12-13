@@ -41,6 +41,8 @@ async function openSelectedProject(page, name, directory) {
         route: location.hash,
         kind: handoff.dataset.workspaceHandoff,
         animation: style.animationName,
+        hasPose: getComputedStyle(handoff, '::after').backgroundImage.includes('archive-return.webp'),
+        pointerEvents: style.pointerEvents,
         durationMs: parseFloat(style.animationDuration) * 1000,
         arrivalMs: performance.now() - requestedAt,
         hasFrameImage: handoff.querySelector('img')?.src.startsWith('data:image/webp;') ?? false,
@@ -61,6 +63,7 @@ async function openSelectedProject(page, name, directory) {
   assert.equal(await page.locator('canvas').count(), 0, 'navigation must remove the archive renderer');
   const trace = await page.evaluate(() => window.qa.handoffTrace);
   assert.equal(trace.handoff.route, '#/chat');
+  assert.equal(trace.handoff.pointerEvents, 'none');
   assert.equal(trace.handoff.animation, 'ns-archive-crossfade');
   assert.ok(trace.handoff.durationMs > 0 && trace.handoff.durationMs <= 200, JSON.stringify(trace));
   return trace;
@@ -172,6 +175,10 @@ async function probeShaderCleanup(page) {
     assert.ok(animated.handoff.arrivalMs >= 400, JSON.stringify(animated));
     assert.ok(['frame', 'paper'].includes(animated.handoff.kind));
     assert.equal(animated.handoff.hasFrameImage, animated.handoff.kind === 'frame');
+    assert.ok(animated.handoff.hasFrameImage || animated.handoff.hasPose, 'a missed readback must still hold the cassette');
+    const reading = page.locator('.ns-view-enter[data-page="content"]');
+    assert.equal(await reading.evaluate(element => getComputedStyle(element).animationName), 'ns-view-in');
+    assert.equal(await reading.evaluate(element => getComputedStyle(element, '::before').animationName), 'ns-page-rule');
     await page.screenshot({ path: path.join(output, 'workspace-arrived.png') });
     console.log('PASS selected project, animated archive departure, faded handoff and scene disposal');
 
@@ -232,6 +239,8 @@ async function probeShaderCleanup(page) {
     assert.equal(reduced.openingRoute, undefined);
     assert.equal(reduced.handoff.kind, 'paper');
     assert.equal(reduced.handoff.hasFrameImage, false);
+    assert.equal(reduced.handoff.hasPose, false);
+    assert.equal(await reading.evaluate(element => getComputedStyle(element).animationName), 'none');
     assert.ok(reduced.handoff.durationMs <= 150, JSON.stringify(reduced));
     console.log('PASS reduced motion skips departure and keeps the short handoff');
 

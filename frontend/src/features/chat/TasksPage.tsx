@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState, LoadingState } from '@/components/ui/feedback';
 import { RunStatus } from '@/components/workbench/RunTimeline';
 import { ViewHeader } from '@/components/workbench/ViewHeader';
-import { workspaceApprovalQuery } from './approval-query';
+import { usePendingRuns } from './approval-query';
 import { workspaceRunQuery } from './workspace-run-query';
 import { errMessage } from '@/lib/api';
 import { isRunActive, RUN_STATUS_LABEL, TASK_KIND_LABEL } from '@/lib/task-client';
@@ -41,12 +41,8 @@ function TaskList() {
     staleTime: 1200,
     refetchInterval: state => state.state.data?.some(isRunActive) ? 1400 : 6500,
   });
-  const approvals = useQuery({
-    ...workspaceApprovalQuery(workspaceId, projectPath),
-    enabled: workspaceReady && Boolean(projectPath),
-    refetchInterval: 6500,
-  });
-  const pending = new Set(approvals.isError ? [] : approvals.data?.map(run => run.id));
+  const approvals = usePendingRuns(workspaceId, projectPath, workspaceReady && !query.isError ? query.data : undefined, true);
+  const pending = new Set(approvals?.map(run => run.id));
   const runs = query.data ?? [];
   const groups = { all: runs, active: [] as typeof runs, approval: [] as typeof runs, completed: [] as typeof runs, closed: [] as typeof runs };
   for (const run of runs) {
@@ -83,7 +79,7 @@ function TaskList() {
                 <span className="text-label text-text-3">{TASK_KIND_LABEL[run.kind] ?? '任务'}</span>
               </span>
               <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                {awaiting && <Badge variant="pending">待审批</Badge>}
+                {awaiting && run.status !== 'waiting_approval' && <Badge variant="pending">待审批</Badge>}
                 <RunStatus status={run.status} label={run.status === 'completed' && awaiting ? '已生成提案' : RUN_STATUS_LABEL[run.status] ?? run.status} />
               </span>
               <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-text-3" />

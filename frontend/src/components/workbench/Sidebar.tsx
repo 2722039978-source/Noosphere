@@ -8,7 +8,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { NOTEBOOK_ROUTES } from '@/app/notebook-routes';
 import { Badge } from '@/components/ui/badge';
 import { StatusDot } from '@/components/ui/status-dot';
-import { workspaceApprovalQuery } from '@/features/chat/approval-query';
+import { usePendingRuns } from '@/features/chat/approval-query';
 import { workspaceRunQuery } from '@/features/chat/workspace-run-query';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -95,13 +95,12 @@ export function ProjectSwitcher({ onNavigate, className, thumbnail = false }: { 
   </DropdownMenu>;
 }
 
-function WorkspaceModelFooter({ workspaceId, projectPath, onNavigate }: { workspaceId: string; projectPath: string; onNavigate?: () => void }) {
+function WorkspaceModelFooter({ workspaceId, projectPath, taskRunning, onNavigate }: { workspaceId: string; projectPath: string; taskRunning?: boolean; onNavigate?: () => void }) {
   const { models, modelsReady, health } = useBackend();
   const workspaceModel = useWorkspaceStore(state => state.workspaces.find(item => item.id === workspaceId)?.default_model_id);
   const sessionModel = useChatStore(state => state.sessions.find(item => item.id === state.activeId && sessionWorkspaceId(item) === workspaceId)?.modelId ?? '');
   const generating = useGenerationStore(state => state.active?.workspaceId === workspaceId);
-  const runs = useQuery({ ...workspaceRunQuery(workspaceId), enabled: Boolean(projectPath), refetchInterval: 6500 });
-  const running = generating || !runs.isError && runs.data?.some(run => run.project?.path === projectPath && run.status === 'running');
+  const running = generating || taskRunning;
   const { engines, isPending } = useLocalEngines(projectPath, modelsReady);
   const model = selectedChatModel(models, sessionModel, workspaceModel);
   const choice = model && localModelChoices([model], engines, model.id).find(item => item.key === modelConnectionKey(model));
@@ -129,8 +128,8 @@ export function Sidebar({ onNavigate, drawer = false }: { onNavigate?: () => voi
   const workspaceId = useWorkspaceStore(state => state.activeId);
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
   const projectPath = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId)?.project_path ?? '');
-  const approvals = useQuery({
-    ...workspaceApprovalQuery(workspaceId, projectPath),
+  const runs = useQuery({
+    ...workspaceRunQuery(workspaceId),
     enabled: workspaceReady && Boolean(projectPath),
     refetchInterval: 6500,
   });
@@ -166,7 +165,9 @@ export function Sidebar({ onNavigate, drawer = false }: { onNavigate?: () => voi
       if (wasActive && useChatStore.getState().activeId === after) useChatStore.getState().setActive(id);
     } });
   }
-  const pendingRuns = approvals.isError ? undefined : approvals.data?.length;
+  const tasks = workspaceReady && !runs.isError ? runs.data : undefined;
+  const pendingRuns = usePendingRuns(workspaceId, projectPath, tasks, true)?.length;
+  const taskRunning = tasks?.some(run => run.project?.path === projectPath && run.status === 'running');
   const ready = useChatPersistence(state => state.ready);
   const activeId = useChatStore(state => state.activeId);
   const allSessions = useChatStore(selectSessionList);
@@ -188,12 +189,13 @@ export function Sidebar({ onNavigate, drawer = false }: { onNavigate?: () => voi
     { name: '更早', sessions: sessions.filter(session => session.updatedAt < today) },
   ];
 
-  return <aside aria-label="项目与会话" className={cn('ns-shell h-full min-h-0 shrink-0 flex-col', drawer ? 'flex w-full' : 'hidden w-[248px] border-r border-border-seam lg:flex')}>
+  return <aside aria-label="项目与会话" className={cn('ns-shell ns-paper ns-navigation h-full min-h-0 shrink-0 flex-col', drawer ? 'flex w-full' : 'hidden w-[248px] border-r border-border-seam lg:flex')}>
     {drawer && <div className="border-b border-border-seam px-3 py-2 pr-11"><ProjectSwitcher className="w-full" thumbnail onNavigate={onNavigate} /></div>}
     <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col">
       <div className="grid gap-1 p-3">
-        {views.map(({ label, to, icon: Icon, end }) => <SidebarItem key={to} to={to} end={end} icon={<Icon aria-hidden="true" />} onNavigate={onNavigate}
-          accessory={to === '/chat/tasks' && Boolean(pendingRuns) && <Badge variant="pending" className="px-1.5 py-0" aria-label={pendingRuns + ' 个待审批任务'}>{pendingRuns}</Badge>}>{label}</SidebarItem>)}
+        {views.map(({ label, to, icon: Icon, end }, i) => <SidebarItem key={to} to={to} end={end} icon={<Icon aria-hidden="true" />} onNavigate={onNavigate}
+          accessory={to === '/chat/tasks' && pendingRuns ? <Badge variant="pending" className="px-1.5 py-0" aria-label={pendingRuns + ' 个待审批任务'}>{pendingRuns}</Badge>
+            : <span aria-hidden="true" className="font-mono text-ui">{String(i + 1).padStart(2, '0')}</span>}>{label}</SidebarItem>)}
       </div>
       <section aria-label="最近对话" className="flex min-h-0 flex-1 flex-col border-t border-border-seam px-3">
         <div className="flex items-center justify-between gap-2 pt-2 pb-1 pl-2">
@@ -221,7 +223,7 @@ export function Sidebar({ onNavigate, drawer = false }: { onNavigate?: () => voi
           </li>)}</ul></div>)}
         </div>
       </section>
-      <WorkspaceModelFooter workspaceId={workspaceId} projectPath={projectPath} onNavigate={onNavigate} />
+      <WorkspaceModelFooter taskRunning={taskRunning} workspaceId={workspaceId} projectPath={projectPath} onNavigate={onNavigate} />
     </nav>
     <Dialog open={!!rename} onOpenChange={open => { if (!open) setRename(undefined); }}>
       {rename && <DialogContent><DialogTitle>重命名会话</DialogTitle><DialogDescription>请输入 1–120 个字符。</DialogDescription>

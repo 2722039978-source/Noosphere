@@ -45,6 +45,27 @@ fn fixture(dir: &Path, name: &str, arch: &str, embedding: u32) -> PathBuf {
 }
 
 #[test]
+fn registry_reads_are_buffered_and_malformed_json_still_fails() {
+    struct Source<'a> {
+        bytes: &'a [u8],
+        reads: usize,
+    }
+    impl Read for Source<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            self.bytes.read(buf)
+        }
+    }
+    let mut bytes = vec![b' '; 256 * 1024];
+    bytes.extend_from_slice(br#"{"version":1,"models":[],"runtimes":[]}"#);
+    let mut source = Source { bytes: &bytes, reads: 0 };
+    assert!(Library::read_index(&mut source).unwrap().models.is_empty());
+    assert!(source.reads < 1024, "performed {} reads", source.reads);
+    bytes.push(b'!');
+    assert!(Library::read_index(bytes.as_slice()).is_err());
+}
+
+#[test]
 fn batch_import_is_idempotent_preserves_aliases_and_never_removes_weights() {
     let dir = Directory::new();
     let root = &dir.0;

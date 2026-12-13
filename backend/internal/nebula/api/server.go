@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +16,11 @@ import (
 )
 
 type Server struct {
-	eng      *engine.Engine
-	pipeline *service.Pipeline
-	mu       sync.RWMutex
-	sessions map[string]*Session
+	eng             *engine.Engine
+	pipeline        *service.Pipeline
+	mu              sync.RWMutex
+	sessions        map[string]*Session
+	sessionRevision uint64
 }
 
 type Session struct {
@@ -50,9 +52,15 @@ func NewServer(eng *engine.Engine) *Server {
 func (s *Server) restoreSessions() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The desktop lists sessions immediately after bootstrap. Avoid reading
+	// and decoding the entire code and memory store again when nothing changed.
+	records, revision := s.eng.RecordsSince("", s.sessionRevision)
+	if records == nil {
+		return
+	}
 	restored := make(map[string]*Session)
 	// Merge metadata and memories in one pass. Records arrive in arbitrary order.
-	for key, value := range s.eng.Records("") {
+	for key, value := range records {
 		if strings.HasPrefix(key, "__session_meta:") {
 			var sess Session
 			if json.Unmarshal(value, &sess) == nil && sess.ID != "" {
@@ -85,6 +93,7 @@ func (s *Server) restoreSessions() {
 		}
 	}
 	s.sessions = restored
+	s.sessionRevision = revision
 }
 
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
@@ -296,7 +305,10 @@ func (s *Server) storeMemory(w http.ResponseWriter, r *http.Request, sess *Sessi
 		CreatedAt: output.Record.CreatedAt.Format(time.RFC3339),
 	}
 	s.mu.Lock()
-	sess.memories = append(sess.memories, mem)
+	// A concurrent listing can have restored this record since Ingest wrote it.
+	if current := s.sessions[sess.ID]; current != nil && !slices.ContainsFunc(current.memories, func(m Memory) bool { return m.ID == mem.ID }) {
+		current.memories = append(current.memories, mem)
+	}
 	s.mu.Unlock()
 
 	log.Printf("[nebula] memory stored via pipeline: %s/%s type=%s importance=%.2f",

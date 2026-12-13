@@ -2,13 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { archiveThumbnail, saveArchiveThumbnail } from './archive-thumbnail';
 import { FrameBudget } from './render-budget';
 import { ArchiveScene } from './scene/scene';
-import { ARCHIVE_MOTION, type ProjectArchiveCard, type ProjectArchiveTransition } from './scene/project-archive';
+import { ARCHIVE_MOTION, type ArchiveLayout, type ProjectArchiveCard, type ProjectArchiveTransition } from './scene/project-archive';
 
 export type ArchiveCanvasProps = {
+  layout?: ArchiveLayout;
   projects: readonly ProjectArchiveCard[];
   selectedId?: string;
   hoveredId?: string;
   inspecting?: boolean;
+  zoom?: number;
+  resetView?: number;
+  motionDisabled?: boolean;
   paused?: boolean;
   entranceSignal?: number;
   transition?: ProjectArchiveTransition;
@@ -21,22 +25,41 @@ export type ArchiveCanvasProps = {
   onHover?: (id: string | null) => void;
   onFailure: () => void;
   onAutoQuality: () => void;
+  onPreparing?: () => void;
   onReady?: () => void;
   onOpeningFrame?: (snapshot: string) => void;
 };
 
 const idle: ProjectArchiveTransition = { kind: 'idle' };
 const maxSnapshotEdge = 960;
-const openingSnapshotLeadMS = 30;
+const openingSnapshotLeadMS = 32;
 const thumbnailWidth = 160;
 const thumbnailHeight = 96;
 
 type ReadRegion = { x: number; y: number; width: number; height: number };
 
+// Do not use gl.finish() here. Returning to the event loop keeps the list
+// usable during a slow first draw and allows a route change to cancel the wait.
+async function gpuComplete(gl: WebGL2RenderingContext, current: () => boolean, interval: number) {
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return false;
+  try {
+    gl.flush();
+    while (current() && !gl.isContextLost()) {
+      await new Promise<void>(resolve => window.setTimeout(resolve, interval));
+      if (!current() || gl.isContextLost()) break;
+      const status = gl.clientWaitSync(fence, 0, 0);
+      if (status !== gl.TIMEOUT_EXPIRED) return status !== gl.WAIT_FAILED;
+    }
+    return false;
+  } finally {
+    if (!gl.isContextLost()) gl.deleteSync(fence);
+  }
+}
+
 async function readHandoffPixels(gl: WebGL2RenderingContext, width: number, height: number, current: (reserve?: number) => boolean) {
   const buffer = gl.createBuffer();
   if (!buffer) return;
-  let fence: WebGLSync | null = null;
   try {
     // Queue the frame into a GPU buffer while the framebuffer is valid. Never wait on the GPU in the draw callback.
     const stride = width * 4;
@@ -44,24 +67,13 @@ async function readHandoffPixels(gl: WebGL2RenderingContext, width: number, heig
     gl.bufferData(gl.PIXEL_PACK_BUFFER, stride * height, gl.STREAM_READ);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!fence) return;
-    gl.flush();
-    while (current() && !gl.isContextLost()) {
-      await new Promise<void>(resolve => window.setTimeout(resolve, 4));
-      if (!current() || gl.isContextLost()) return;
-      const status = gl.clientWaitSync(fence, 0, 0);
-      if (status === gl.WAIT_FAILED) return;
-      if (status === gl.TIMEOUT_EXPIRED) continue;
-      if (!current(12)) return;
-      const pixels = new Uint8ClampedArray(stride * height);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
-      return pixels;
-    }
+    if (!await gpuComplete(gl, current, 4) || !current(12)) return;
+    const pixels = new Uint8ClampedArray(stride * height);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+    return pixels;
   } finally {
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    if (fence) gl.deleteSync(fence);
     gl.deleteBuffer(buffer);
   }
 }
@@ -148,7 +160,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
 
   useLayoutEffect(() => { current.current = props; }, [props]);
   useEffect(() => { synchronize.current?.(); }, [
-    props.projects, props.selectedId, props.hoveredId, props.inspecting, props.paused, props.entranceSignal, props.transition, props.highQuality,
+    props.layout, props.projects, props.selectedId, props.hoveredId, props.inspecting, props.zoom, props.resetView, props.motionDisabled, props.paused, props.entranceSignal, props.transition, props.highQuality, props.adaptive,
   ]);
 
   useEffect(() => {
@@ -158,7 +170,10 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
 
     let scene: ArchiveScene;
     try {
-      scene = new ArchiveScene(container, { indexInset: () => current.current.getIndexInset?.() ?? 0 });
+      scene = new ArchiveScene(container, {
+        preferPerformance: current.current.highQuality && !current.current.adaptive,
+        indexInset: () => current.current.getIndexInset?.() ?? 0,
+      });
     } catch {
       current.current.onFailure();
       return;
@@ -171,21 +186,28 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     const budget = new FrameBudget();
     let disposed = false;
     let assetsReady = false;
-    let compiled = false;
+    let drawingEnabled = false;
     let firstFrame = true;
     let intersecting = false;
     let frame = 0;
     let ambientTimer = 0;
+    let ambientUntil = 0;
+    const noteActivity = () => { ambientUntil = performance.now() + 1600; };
+    const context = scene.renderer.getContext();
+    const gpu = 'fenceSync' in context ? context : undefined;
+    const submitted: { sync: WebGLSync; time: number }[] = [];
+    let allowOverlap = false;
     let layout = '';
     let renderedFrames = 0;
-    let applied: Pick<ArchiveCanvasProps, 'projects' | 'selectedId' | 'hoveredId' | 'inspecting' | 'entranceSignal' | 'transition'> | undefined;
+    let applied: Pick<ArchiveCanvasProps, 'layout' | 'projects' | 'selectedId' | 'hoveredId' | 'inspecting' | 'zoom' | 'resetView' | 'motionDisabled' | 'entranceSignal' | 'transition'> | undefined;
     let appliedHighQuality: boolean | undefined;
+    let appliedAdaptive: boolean | undefined;
     let capturedOpening: number | undefined;
     const thumbnailAttempts = new Set<string>();
     let requestedLow = false;
 
     function canDraw() {
-      return compiled && !disposed && !document.hidden && intersecting && container.clientWidth > 0 && container.clientHeight > 0;
+      return drawingEnabled && !disposed && !document.hidden && intersecting && container.clientWidth > 0 && container.clientHeight > 0;
     }
 
     function stopDrawing() {
@@ -197,7 +219,10 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     }
 
     function ambientMotionAllowed() {
-      return !media.matches && current.current.highQuality && document.documentElement.dataset.motion !== 'off';
+      // A stationary pointer can hover the full-window canvas indefinitely.
+      // Let the final ripples fade, then sleep until input or data changes.
+      return performance.now() < ambientUntil && !media.matches && !current.current.motionDisabled
+        && current.current.highQuality && canvas.matches(':hover');
     }
 
     function requestDraw() {
@@ -208,15 +233,47 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       if (!frame && canDraw()) frame = requestAnimationFrame(draw);
     }
 
+    async function presentFirstFrame() {
+      // renderer.render() submits commands. The driver may still be drawing
+      // the first frame when it returns, particularly on a software GPU.
+      const gl = scene.renderer.getContext();
+      const expires = performance.now() + 15000;
+      const currentFrame = () => !disposed && performance.now() < expires;
+      if ('fenceSync' in gl && !await gpuComplete(gl, currentFrame, 10)) return fail();
+      if (disposed) return;
+      drawingEnabled = true;
+      if (!applied?.transition || applied.transition.kind === 'idle') scene.triggerEntrance();
+      noteActivity();
+      setLoaded(true);
+      current.current.onReady?.();
+      requestDraw();
+    }
+
     function draw(now: number) {
       frame = 0;
       if (!canDraw()) return;
+      // Let a fast driver prepare the next frame while it finishes this one.
+      // Start serially, so slow software renderers never build a backlog.
+      while (gpu && submitted.length) {
+        const { sync, time } = submitted[0];
+        const status = gpu.clientWaitSync(sync, 0, 0);
+        if (status === gpu.TIMEOUT_EXPIRED) {
+          if (allowOverlap && submitted.length === 1 && now - time < 24) break;
+          requestDraw();
+          return;
+        }
+        gpu.deleteSync(sync);
+        submitted.shift();
+        if (status === gpu.WAIT_FAILED && gpu.isContextLost()) return fail();
+        allowOverlap = status !== gpu.WAIT_FAILED && now - time < 28;
+      }
       const renderStart = performance.now();
       let moving: boolean;
       const seconds = now / 1000;
       try {
         moving = scene.update(seconds);
-      } catch {
+      } catch (error) {
+        if (import.meta.env.DEV) console.warn("Archive rendering failed", error);
         fail();
         return;
       }
@@ -224,8 +281,9 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       if (import.meta.env.DEV) container.dataset.archiveFrames = String(++renderedFrames);
       if (firstFrame) {
         firstFrame = false;
-        setLoaded(true);
-        current.current.onReady?.();
+        drawingEnabled = false;
+        void presentFirstFrame().catch(() => fail());
+        return;
       }
       const awaitingSnapshot = captureOpening(seconds);
       if (!moving) captureThumbnail();
@@ -238,6 +296,11 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
         return;
       }
       if (moving || awaitingSnapshot) {
+        if (gpu) {
+          const sync = gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          if (sync) submitted.push({ sync, time: now });
+          gpu.flush();
+        }
         requestDraw();
       } else {
         budget.pause();
@@ -296,13 +359,15 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     function updateScene() {
       if (disposed) return;
       const next = current.current;
-      const qualityChanged = appliedHighQuality !== next.highQuality;
+      const qualityChanged = appliedHighQuality !== next.highQuality || appliedAdaptive !== next.adaptive ||
+        applied?.motionDisabled !== next.motionDisabled;
       if (qualityChanged) {
         appliedHighQuality = next.highQuality;
+        appliedAdaptive = next.adaptive;
         requestedLow = false;
         budget.reset();
-        scene.setQuality(next.highQuality);
-        scene.setReduced(media.matches || !next.highQuality);
+        scene.setQuality(next.highQuality, next.highQuality && !next.adaptive);
+        scene.setReduced(media.matches || !next.highQuality || !!next.motionDisabled);
       }
       if (!assetsReady) return;
       const projectDataChanged = !applied || applied.projects !== next.projects;
@@ -314,18 +379,30 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       const phase = next.transition ?? idle;
       const phaseChanged = !applied || previousPhase.kind !== phase.kind || previousPhase.id !== phase.id ||
         previousPhase.startedAt !== phase.startedAt;
+      if (applied?.layout !== next.layout) {
+        scene.setLayout(next.layout ?? 'wave');
+        budget.reset();
+      }
       if (projectDataChanged) scene.setProjects(next.projects);
       if (projectDataChanged || selectionChanged) scene.selectProject(next.selectedId ?? null);
       if (projectDataChanged || hoverChanged) scene.hoverProject(next.hoveredId ?? null);
       if (inspectChanged) scene.setInspecting(Boolean(next.inspecting));
+      if (next.resetView && next.resetView !== applied?.resetView) scene.resetView();
+      if (next.zoom !== undefined && (next.zoom !== applied?.zoom || inspectChanged || selectionChanged)) {
+        scene.setZoom(next.zoom);
+      }
       if (entranceChanged) scene.triggerEntrance();
       if (phaseChanged) scene.setProjectTransition(phase);
       if (qualityChanged || !next.paused) requestDraw();
       applied = {
+        layout: next.layout,
         projects: next.projects,
         selectedId: next.selectedId,
         hoveredId: next.hoveredId,
         inspecting: next.inspecting,
+        zoom: next.zoom,
+        resetView: next.resetView,
+        motionDisabled: next.motionDisabled,
         entranceSignal: next.entranceSignal,
         transition: next.transition,
       };
@@ -342,7 +419,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     };
     const changeMotion = () => {
       setReducedMotion(media.matches);
-      scene.setReduced(media.matches || !current.current.highQuality);
+      scene.setReduced(media.matches || !current.current.highQuality || !!current.current.motionDisabled);
       requestDraw();
     };
     const changeVisibility = () => {
@@ -366,6 +443,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       intersectionObserver.disconnect();
       themeObserver.disconnect();
       canvas.removeEventListener('webglcontextlost', fail);
+      canvas.removeEventListener('pointermove', noteActivity);
       media.removeEventListener('change', changeMotion);
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', changeVisibility);
@@ -374,6 +452,8 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       scene.onProjectSelect = undefined;
       scene.onProjectOpen = undefined;
       scene.onProjectHover = undefined;
+      if (gpu && !gpu.isContextLost()) for (const { sync } of submitted) gpu.deleteSync(sync);
+      submitted.length = 0;
       scene.dispose();
     }
 
@@ -391,6 +471,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       themeObserver.observe(parent, { attributeFilter: ['class', 'style'] });
     }
     canvas.addEventListener('webglcontextlost', fail);
+    canvas.addEventListener('pointermove', noteActivity, { passive: true });
     media.addEventListener('change', changeMotion);
     window.addEventListener('resize', resize, { passive: true });
     document.addEventListener('visibilitychange', changeVisibility);
@@ -408,12 +489,14 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
         await scene.load();
         if (disposed) return;
         assetsReady = true;
+        current.current.onPreparing?.();
         updateScene();
         await scene.prepare();
         if (disposed) return;
-        compiled = true;
+        drawingEnabled = true;
         requestDraw();
-      } catch {
+      } catch (error) {
+        if (import.meta.env.DEV) console.warn("Archive loading failed", error);
         fail();
       }
     }
@@ -422,5 +505,5 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
   }, []);
 
   return <div ref={host} className="ns-full-scene" aria-hidden="true" data-loaded={loaded}
-    data-static={reducedMotion || !props.highQuality} />;
+    data-static={reducedMotion || !props.highQuality || !!props.motionDisabled} />;
 }

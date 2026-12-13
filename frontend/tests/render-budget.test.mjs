@@ -18,6 +18,16 @@ test('render size preserves native clarity while bounding high-DPI pixel cost',a
  assert.ok(renderPixelRatio(3840,2160,2,true)<=1.01);
  assert.equal(renderPixelRatio(900,600,1,true),1);
 });
+test('inspection resolves subpixel glass detail without taxing the ribbon or upscaling large screens', async () => {
+  const { renderPixelRatio } = await loadSource('../src/features/home/render-budget.ts');
+  const ratio = renderPixelRatio(1568, 963, 1, true, true);
+  assert.ok(ratio >= 1.5 && ratio * ratio * 1568 * 963 <= 3_800_001);
+  assert.equal(renderPixelRatio(1568, 963, 1, true, false), 1);
+  assert.equal(renderPixelRatio(1568, 963, 1, false, true), 1);
+  assert.equal(renderPixelRatio(1568, 963, .5, true, true), .5);
+  assert.equal(renderPixelRatio(1280, 800, 2, true, true), 2);
+  assert.equal(renderPixelRatio(3840, 2160, 1, true, true), 1);
+});
 test('decorative budget accepts intentional 30 fps but still detects sustained slower delivery', async()=>{
  const {FrameBudget}=await loadSource('../src/features/home/render-budget.ts');
  const decorative=new FrameBudget(48);
@@ -66,4 +76,29 @@ test('the repeated archive geometry stays within its triangle budget while retai
     return total + triangles(replacements.get(surface) ?? original);
   }, 0);
   assert.ok(perCassette <= 1600, 'array triangles per cassette: ' + perCassette);
+});
+
+test('explicit high quality resolves small rack hardware while auto and low keep their native budgets', async () => {
+  const { renderPixelRatio } = await loadSource('../src/features/home/render-budget.ts');
+  const high = renderPixelRatio(1568, 963, 1, true, false, true);
+  assert.ok(high > 1.4 && high * high * 1568 * 963 <= 3_100_001);
+  assert.equal(renderPixelRatio(1568, 963, 1, true, false, false), 1);
+  assert.equal(renderPixelRatio(1568, 963, 1, false, false, true), 1);
+  assert.equal(renderPixelRatio(1568, 963, .4, true, false, true), .4);
+  assert.equal(renderPixelRatio(3840, 2160, 1, true, false, true), 1);
+});
+
+test('slow software frames exceeding 250ms trigger auto quality, without counting a tab sleep', async () => {
+  const { FrameBudget } = await loadSource('../src/features/home/render-budget.ts');
+  const budget = new FrameBudget();
+  for (const t of [0, 360, 720]) assert.equal(budget.sample(t), false);
+  assert.equal(budget.sample(1080), true);
+  budget.pause();
+  for (const t of [10000, 10016, 10032]) assert.equal(budget.sample(t), false);
+});
+
+test('low quality caps oversized drawing buffers even at native desktop scale', async () => {
+  const { renderPixelRatio } = await loadSource('../src/features/home/render-budget.ts');
+  const ratio = renderPixelRatio(3840, 2160, 1.5, false);
+  assert.ok(3840 * 2160 * ratio * ratio <= 3_000_001);
 });

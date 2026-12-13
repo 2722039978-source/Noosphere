@@ -55,6 +55,7 @@ export function AgentActions({ workspaceId, runId, taskActive = false, projectPa
     const signature = JSON.stringify(response.data.filter(action => action.project_path === activePath && !action.restored_history && action.status === 'pending')
       .map(action => action.id).sort());
     if (seenPending.current?.identity === identity && seenPending.current.signature !== signature) {
+      void queryClient.invalidateQueries({ queryKey: ['workspace-tasks', workspaceId] });
       void queryClient.invalidateQueries({ queryKey: ['workspace-approval-count', workspaceId] });
     }
     seenPending.current = { identity, signature };
@@ -85,6 +86,7 @@ export function AgentActions({ workspaceId, runId, taskActive = false, projectPa
       queryClient.setQueryData<AgentAction[]>(queryKey, previous => previous?.map(item => item.id === result.id ? result : item));
     } finally {
       void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: ['workspace-tasks', workspaceId] });
       void queryClient.invalidateQueries({ queryKey: countKey });
     }
   }

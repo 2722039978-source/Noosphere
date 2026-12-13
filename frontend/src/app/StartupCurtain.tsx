@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { RefreshCw, ArrowRight } from 'lucide-react';
+import { readArchiveLayout } from '@/features/home/archive-preference';
+import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/button';
 import { useBackend } from '@/hooks/useBackend';
 import { useExperienceStore } from '@/stores/experience-store';
@@ -14,20 +16,13 @@ const FALLBACK_TIMEOUT_MS = 10000;
 
 type StepState = 'done' | 'loading' | 'error';
 
-function StartupBrandMark() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 shrink-0 text-amber" fill="none">
-      <path d="M12 2.5v19M3.8 7.25l16.4 9.5M20.2 7.25l-16.4 9.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 /**
  * Wait for the local services and workspace records. The archive can open
  * with its static picture while WebGL prepares in the background.
  */
 export function StartupCurtain() {
   const { pathname } = useLocation();
+  const [archiveLayout] = useState(readArchiveLayout);
   const bootEnabled = useExperienceStore(state => state.boot);
   const { health, modelsReady, modelsError, startingBackend, backendError, restartBackend } = useBackend();
   const workspacesHydrated = useWorkspaceStore(state => state.hydrated);
@@ -114,15 +109,16 @@ export function StartupCurtain() {
       aria-live="polite"
       aria-label="正在准备 Noosphere 工作台"
       data-startup-curtain=""
+      data-archive-layout={archiveLayout}
       data-state={phase}
-      className="ns-startup-curtain fixed inset-0 z-50 grid place-items-center p-6 text-text-1"
+      className="ns-startup-curtain ns-paper fixed inset-0 z-50 grid place-items-center p-6 text-text-1"
     >
-      <div className="ns-card ns-dossier-frame grid w-full max-w-md gap-5 rounded-float border border-border-seam p-6 shadow-pop">
+      <div className="ns-startup-progress grid w-full min-w-0 max-w-md gap-5">
         <header className="flex items-center justify-between gap-3 border-b border-border-hairline pb-4">
           <div className="flex items-center gap-2.5">
-            <StartupBrandMark />
+            <BrandMark className="size-8" />
             <div className="grid">
-              <span className="text-view font-bold tracking-[-0.03em] text-text-1">
+              <span className="ns-wordmark text-text-1">
                 Noosphere<span aria-hidden="true" className="ns-brand-dot">.</span>
               </span>
               <span className="font-mono text-meta tracking-[0.08em] text-text-3 uppercase">
@@ -130,16 +126,16 @@ export function StartupCurtain() {
               </span>
             </div>
           </div>
-          <span className="ns-well rounded-control border border-border-hairline px-2 py-0.5 font-mono text-meta text-amber-ink">
+          <span className="font-mono text-view font-semibold text-text-1">
             {String(progress).padStart(2, '0')}%
           </span>
         </header>
 
-        <ol className="grid gap-2.5" aria-label="启动进度">
+        <ol className="grid" aria-label="启动进度">
           {steps.map(step => (
             <li
               key={step.code}
-              className="flex items-center justify-between gap-3 rounded-control border border-border-hairline bg-surface-shell/75 px-3 py-2 text-ui"
+              className="flex items-center justify-between gap-3 border-b border-border-hairline py-3 text-ui"
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <span className="font-mono text-meta text-text-3">{step.code}</span>
@@ -147,10 +143,10 @@ export function StartupCurtain() {
                   aria-hidden="true"
                   className={
                     step.state === 'done'
-                      ? 'size-2 shrink-0 rounded-pill bg-optics shadow-[0_0_8px_rgba(185,228,50,0.75)]'
+                      ? 'size-2 shrink-0 bg-optics'
                       : step.state === 'error'
-                        ? 'size-2 shrink-0 rounded-pill bg-signal-light shadow-[0_0_8px_rgba(255,123,104,0.75)]'
-                        : 'ns-beam-pulse size-2 shrink-0 rounded-pill bg-amber shadow-[0_0_8px_rgba(255,148,66,0.7)]'
+                        ? 'size-2 shrink-0 bg-signal-light'
+                        : 'ns-beam-pulse size-2 shrink-0 bg-amber'
                   }
                 />
                 <span className={step.state === 'done' ? 'font-medium text-text-1' : 'text-text-2'}>
@@ -167,16 +163,10 @@ export function StartupCurtain() {
           ))}
         </ol>
 
-        <div className="ns-well h-1.5 overflow-hidden rounded-pill border border-border-hairline">
+        <div className="h-1 overflow-hidden bg-border-hairline">
           <div
-            className="h-full rounded-pill transition-[width] duration-300 ease-(--motion-ease)"
-            style={{
-              width: `${Math.max(12, progress)}%`,
-              background: progress >= 100
-                ? 'linear-gradient(90deg, var(--accent-amber), var(--accent-optics))'
-                : 'linear-gradient(90deg, var(--accent-amber-energy), var(--accent-amber))',
-              boxShadow: '0 0 12px rgba(255, 148, 66, 0.55)',
-            }}
+            className="h-full bg-amber transition-[width] duration-300 ease-(--motion-ease)"
+            style={{ width: `${progress}%` }}
           />
         </div>
 

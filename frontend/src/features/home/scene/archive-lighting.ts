@@ -1,14 +1,35 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { ProjectLook } from './project-look';
 
 export function createArchiveLighting(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  const environment = pmrem.fromScene(room, .04);
-  scene.environment = environment.texture;
-  room.dispose();
-  pmrem.dispose();
+  let released = false;
+  let environment: { dispose(): void } | undefined;
+  async function load() {
+    try {
+      // Pre-filtering the static softboxes on every page entry would queue
+      // hundreds of draws ahead of the first visible frame. Preserve the
+      // native linear RGBA16F values, including highlights well above 1.
+      const response = await fetch('/assets/archive/studio-pmrem.bin');
+      if (!response.ok || !response.body) throw Error('Missing studio environment');
+      const pixels = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      if (released) return;
+      const width = 768, height = 1024;
+      if (pixels.byteLength !== width * height * 8) throw Error('Invalid studio environment');
+      const texture = new THREE.DataTexture(new Uint16Array(pixels), width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+      texture.mapping = THREE.CubeUVReflectionMapping;
+      texture.colorSpace = THREE.LinearSRGBColorSpace;
+      texture.minFilter = texture.magFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      environment = scene.environment = texture;
+    } catch {
+      if (released) return;
+      const { bakeArchiveStudio } = await import('./archive-studio');
+      if (released) return;
+      const target = bakeArchiveStudio(renderer);
+      environment = target;
+      scene.environment = target.texture;
+    }
+  }
 
   const hemisphere = new THREE.HemisphereLight();
   const key = new THREE.DirectionalLight();
@@ -17,12 +38,13 @@ export function createArchiveLighting(renderer: THREE.WebGLRenderer, scene: THRE
 
   key.castShadow = true;
   Object.assign(key.shadow.camera, {
-    left: -17, right: 17, top: 16, bottom: -16, near: .1, far: 48,
+    left: -8, right: 8, top: 7, bottom: -7, near: .1, far: 48,
   });
-  key.shadow.mapSize.set(1024, 1024);
-  key.shadow.normalBias = .024;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.normalBias = .008;
   key.shadow.bias = -.0002;
-  key.shadow.radius = 4.5;
+  key.shadow.radius = 2.5;
+  key.shadow.intensity = .61;
   scene.add(hemisphere, key, fill, rim);
 
   let baseKeyPos: readonly [number, number, number] = [-10.5, 11.5, 6];
@@ -64,10 +86,11 @@ export function createArchiveLighting(renderer: THREE.WebGLRenderer, scene: THRE
 
   function dispose() {
     key.shadow.dispose();
-    environment.dispose();
+    released = true;
+    environment?.dispose();
   }
 
-  return { apply, aimHero, dispose };
+  return { load, apply, aimHero, dispose };
 }
 
 function setDirectional(light: THREE.DirectionalLight, value: ProjectLook['studio']['key']) {
