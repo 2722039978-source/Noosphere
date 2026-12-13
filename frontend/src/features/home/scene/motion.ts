@@ -71,6 +71,13 @@ export function spring(value: number): Spring {
   return { value, velocity: 0 };
 }
 
+// After an idle pause the new target was only just requested. Once moving,
+// the analytic spring can consume a slow frame without taking tiny substeps.
+export function motionStep(previous: number | undefined, now: number, atRest: boolean) {
+  if (previous === undefined) return 0;
+  return Math.min(atRest ? .064 : 1, Math.max(0, now - previous));
+}
+
 export function damp(s: Spring, target: number, rate: number, dt: number) {
   const delta = s.value - target;
   const impulse = s.velocity + rate * delta;

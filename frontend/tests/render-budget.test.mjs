@@ -2,6 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadSource } from './load-source.mjs';
+test('slow active frames use elapsed time, but a sleeping archive wakes without a jump', async () => {
+  const { motionStep, spring, damp } = await loadSource('../src/features/home/scene/motion.ts');
+  assert.equal(motionStep(undefined, 100, false), 0);
+  assert.equal(motionStep(2, 1, false), 0);
+  assert.equal(motionStep(1, 91, true), .064);
+  assert.equal(motionStep(1, 91, false), 1);
+  const settleTime = gap => {
+    const state = spring(0);
+    for (let frame = 1; frame <= 100; frame++) {
+      const dt = motionStep((frame - 1) * gap, frame * gap, frame === 1);
+      damp(state, 1, 12, dt);
+      assert.ok(state.value > 0 && state.value <= 1);
+      if (Math.abs(state.value - 1) < .0005 && Math.abs(state.velocity) < .003) return frame * gap;
+    }
+    throw Error('spring never settled');
+  };
+  assert.ok(settleTime(.016) < 1);
+  assert.ok(settleTime(.25) <= 1.25);
+  assert.ok(settleTime(.6) <= 1.8);
+  assert.ok(settleTime(2) <= 4);
+});
 test('software rasterizers skip the transmission pass while hardware can restore full detail',async()=>{
   const {softwareRenderer,archiveBuffers}=await loadSource('../src/features/home/render-budget.ts');
   for(const name of ['ANGLE (Google, Vulkan 1.3 (SwiftShader Device))','llvmpipe (LLVM 18)','Microsoft Basic Render Driver'])

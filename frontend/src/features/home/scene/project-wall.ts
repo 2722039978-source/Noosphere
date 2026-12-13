@@ -3,7 +3,7 @@ import { ARCHIVE_CASSETTES, createArchiveLoop, LOOP_ADDRESSES, PROJECT_SLOTS, ty
 import { ArchiveLayouts } from './archive-layouts';
 import type { ArchiveRack } from './archive-rack';
 import { contactShadow } from './contact-shadow';
-import { baselineSelectionWave, damp, smooth, spring, type Spring } from './motion';
+import { baselineSelectionWave, damp, motionStep, smooth, spring, type Spring } from './motion';
 import { ARCHIVE_MOTION, clampProgress, type ArchiveLayout, type ProjectArchiveCard, type ProjectArchiveTransition } from './project-archive';
 import { ProjectLabel } from './project-labels';
 import { indexColors, type ProjectLook } from './project-look';
@@ -170,9 +170,9 @@ export class ProjectWall {
   private motion(now: number, reduced: boolean) {
     const { kind, startedAt } = this.transition;
     const elapsed = (now - (startedAt ?? now)) * 1000;
-    const dt = this.lastTime === undefined ? 0 : clamp(now - this.lastTime, 0, .064);
+    const dt = motionStep(this.lastTime, now, this.settled);
     this.lastTime = now;
-    if (!reduced) this.studioTime += dt;
+    if (!reduced) this.studioTime += Math.min(dt, .064);
     this.entrance ??= now;
     const intro = reduced || kind !== 'idle' ? 0 : 1 - clampProgress((now - this.entrance) / .94);
     let busy = intro > 0;
