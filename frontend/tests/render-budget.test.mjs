@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadSource } from './load-source.mjs';
+test('software rasterizers skip the transmission pass while hardware can restore full detail',async()=>{
+  const {softwareRenderer,archiveBuffers}=await loadSource('../src/features/home/render-budget.ts');
+  for(const name of ['ANGLE (Google, Vulkan 1.3 (SwiftShader Device))','llvmpipe (LLVM 18)','Microsoft Basic Render Driver'])
+    assert.equal(softwareRenderer(name),true);
+  for(const name of ['','ANGLE (Intel, Intel(R) Arc(TM) Graphics)','Apple M2']) assert.equal(softwareRenderer(name),false);
+  assert.deepEqual(archiveBuffers(true,true,true),{shadow:512,transmission:0});
+  assert.deepEqual(archiveBuffers(false,true,true),{shadow:2048,transmission:1});
+  assert.ok(archiveBuffers(false,true,false).transmission < 1);
+  assert.ok(archiveBuffers(false,false,false).transmission < archiveBuffers(false,true,false).transmission);
+});
 test('frame budget detects sustained GPU/RAF stalls even when CPU submission is fast', async()=>{
  const {FrameBudget}=await loadSource('../src/features/home/render-budget.ts');
  const budget=new FrameBudget(); let slow=false;

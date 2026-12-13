@@ -34,11 +34,28 @@ if (offline) {
 }
 
 function processSnapshot() {
-  const entries = run('ps', ['-axo', 'pid=,ppid=,stat=,comm='], { capture: true }).split(/\r?\n/);
+  const entries = run('ps', ['-axo', 'pid=,ppid=,stat=,time=,comm='], { capture: true }).split(/\r?\n/);
   return entries.flatMap(line => {
-    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/);
-    return match && !match[3].startsWith('Z') ? [{ pid: Number(match[1]), parent: Number(match[2]), executable: match[4] }] : [];
+    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.+)$/);
+    return match && !match[3].startsWith('Z') ? [{
+      pid: Number(match[1]), parent: Number(match[2]), state: match[3], cpuTime: match[4], executable: match[5],
+    }] : [];
   });
+}
+
+function pendingFrontendReads(logText) {
+  // BackendProvider requests both lists on first connection, even with empty data.
+  // middleware.Logger emits this record after ServeHTTP returns, without a status code.
+  const completed = new Set(Array.from(logText.matchAll(/\[http\] \S+ GET (\S+) \S+\r?\n/g), match => match[1]));
+  return ['/api/workspaces', '/api/gateway/models'].filter(path => !completed.has(path));
+}
+
+function waylandDiagnostics(trace) {
+  // Omit protocol arguments (including window titles) and unrelated stderr.
+  return {
+    recentEvents: (trace.match(/\b[a-z][a-z0-9_]*@\d+\.[a-z_]+(?=\()/g) ?? []).slice(-32),
+    webProcessExitWarning: trace.includes("WebProcess didn't exit as expected"),
+  };
 }
 
 function descendants(pid, snapshot) {
@@ -73,6 +90,11 @@ async function smoke(label, executable, cwd, state, {
     env.USER = process.env.SUDO_USER;
     env.LOGNAME = process.env.SUDO_USER;
   }
+  // Exercise a fully connected WebView before both SIGTERM and SIGKILL.
+  // The previous release in the upgrade fixture may use different routes.
+  const requireFrontend = target.os === 'linux' && (!installed || backendVersion === version);
+  const startedAt = Date.now();
+  let stopRequestedAt;
   const child = spawn(executable, [], { cwd, env, uid, gid, stdio: ['inherit', 'inherit', wayland ? 'pipe' : 'inherit'] });
   const exited = new Promise(resolve => {
     child.once('error', resolve);
@@ -100,7 +122,13 @@ async function smoke(label, executable, cwd, state, {
         if (backendVersion && !logText.includes(`=== Noosphere Backend v${backendVersion} ===`)) {
           throw new Error(label + ' started a backend with a different version');
         }
-        if (!wayland || hasToplevel && hasBuffer) break;
+        if (!wayland || hasToplevel && hasBuffer) {
+          const missing = requireFrontend ? pendingFrontendReads(logText) : [];
+          if (!missing.length) break;
+          if (Date.now() >= deadline) {
+            throw new Error(label + ' missing completed frontend GET requests: ' + missing.join(', '));
+          }
+        }
       }
       if (Date.now() >= deadline) {
         throw new Error(label + (wayland ? ' did not present a Wayland window and healthy private services'
@@ -113,6 +141,7 @@ async function smoke(label, executable, cwd, state, {
       throw new Error(label + ' did not start the expected private backend and CodeLens process tree');
     }
     if (hardExit) {
+      stopRequestedAt = Date.now();
       if (!child.kill('SIGKILL') || await Promise.race([exited, delay(10_000, false)]) === false) {
         throw new Error(label + ' could not stop the isolated desktop host');
       }
@@ -120,7 +149,7 @@ async function smoke(label, executable, cwd, state, {
   } catch (error) {
     const logText = await readFile(log, 'utf8').catch(problem => `<unavailable: ${problem.code ?? problem.message}>`);
     console.error(label + ' desktop-services.log:\n' + logText.slice(-16000));
-    if (wayland) console.error(label + ' Wayland client trace:\n' + waylandTrace.slice(-12000));
+    if (wayland) console.error(label + ' Wayland client trace:', waylandDiagnostics(waylandTrace));
     if (child.pid) {
       try {
         owned = descendants(child.pid, processSnapshot());
@@ -133,6 +162,7 @@ async function smoke(label, executable, cwd, state, {
   } finally {
     if (child.pid && child.exitCode === null && child.signalCode === null) {
       const imageDesktop = owned.find(entry => processNamed(entry, 'noosphere-desktop'));
+      stopRequestedAt ??= Date.now();
       if (imageDesktop) {
         try { process.kill(imageDesktop.pid, 'SIGTERM'); }
         catch (error) { if (error.code !== 'ESRCH') throw error; }
@@ -145,15 +175,29 @@ async function smoke(label, executable, cwd, state, {
       }
     }
   }
-  const deadline = Date.now() + 15_000;
+  const hostStoppedAt = Date.now();
+  const deadline = hostStoppedAt + 15_000;
   while (true) {
     const alive = processSnapshot().filter(entry =>
       owned.some(previous => entry.pid === previous.pid && entry.executable === previous.executable));
     if (!alive.length) break;
-    if (Date.now() >= deadline) throw new Error(label + ' left owned descendants alive: ' + alive.map(entry => entry.pid).join(', '));
+    if (Date.now() >= deadline) {
+      console.error(label + ' descendant cleanup timed out:', {
+        hostPid: child.pid, exitCode: child.exitCode, signal: child.signalCode,
+        stopRequestedAfterMs: stopRequestedAt == null ? null : stopRequestedAt - startedAt,
+        hostStoppedAfterMs: hostStoppedAt - startedAt, cleanupWaitMs: Date.now() - hostStoppedAt,
+        alive: alive.map(entry => {
+          const previous = owned.find(item => item.pid === entry.pid);
+          return { ...entry, executable: basename(entry.executable), originalParent: previous.parent, initialCpuTime: previous.cpuTime };
+        }),
+      });
+      if (wayland) console.error(label + ' Wayland client trace:', waylandDiagnostics(waylandTrace));
+      throw new Error(label + ' left owned descendants alive: ' + alive.map(entry => entry.pid).join(', '));
+    }
     await delay(250);
   }
   console.log(label + ': private backend and CodeLens boot plus descendant cleanup passed'
+    + (requireFrontend ? ' after frontend workspace and model requests' : '')
     + (hardExit ? ' after hard desktop termination' : '')
     + (offline ? ' in a loopback-only network namespace' : '')
     + (wayland ? ' with a Wayland toplevel and surface buffer' : ''));

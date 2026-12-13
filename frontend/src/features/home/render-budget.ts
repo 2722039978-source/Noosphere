@@ -3,6 +3,18 @@ const minimumSamples = 3;
 const sampleWindowMS = 360;
 const sampleExpiryMS = 3000;
 
+// Keep driver details local to the canvas. With a masked or missing renderer
+// name the frame budget still handles slow hardware after the first draw.
+export function softwareRenderer(name: string) {
+  return /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render driver/i.test(name);
+}
+
+export function archiveBuffers(software: boolean, high: boolean, studio: boolean) {
+  if (software) return { shadow: 512, transmission: 0 };
+  if (!high) return { shadow: 1024, transmission: .5 };
+  return studio ? { shadow: 2048, transmission: 1 } : { shadow: 1024, transmission: .7 };
+}
+
 /** Sample delivered cadence during movement, including GPU backpressure. */
 export class FrameBudget {
   private previousFrame?: number;

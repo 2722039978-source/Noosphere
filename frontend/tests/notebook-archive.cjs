@@ -433,8 +433,10 @@ async function check(browser, name, run, options = {}) {
     await check(browser, 'the real archive spans the stage, renders its approval signal and continues drawing', async page => {
       await home(page);
       assert.equal(await page.evaluate(() => window.qa.workspaces.length), 3);
-      // The full PBR warmup and first draw are exercised on software WebGL in CI.
+      // Start sampling at the first frame. By the end of the CSS reveal a
+      // fast renderer can already be asleep with no further input.
       const canvas = await waitForRealCanvas(page);
+      const baseline = await page.evaluate(() => ({ draws: window.qaArchive.draws, poses: window.qaArchive.poses.size }));
       try {
         await page.waitForFunction(() => Boolean(document.querySelector('[data-project-row="local"][data-project-signal="approval"]')),
           null, { polling: 50, timeout: 60000 });
@@ -464,13 +466,17 @@ async function check(browser, name, run, options = {}) {
       assert.deepEqual(await page.evaluate(() => window.qaArchive.reveals), [
         { animation: 'ns-archive-scan', ready: true, interactive: false, single: false },
       ], 'only reveal rendered frames and never block pointer input');
-      const baseline = await page.evaluate(() => ({ draws: window.qaArchive.draws, poses: window.qaArchive.poses.size }));
       await page.waitForFunction(({ draws, poses }) => window.qaArchive.draws > draws && window.qaArchive.poses.size > poses,
         baseline, { polling: 50 });
       await screenshot(page, 'stage7-archive-dark.png', canvas);
+      const beforeHover = await page.evaluate(() => qaArchive.draws);
       await page.mouse.move(1050, 410);
       assert.equal(await canvas.evaluate(el => el.matches(':hover')), true);
       await page.waitForTimeout(1900);
+      // An overloaded GPU can leave a long gap between two moving frames.
+      // Verify that a frame responded to input and the spring actually settled.
+      await page.waitForFunction(draws => qaArchive.draws > draws &&
+        document.querySelector('[data-loaded="true"][data-rest] canvas'), beforeHover, { polling: 50 });
       await settle(page, 550);
       const idle = await page.evaluate(() => qaArchive.draws);
       await page.waitForTimeout(420);

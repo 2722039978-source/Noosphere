@@ -111,7 +111,7 @@ export class ArchiveRack {
   private slot = new THREE.InstancedBufferAttribute(new Float32Array(ARCHIVE_CASSETTES), 1)
     .setUsage(THREE.DynamicDrawUsage);
 
-  constructor(scene: THREE.Scene, parts: RackPart[], dial: THREE.Texture) {
+  constructor(scene: THREE.Scene, parts: RackPart[], dial: THREE.Texture, software: boolean) {
     const frame = parts.filter(p => ['Ivory_Edges', 'Subsurface_Optics', 'Crystal_Nodes'].includes(p.name));
     const glass = parts.find(p => p.name === 'Frosted_Polymer');
     const guide = parts.find(p => p.name === 'Amber_Lightguide');
@@ -134,10 +134,11 @@ export class ArchiveRack {
     this.hardware = layer('Archive mechanisms', body, rackMaterial(dial, this.labels.texture));
     this.hardware.castShadow = this.hardware.receiveShadow = true;
     const crystal = new THREE.MeshPhysicalMaterial({
-      color: '#fff5e8', transmission: .96, thickness: .054, ior: 1.51, roughness: .059,
+      color: '#fff5e8', transmission: software ? 0 : .96, thickness: .054, ior: 1.51, roughness: .059,
+      transparent: software, depthWrite: !software, opacity: software ? .32 : 1,
       attenuationColor: '#e8d9cc', attenuationDistance: .29, envMapIntensity: .88,
     });
-    crystal.onBeforeCompile = shader => {
+    if (!software) crystal.onBeforeCompile = shader => {
       shader.vertexShader = 'varying vec3 vBody;\n' + shader.vertexShader.replace('#include <begin_vertex>',
         '#include <begin_vertex>\n vBody = position;');
       shader.fragmentShader = 'varying vec3 vBody;\n' + shader.fragmentShader.replace('#include <transmission_fragment>',

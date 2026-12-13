@@ -128,11 +128,11 @@ export function mapDial(geometry: THREE.BufferGeometry) {
 }
 
 /** Instrument markings printed directly on the ceramic below the mechanism. */
-export function dialTexture(geometry: THREE.BufferGeometry, anisotropy: number) {
+export function dialTexture(geometry: THREE.BufferGeometry, anisotropy: number, pixelsPerUnit: number) {
   mapDial(geometry);
-  const map = printTexture(2400, 1776, anisotropy);
+  const map = printTexture(5 * pixelsPerUnit, Math.round(3.7 * pixelsPerUnit), anisotropy);
   const ctx = map.image.getContext('2d')!;
-  ctx.scale(480, -480);
+  ctx.scale(pixelsPerUnit, -pixelsPerUnit);
   ctx.translate(2.5, -1.85);
   const ceramic = ctx.createLinearGradient(-1.4, 1.65, .95, -1.8);
   ceramic.addColorStop(0, '#f3e6d7');

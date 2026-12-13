@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { renderPixelRatio } from '../render-budget';
+import { archiveBuffers, renderPixelRatio, softwareRenderer } from '../render-budget';
 import { createArchiveLighting } from './archive-lighting';
 import { instrumentMaterial } from './appearance';
 import { ArchiveRack, type RackPart } from './archive-rack';
@@ -64,6 +64,7 @@ export class ArchiveScene {
   private cursor = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
   private lighting: ReturnType<typeof createArchiveLighting>;
+  private readonly software: boolean;
   private reduced = false;
   private highQuality = true;
   private studio = false;
@@ -93,12 +94,15 @@ export class ArchiveScene {
     this.renderer.info.autoReset = false;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.transmissionResolutionScale = 1;
+    const gl = this.renderer.getContext();
+    const debug = gl.getExtension('WEBGL_debug_renderer_info');
+    this.software = !!debug && softwareRenderer(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     container.appendChild(this.renderer.domElement);
     this.projectLook = readProjectLook(container);
     this.lighting = createArchiveLighting(this.renderer, this.scene);
+    this.updateBuffers();
     this.applyLook(this.projectLook);
     this.bindPointer();
   }
@@ -197,6 +201,9 @@ export class ArchiveScene {
     let dial: THREE.Texture | null = null;
     let pipe: THREE.MeshPhysicalMaterial | undefined, latch: THREE.MeshPhysicalMaterial | undefined;
     const anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    // One shared dial texture is retained for the whole rack. Size it once
+    // for the opening viewport, keeping the full print on large displays.
+    const dialDensity = this.software ? 240 : this.studio || this.renderer.domElement.width > 1600 ? 480 : 320;
     asset.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       const array = object.userData.archiveArraySurface;
@@ -209,7 +216,7 @@ export class ArchiveScene {
       }
       const name = source.name.replace(/\.\d+$/, '');
       bounds.union(geometry.boundingBox!);
-      const material = instrumentMaterial(name, source, geometry, anisotropy);
+      const material = instrumentMaterial(name, source, geometry, anisotropy, this.software, dialDensity);
       if (name === 'Internal_Ceramic') dial = material.map;
       if (name === 'Printed_Label') labelBounds = geometry.boundingBox!;
       if (name === 'Amber_Lightguide') pipe = material;
@@ -222,7 +229,7 @@ export class ArchiveScene {
     });
     this.scene.add(this.model);
     if (!dial || !labelBounds || !pipe || !latch) throw new Error('档案模型缺少必要的部件');
-    const rack = new ArchiveRack(this.scene, parts, dial);
+    const rack = new ArchiveRack(this.scene, parts, dial, this.software);
     this.releaseObject(asset);
     const wall = new ProjectWall({
       scene: this.scene, camera: this.camera, model: this.model, rack, pipe, latch, bounds, labelBounds,
@@ -291,6 +298,13 @@ export class ArchiveScene {
     this.model.visible = true;
     // Include the extracted card even while its entrance starts outside the view.
     this.model.traverse(object => { if (object instanceof THREE.Mesh) object.frustumCulled = false; });
+    if (!this.software) await this.prepareTransmission();
+    if (this.disposed) return;
+    await this.warmShaders();
+    if (this.disposed) return;
+    this.primeRenderer();
+  }
+  private async prepareTransmission() {
     // The transmission pass only draws opaque objects. Give compile() a
     // read-only view without reparenting meshes or compiling glass twice.
     const opaque = new THREE.Group();
@@ -313,10 +327,8 @@ export class ArchiveScene {
         this.warmupTarget = undefined;
       }
     }
-    if (this.disposed) return;
-    await this.warmShaders();
-    if (this.disposed) return;
-
+  }
+  private primeRenderer() {
     // A draw initializes the programs used by shadows and transmission. Keep
     // this frame small so the first visible frame only pays for the live view.
     const renderer = this.renderer;
@@ -350,9 +362,14 @@ export class ArchiveScene {
     if (this.highQuality === high && this.studio === studio) return;
     this.studio = studio;
     this.highQuality = high;
-    this.renderer.transmissionResolutionScale = high ? 1 : .65;
+    this.updateBuffers();
     this.updateShadowQuality();
     this.resize();
+  }
+  private updateBuffers() {
+    const sizes = archiveBuffers(this.software, this.highQuality, this.studio);
+    this.lighting.resizeShadow(sizes.shadow);
+    if (sizes.transmission) this.renderer.transmissionResolutionScale = sizes.transmission;
   }
   private updateShadowQuality() {
     // Keep the shader variants resident when the preset changes. Low still

@@ -40,10 +40,16 @@ export function createArchiveLighting(renderer: THREE.WebGLRenderer, scene: THRE
   Object.assign(key.shadow.camera, {
     left: -8, right: 8, top: 7, bottom: -7, near: .1, far: 48,
   });
-  key.shadow.mapSize.set(2048, 2048);
+  function resizeShadow(size: number) {
+    key.shadow.radius = 2.5 * size / 2048;
+    if (key.shadow.mapSize.x === size) return;
+    key.shadow.map?.dispose();
+    key.shadow.map = null;
+    key.shadow.mapSize.set(size, size);
+    renderer.shadowMap.needsUpdate = true;
+  }
   key.shadow.normalBias = .008;
   key.shadow.bias = -.0002;
-  key.shadow.radius = 2.5;
   key.shadow.intensity = .61;
   scene.add(hemisphere, key, fill, rim);
 
@@ -90,7 +96,7 @@ export function createArchiveLighting(renderer: THREE.WebGLRenderer, scene: THRE
     environment?.dispose();
   }
 
-  return { load, apply, aimHero, dispose };
+  return { load, apply, aimHero, resizeShadow, dispose };
 }
 
 function setDirectional(light: THREE.DirectionalLight, value: ProjectLook['studio']['key']) {

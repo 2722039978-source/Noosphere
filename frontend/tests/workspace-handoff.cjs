@@ -17,6 +17,9 @@ async function waitForArchive(page) {
     return state === 'ready' || state === 'fallback';
   }, null, { polling: 100, timeout: 60000 });
   assert.equal(await page.locator('[data-project-wall]').getAttribute('data-state'), 'ready');
+  // A ready scene has submitted its first frame. Check the handoff after
+  // the reveal finishes, including on machines that rasterize on the CPU.
+  await page.locator('.ns-archive-poster').waitFor({ state: 'detached' });
 }
 
 async function openSelectedProject(page, name, directory) {

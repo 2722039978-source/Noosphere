@@ -31,12 +31,12 @@ function surfaceFinish(material: THREE.MeshStandardMaterial) {
 /** Use the authored GLB surface values. Keep the printed cover out of the
  * transmission pass: an additional refractive slab would blur the dial. */
 export function instrumentMaterial(name: string, source: THREE.MeshStandardMaterial,
-  geometry: THREE.BufferGeometry, anisotropy: number) {
+  geometry: THREE.BufferGeometry, anisotropy: number, software: boolean, dialDensity: number) {
   const surface = new THREE.MeshPhysicalMaterial({
     name, color: source.color, roughness: source.roughness, metalness: source.metalness,
   });
   if (name === 'Internal_Ceramic') {
-    surface.map = dialTexture(geometry, anisotropy);
+    surface.map = dialTexture(geometry, anisotropy, dialDensity);
     surface.color.set('#fffdfb');
     surface.metalness = .035;
     surface.roughness = .54;
@@ -49,6 +49,17 @@ export function instrumentMaterial(name: string, source: THREE.MeshStandardMater
     surface.specularIntensity = .45;
   } else if (name === 'Ivory_Edges' || name === 'Subsurface_Optics' || name === 'Crystal_Nodes' || name === 'Optical_Core') {
     const edge = name === 'Ivory_Edges', core = name === 'Optical_Core';
+    // CPU rasterizers pay for the whole opaque pass a second time for
+    // refraction. Preserve the moving reflections and actual curved geometry.
+    if (software) {
+      surface.transparent = true;
+      surface.depthWrite = false;
+      surface.opacity = core ? .85 : edge ? .44 : .28;
+      surface.roughness = .08;
+      surface.color.set(core ? '#ff7900' : '#f4f2ee');
+      if (core) surface.emissive.set('#fb5900').multiplyScalar(.062);
+      return surface;
+    }
     surface.transmission = core ? .73 : .98;
     surface.roughness = edge ? .045 : .018;
     surface.thickness = edge ? .132 : name === 'Crystal_Nodes' ? .19 : .067;
