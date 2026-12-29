@@ -138,6 +138,7 @@ backend/python/codelens/requirements-dev.txt
 !/backend/internal/modellab/public_report_test.go
 !/backend/internal/config/upgrade_test.go
 !/backend/cmd/server/server_test.go
+!/backend/cmd/server/renderer_linux_test.go
 !/backend/cmd/server/health_degraded_test.go
 !/backend/internal/gateway/stream_idle_test.go
 !/frontend/tests/archive-theme-ui.cjs

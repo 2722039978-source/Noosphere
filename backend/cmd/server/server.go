@@ -51,8 +51,14 @@ func serveWithParent(app *App, managed bool, parent context.Context, output io.W
 	}
 	defer listener.Close()
 
+	var routes http.Handler = app.Mux
+	if managed {
+		var release func()
+		routes, release = monitorDesktopRenderer(routes)
+		defer release()
+	}
 	handler := me.Chain(
-		app.Mux,
+		routes,
 		me.RequestID,
 		me.Logger,
 		me.Recovery,
