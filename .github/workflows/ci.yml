@@ -184,6 +184,9 @@ jobs:
           if ($Version -eq '1.1.0') {
             $PreviousVersion = '1.0.2'
             $PreviousHash = '8dbffcd6b4cb904f4921cb33b1b42b6f5fb43c23cb06863ccf75e0c66d395a4a'
+          } elseif ($Version -eq '1.4.0') {
+            $PreviousVersion = '1.3.0'
+            $PreviousHash = 'e94e9c6c9354f5fab1eacba4999a6d50ebef96d6a704531b3ab97b97c64eb548'
           } elseif ($Version -eq '1.3.0') {
             $PreviousVersion = '1.2.0'
             $PreviousHash = '8efa030849a03a0298c70f6f8a697a8588f80db8f122e41623287a488d1307df'
@@ -406,11 +409,14 @@ jobs:
           changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           pattern = re.compile(rf"^## {re.escape(tag)}[^\n]*\n(.*?)(?=^## |\Z)", re.M | re.S)
           m = pattern.search(changelog)
-          body = m.group(1).strip() if m else f"Noosphere {tag} 正式发布。"
+          body = m.group(1).strip() if m else f"Noosphere {tag} 正式发布。Noosphere {tag} is available."
           footer = (
               "\n\nWindows x64 可选安装器或完整便携 ZIP，Linux x64 可选 deb 或 AppImage。"
               "Windows 安装器和 Linux deb 均验证了从上一稳定版原位升级。下载后可用 `SHA256SUMS.txt` 校验文件。"
-              f" [更新记录]({repo_url}/blob/{tag}/CHANGELOG.md) · [Windows 和 Linux 交付验收]({run_url})\n"
+              f" [使用说明]({repo_url}/blob/{tag}/README.md) · [更新记录]({repo_url}/blob/{tag}/CHANGELOG.md) · [Windows 和 Linux 交付验收]({run_url})\n"
+              "\nWindows x64 users can choose the installer or extract the complete portable ZIP. Linux x64 users can choose the deb or AppImage. "
+              "The Windows installer and Linux deb passed in-place upgrades from the previous stable version. Verify downloads with `SHA256SUMS.txt`. "
+              f"[English guide]({repo_url}/blob/{tag}/README.en.md) · [Release notes]({repo_url}/blob/{tag}/CHANGELOG.md) · [Windows and Linux checks]({run_url})\n"
           )
           pathlib.Path("release-notes.md").write_text(body + footer, encoding="utf-8")
           PY

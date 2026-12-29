@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { api, type SourceLocation } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { isSourceLocation, sourcePathParts } from './source-tree';
@@ -17,7 +18,7 @@ function readScoped<T>(scope: ProjectSearchScope, read: () => Promise<T>) {
       const active = state.workspaces.find(workspace => workspace.id === state.activeId);
       if (signal.aborted || !state.hydrated || active?.id !== scope.workspaceId ||
           active.project_path !== scope.projectPath || active.project_id !== scope.indexId) {
-        throw new DOMException('项目或索引已变化。', 'AbortError');
+        throw new DOMException(tr("项目或索引已变化。"), 'AbortError');
       }
     }
     verify();

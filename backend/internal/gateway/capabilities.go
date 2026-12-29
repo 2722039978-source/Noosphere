@@ -17,6 +17,8 @@ type Capability struct {
 }
 type ModelCapabilities struct {
 	SchemaVersion    int        `json:"schema_version"`
+	LocalEndpoint    bool       `json:"local_endpoint"`
+	Fingerprint      string     `json:"fingerprint,omitempty"`
 	Source           string     `json:"source"`
 	Chat             Capability `json:"chat"`
 	AgentTools       Capability `json:"agent_tools"`
@@ -99,6 +101,8 @@ func unavailable(code, reason string) Capability {
 
 func connectionCapabilities(model ModelConfig) ModelCapabilities {
 	out := ModelCapabilities{SchemaVersion: 1, Source: "gateway-adapter-policy-v1", Chat: unavailable("ADAPTER_UNAVAILABLE", "此连接没有可用的对话适配器。"), AgentTools: unavailable("TOOLS_UNSUPPORTED", "此协议尚未接入结构化 Agent 工具；可按对话能力使用。"), NativeEvaluation: unavailable("NATIVE_UNSUPPORTED", "原生测评支持本机 Ollama、可核验的 llama.cpp 与 OpenVINO GenAI 适配器。")}
+	out.LocalEndpoint = model.LocalEndpoint()
+	out.Fingerprint = AgentFingerprint(&model)
 	factory, fallback := chatProviderFactory(model.Provider)
 	if factory == nil {
 		return out

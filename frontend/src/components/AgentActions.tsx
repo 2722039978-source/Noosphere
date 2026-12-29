@@ -1,3 +1,4 @@
+import { tr } from '../lib/language.ts';
 import { useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -13,9 +14,9 @@ function checkScope(action: AgentAction, workspaceId: string, runId: string, pro
   if (!current.hydrated || current.activeId !== workspaceId || action.workspace_id !== workspaceId ||
       action.run_id !== runId || (projectPath !== undefined && action.project_path !== projectPath) ||
       !currentWorkspace || currentWorkspace.project_path !== action.project_path) {
-    throw new Error('当前项目与原提案不一致，请打开原项目后再处理。');
+    throw new Error(tr("当前项目与原提案不一致，请打开原项目后再处理。"));
   }
-  if (action.restored_history) throw new Error('备份中的历史操作仅供查看，请生成新的提案。');
+  if (action.restored_history) throw new Error(tr("备份中的历史操作仅供查看，请生成新的提案。"));
 }
 
 export function AgentActions({ workspaceId, runId, taskActive = false, projectPath }: {
@@ -38,7 +39,7 @@ export function AgentActions({ workspaceId, runId, taskActive = false, projectPa
     queryFn: async () => {
       const { actions } = await api.listAgentActions(workspaceId, runId);
       if (!Array.isArray(actions) || actions.some(action => action.workspace_id !== workspaceId || action.run_id !== runId)) {
-        throw new Error('操作记录归属不匹配。');
+        throw new Error(tr("操作记录归属不匹配。"));
       }
       return actions;
     },
@@ -69,7 +70,7 @@ export function AgentActions({ workspaceId, runId, taskActive = false, projectPa
       'existed', 'before', 'after', 'before_hash', 'after_hash', 'blocked_reason',
     ] as const;
     if (!current || reviewFields.some(field => current[field] !== action[field])) {
-      throw new Error('提案内容已变化，请重新核对再操作。');
+      throw new Error(tr("提案内容已变化，请重新核对再操作。"));
     }
     checkScope(current, workspaceId, runId, projectPath);
     return current;
@@ -81,7 +82,7 @@ export function AgentActions({ workspaceId, runId, taskActive = false, projectPa
     try {
       const result = await api.decideAgentAction(workspaceId, action.id, decision);
       if (result.workspace_id !== workspaceId || result.run_id !== runId || result.id !== action.id || result.project_path !== action.project_path) {
-        throw new Error('操作结果归属不匹配，请重新读取。');
+        throw new Error(tr("操作结果归属不匹配，请重新读取。"));
       }
       queryClient.setQueryData<AgentAction[]>(queryKey, previous => previous?.map(item => item.id === result.id ? result : item));
     } finally {
@@ -93,17 +94,17 @@ export function AgentActions({ workspaceId, runId, taskActive = false, projectPa
 
   function prepareRevision(action: AgentAction, adjustment: string) {
     const current = reviewedProposal(action);
-    if (current.status !== 'pending' || !adjustment.trim()) throw new Error('原提案已变化，请重新核对。');
+    if (current.status !== 'pending' || !adjustment.trim()) throw new Error(tr("原提案已变化，请重新核对。"));
     const id = useChatStore.getState().newSession();
-    if (!id) throw new Error('对话还在读取，请稍后重试。');
+    if (!id) throw new Error(tr("对话还在读取，请稍后重试。"));
     const taskGoal = [
-      '请根据下面的调整要求重新提出操作方案。',
-      action.reason ? '原提案意图：' + action.reason : '',
-      action.path && action.kind === 'file' ? '原提案文件：' + action.path : '',
-      action.path && action.kind === 'test' ? '原提案执行目录：' + action.path : '',
-      action.service ? '原提案服务：' + action.service : '',
-      action.command ? '原提案命令：' + action.command : '',
-      '调整要求：' + adjustment,
+      tr('请根据下面的调整要求重新提出操作方案。'),
+      action.reason ? tr('原提案意图：') + action.reason : '',
+      action.path && action.kind === 'file' ? tr('原提案文件：') + action.path : '',
+      action.path && action.kind === 'test' ? tr('原提案执行目录：') + action.path : '',
+      action.service ? tr('原提案服务：') + action.service : '',
+      action.command ? tr('原提案命令：') + action.command : '',
+      tr('调整要求：') + adjustment,
     ].filter(Boolean).join('\n');
     navigate('/chat/tasks?task=new', { state: { taskGoal, taskSessionId: id } });
   }
@@ -113,11 +114,11 @@ export function AgentActions({ workspaceId, runId, taskActive = false, projectPa
   if (!actions.length && !response.isError) return null;
   const edits = actions.filter(action => action.kind === 'file' && !action.restored_history && action.path);
 
-  return <section className="grid gap-3" aria-label="Agent 操作审批">
-    <h3 className="text-ui font-semibold">审批</h3>
+  return <section className="grid gap-3" aria-label={tr("Agent 操作审批")}>
+    <h3 className="text-ui font-semibold">{tr("审批")}</h3>
     {response.isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-label text-signal">
       {errMessage(response.error)}
-      <Button size="sm" type="button" variant="outline" onClick={() => void response.refetch()}>重新读取操作</Button>
+      <Button size="sm" type="button" variant="outline" onClick={() => void response.refetch()}>{tr("重新读取操作")}</Button>
     </div>}
     {actions.map(action => (
       <ApprovalCard key={action.id} action={action}

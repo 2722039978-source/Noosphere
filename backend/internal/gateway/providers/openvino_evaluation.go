@@ -86,17 +86,14 @@ func (p *OpenVINOProvider) Chat(ctx context.Context, model string, messages []Me
 	if err = openVINOAnswer(result, out); err != nil {
 		return nil, err
 	}
-	if out.Output == "" {
-		return nil, evaluationError("INVALID_OUTPUT", "OpenVINO returned no final answer")
-	}
-	response := &ChatResponse{Content: p.redact(out.Output), TemperatureOmitted: opts.OmitTemperature}
+	response := &ChatResponse{Content: p.redact(out.Output), Model: str(result, "model"), TemperatureOmitted: opts.OmitTemperature, UsageKnown: out.PromptEvalCount != nil && out.EvalCount != nil}
 	if out.PromptEvalCount != nil {
 		response.TokensIn = int(*out.PromptEvalCount)
 	}
 	if out.EvalCount != nil {
 		response.TokensOut = int(*out.EvalCount)
 	}
-	return response, nil
+	return completeText(response, out.DoneReason)
 }
 
 // This adapter returns one terminal chunk. It does not invent streaming timing.
@@ -105,17 +102,7 @@ func (p *OpenVINOProvider) ChatStream(ctx context.Context, model string, message
 	go func() {
 		defer close(ch)
 		r, err := p.Chat(ctx, model, messages, opts)
-		v := StreamChunk{Done: true}
-		if err != nil {
-			v.Error = err
-		} else {
-			v.Content = r.Content
-			v.TemperatureOmitted = r.TemperatureOmitted
-		}
-		select {
-		case ch <- v:
-		case <-ctx.Done():
-		}
+		sendChunk(ctx, ch, TerminalChunk(r, err))
 	}()
 	return ch, nil
 }

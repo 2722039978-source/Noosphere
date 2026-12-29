@@ -298,6 +298,21 @@ func (e *Engine) SearchScoped(query string, topK int, keyPrefix string) ([]retri
 	return e.SearchScopedContext(context.Background(), query, topK, keyPrefix)
 }
 
+// SearchLexical never calls the configured embedding endpoint or logs the query.
+func (e *Engine) SearchLexical(ctx context.Context, query string, topK int, keyPrefix string) ([]retrieval.ScoredDoc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	hits := e.bm25SearchScoped(query, max(1, topK), keyPrefix)
+	out := make([]retrieval.ScoredDoc, len(hits))
+	for i, h := range hits {
+		out[i] = retrieval.ScoredDoc{Key: h.Key, Score: h.Score}
+	}
+	return out, nil
+}
+
 func (e *Engine) SearchScopedContext(ctx context.Context, query string, topK int, keyPrefix string) ([]retrieval.ScoredDoc, error) {
 	if topK <= 0 {
 		topK = 10

@@ -1,3 +1,4 @@
+import { tr } from '../../../lib/language.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ARCHIVE_CASSETTES } from './archive-loop';
@@ -115,7 +116,7 @@ export class ArchiveRack {
     const frame = parts.filter(p => ['Ivory_Edges', 'Subsurface_Optics', 'Crystal_Nodes'].includes(p.name));
     const glass = parts.find(p => p.name === 'Frosted_Polymer');
     const guide = parts.find(p => p.name === 'Amber_Lightguide');
-    if (!guide || !glass || frame.length !== 3) throw new Error('环形档案缺少光学部件');
+    if (!guide || !glass || frame.length !== 3) throw new Error(tr("环形档案缺少光学部件"));
     const solids = parts.filter(p => p !== glass && p !== guide && !frame.includes(p));
     const body = mergeGeometries(solids.map(machine));
     mapDial(body);

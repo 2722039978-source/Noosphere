@@ -11,6 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/noosphere/backend/internal/collab"
 )
 
 const agentGrantSchema = `CREATE TABLE IF NOT EXISTS agent_grants(workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),binding TEXT NOT NULL,identity TEXT NOT NULL)`
@@ -33,6 +36,7 @@ func AgentModelFingerprint(ctx context.Context) string {
 }
 
 type agentAdmission struct {
+	team               *collab.State
 	input              json.RawMessage
 	binding, modelHash string
 }
@@ -129,6 +133,9 @@ func (m *Manager) AgentState(id, ws string) (AgentState, error) {
 	return m.agentStateLocked(id, ws)
 }
 func (m *Manager) validateAgentLocked(s AgentState) error {
+	if s.Run.readOnlyTeam() {
+		return fmt.Errorf("%w: 只读协作没有工作副本权限", ErrConflict)
+	}
 	if s.History || s.Binding != s.Workspace.ProjectBindingID || s.Run.Project == nil || s.Run.Project.Path != s.Workspace.ProjectPath {
 		return fmt.Errorf("%w: 工作区已变化或此记录来自备份", ErrConflict)
 	}
@@ -206,6 +213,14 @@ func (m *Manager) SaveAgentCheckpoint(ctx context.Context, id string, b json.Raw
 		return e
 	}
 	publicRaw := raw
+	if phase == "agent_delivered" {
+		var marker struct {
+			Collaboration bool `json:"collaboration"`
+		}
+		if json.Unmarshal(raw, &marker) == nil && marker.Collaboration {
+			publicRaw = json.RawMessage(`{"result_in_run_record":true}`)
+		}
+	}
 	if phase == "agent_delivered" && len(raw) > maxEventBytes {
 		if len(raw) > maxResultBytes {
 			return ErrInvalid
@@ -371,7 +386,7 @@ func (m *Manager) ControlAgent(id, ws string, in ControlRequest) (Run, error) {
 	if !errors.Is(e, sql.ErrNoRows) {
 		return Run{}, e
 	}
-	if e = m.validateAgentLocked(s); e != nil {
+	if e = m.validateSessionLocked(s); e != nil {
 		return Run{}, e
 	}
 	if m.publications[ws] == id || terminal(r.Status) || r.Phase == "publishing" || r.Phase == "agent_delivered" {
@@ -387,7 +402,16 @@ func (m *Manager) ControlAgent(id, ws string, in ControlRequest) (Run, error) {
 		}
 	}
 	wake := false
+	var team *collab.State
 	switch in.Action {
+	case "rebind":
+		if r.CollaborationMode == "" || r.Status != "paused" || m.executions[id] != nil {
+			return Run{}, ErrConflict
+		}
+		team, e = m.reselectLocked(id, ws, r.Generation, in.Value)
+		if e != nil {
+			return Run{}, e
+		}
 	case "steer":
 		if strings.TrimSpace(in.Value) == "" {
 			return Run{}, ErrInvalid
@@ -401,6 +425,13 @@ func (m *Manager) ControlAgent(id, ws string, in ControlRequest) (Run, error) {
 	case "pause":
 		if r.Status != "queued" && r.Status != "running" {
 			return Run{}, ErrConflict
+		}
+		if r.CollaborationMode != "" {
+			team, e = m.collaborationLocked(id)
+			if e != nil {
+				return Run{}, e
+			}
+			team.Interrupt(time.Now())
 		}
 		r.Status = "paused"
 	case "resume":
@@ -449,6 +480,14 @@ func (m *Manager) ControlAgent(id, ws string, in ControlRequest) (Run, error) {
 	defer tx.Rollback()
 	if _, e = tx.Exec("INSERT INTO agent_controls(run_id,request,action,value,expected) VALUES(?,?,?,?,?)", id, in.RequestID, in.Action, in.Value, in.Expected); e != nil {
 		return Run{}, e
+	}
+	if team != nil {
+		if e = writeCollaboration(tx, id, team); e != nil {
+			return Run{}, e
+		}
+		if _, e = tx.Exec("UPDATE agent_sessions SET model_hash=?,approval='' WHERE run_id=?", team.Roles[0].Fingerprint, id); e != nil {
+			return Run{}, e
+		}
 	}
 	r.Phase = r.Status
 	r.UpdatedAt = now()

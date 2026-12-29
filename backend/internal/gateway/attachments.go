@@ -117,6 +117,7 @@ func (g *Gateway) PrepareModelAttachments(ctx context.Context, model *ModelConfi
 	return g.workspaceManager.PrepareModelAttachmentsWithOCR(ctx, workspaceID, sessionID, turn, workspaces.AttachmentOCROptions{
 		MaxBytes: providers.MaxDeepSeekOCRBytes,
 		Recognize: func(ctx context.Context, ref workspaces.AttachmentRef, original []byte) ([]workspaces.AttachmentOCRPage, error) {
+			ctx = providers.WithBeforeSend(ctx, g.ocrPreflight(ctx, model, key, workspaceID, sessionID, ref))
 			return g.recognizeOCR(ctx, key, ref.Name, turn.OCRPurpose, original)
 		},
 	})
@@ -151,11 +152,30 @@ func (g *Gateway) RecognizeAttachment(ctx context.Context, model *ModelConfig, w
 	if ref != expected {
 		return workspaces.AttachmentOCRResult{}, fmt.Errorf("OCR 附件原件已变化，请重新批准")
 	}
+	ctx = providers.WithBeforeSend(ctx, g.ocrPreflight(ctx, model, key, workspaceID, sessionID, expected))
 	pages, err := g.recognizeOCR(ctx, key, ref.Name, purpose, original)
 	if err != nil {
 		return workspaces.AttachmentOCRResult{}, err
 	}
 	return boundedOCRResult(ref, pages), nil
+}
+
+// The uploader may queue after it has verified the original bytes. Check the
+// same approval scope and saved credential again immediately before dispatch.
+func (g *Gateway) ocrPreflight(ctx context.Context, model *ModelConfig, key, workspaceID, sessionID string, expected workspaces.AttachmentRef) func() error {
+	return func() error {
+		if key == "" || g.deepSeekOCRKey(model) != key {
+			return fmt.Errorf("OCR 连接已变化，请重新核对授权")
+		}
+		current, err := g.OCRAttachmentInfo(ctx, workspaceID, sessionID, expected.ID)
+		if err != nil {
+			return err
+		}
+		if current != expected {
+			return fmt.Errorf("OCR 附件原件已变化，请重新批准")
+		}
+		return nil
+	}
 }
 
 func (g *Gateway) recognizeOCR(ctx context.Context, key, name, purpose string, original []byte) ([]workspaces.AttachmentOCRPage, error) {

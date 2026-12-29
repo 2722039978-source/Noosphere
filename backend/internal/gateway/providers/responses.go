@@ -18,6 +18,7 @@ func prefersResponses(detail string) bool {
 // providers reject function tools on /chat/completions and only serve them
 // here, so this path mirrors ChatTools without the chat-completions envelope.
 func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, messages []ToolMessage, tools []ToolDefinition, opts ChatOptions) (*ToolResponse, error) {
+	ctx, attempts := WithAttempts(ctx)
 	input := responsesInput(messages, p.deepSeekProtocol)
 	build := func(o ChatOptions) map[string]interface{} {
 		body := map[string]interface{}{
@@ -51,28 +52,25 @@ func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, m
 		return nil, err
 	}
 	var result struct {
+		Model  string            `json:"model"`
 		Status string            `json:"status"`
 		Output []json.RawMessage `json:"output"`
-		Usage  struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage  messageUsage      `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("invalid structured model response")
 	}
-	switch result.Status {
-	case "", "completed":
-	case "incomplete":
-		return nil, fmt.Errorf("model response incomplete")
-	default:
-		return nil, fmt.Errorf("model response did not complete")
+	reply := &ToolResponse{Model: result.Model, Attempts: attempts.Count(), Message: ToolMessage{Role: "assistant", responsesOutput: result.Output}}
+	reply.TokensIn, reply.TokensOut, reply.UsageKnown = result.Usage.counts()
+	problem := ""
+	if result.Status != "" && result.Status != "completed" {
+		problem = "incomplete"
 	}
-	message := ToolMessage{Role: "assistant", responsesOutput: result.Output}
 	var answer strings.Builder
 	for _, rawItem := range result.Output {
 		var item struct {
 			Type      string `json:"type"`
+			Status    string `json:"status"`
 			CallID    string `json:"call_id"`
 			Name      string `json:"name"`
 			Arguments string `json:"arguments"`
@@ -82,11 +80,15 @@ func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, m
 			} `json:"content"`
 		}
 		if err := json.Unmarshal(rawItem, &item); err != nil {
-			return nil, fmt.Errorf("invalid structured model output item")
+			problem = "invalid_tool"
+			continue
+		}
+		if item.Status != "" && item.Status != "completed" {
+			problem = "incomplete"
 		}
 		switch item.Type {
 		case "function_call":
-			message.ToolCalls = append(message.ToolCalls, ToolCall{
+			reply.Message.ToolCalls = append(reply.Message.ToolCalls, ToolCall{
 				ID: item.CallID, Type: "function",
 				Function: ToolFunction{Name: item.Name, Arguments: item.Arguments},
 			})
@@ -94,15 +96,14 @@ func (p *OpenAIProvider) chatToolsResponses(ctx context.Context, model string, m
 			for _, part := range item.Content {
 				if part.Type == "output_text" {
 					answer.WriteString(part.Text)
+				} else if part.Type == "refusal" {
+					problem = "filtered"
 				}
 			}
 		}
 	}
-	message.Content = strings.TrimSpace(answer.String())
-	if err := validateToolMessage(message); err != nil {
-		return nil, err
-	}
-	return &ToolResponse{Message: message, TokensIn: result.Usage.InputTokens, TokensOut: result.Usage.OutputTokens}, nil
+	reply.Message.Content = strings.TrimSpace(answer.String())
+	return reply.checked(problem)
 }
 
 // responsesInput maps the chat-shaped turn history onto Responses API items.

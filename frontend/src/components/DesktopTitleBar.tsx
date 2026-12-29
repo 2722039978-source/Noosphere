@@ -1,4 +1,6 @@
+import { tr } from '../lib/language.ts';
 import { useEffect, useState } from 'react';
+import { setWindowMinimized } from '@/lib/workbench-visibility';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Minus, Square, Copy, X, Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
@@ -35,11 +37,38 @@ export function DesktopTitleBar({ onOpenCommands }: { onOpenCommands: () => void
     if (!native || nativeTitlebar) return;
     const app = getCurrentWindow();
     let disposed = false;
-    let unlisten: (() => void) | undefined;
-    const refresh = () => { void app.isMaximized().then(value => { if (!disposed) setMaximized(value); }).catch(() => {}); };
+    let revision = 0;
+    let timer: number;
+    const stops: Array<() => void> = [];
+    const subscribe = (registration: Promise<() => void>) => {
+      void registration.then(stop => { if (disposed) stop(); else stops.push(stop); }).catch(() => {});
+    };
+    const refresh = () => {
+      const ticket = ++revision;
+      void app.isMinimized().then(value => {
+        if (!disposed && ticket === revision) setWindowMinimized(value === true);
+      }).catch(() => {});
+      void app.isMaximized().then(value => {
+        if (!disposed && ticket === revision) setMaximized(value === true);
+      }).catch(() => {});
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 60);
+    };
     refresh();
-    void app.onResized(refresh).then(stop => { if (disposed) stop(); else unlisten = stop; }).catch(() => {});
-    return () => { disposed = true; unlisten?.(); };
+    subscribe(app.onResized(schedule));
+    subscribe(app.onFocusChanged(schedule));
+    window.addEventListener('focus', schedule);
+    window.addEventListener('blur', schedule);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', schedule);
+      window.removeEventListener('blur', schedule);
+      stops.forEach(stop => stop());
+      setWindowMinimized(false);
+    };
   }, [native, nativeTitlebar]);
 
   const control = async (action: 'minimize' | 'maximize' | 'close') => {
@@ -50,7 +79,7 @@ export function DesktopTitleBar({ onOpenCommands }: { onOpenCommands: () => void
       else if (action === 'close') await app.close();
       else { await app.toggleMaximize(); setMaximized(await app.isMaximized()); }
     } catch {
-      setError('窗口操作未完成，请重试。');
+      setError(tr("窗口操作未完成，请重试。"));
     }
   };
 
@@ -63,7 +92,7 @@ export function DesktopTitleBar({ onOpenCommands }: { onOpenCommands: () => void
           className={`ns-wordmark h-7 items-center gap-2 rounded-control px-2 hover:bg-secondary ${projectView && workspaceReady ? 'hidden xl:inline-flex' : 'inline-flex'}`}>
           <BrandMark />
           <span>Noosphere<span aria-hidden="true" className="text-text-1">.</span></span>
-          <span className="sr-only">项目</span>
+          <span className="sr-only">{tr("项目")}</span>
         </Link>
         {projectView && workspaceReady && <>
           <ProjectSwitcher className="max-w-42 px-1 sm:px-1.5 lg:shrink-0" thumbnail />
@@ -71,17 +100,17 @@ export function DesktopTitleBar({ onOpenCommands }: { onOpenCommands: () => void
         </>}
       </div>
       <Button variant="ghost" size="sm" type="button" className="ns-well size-8 border border-border-seam px-0 text-text-2 hover:border-border-active hover:text-text-1 sm:h-7 sm:w-[clamp(13rem,27vw,28rem)] sm:justify-start sm:gap-2 sm:px-2.5"
-        aria-label="打开命令面板" aria-keyshortcuts="Control+K" onClick={onOpenCommands}>
+        aria-label={tr("打开命令面板")} aria-keyshortcuts="Control+K" onClick={onOpenCommands}>
         <Search aria-hidden="true" />
-        <span className="hidden flex-1 text-left font-normal sm:block">搜索命令与会话</span>
+        <span className="hidden flex-1 text-left font-normal sm:block">{tr("搜索命令与会话")}</span>
         <span aria-hidden="true" className="hidden shrink-0 items-center gap-1 sm:flex"><Kbd>Ctrl</Kbd><Kbd>K</Kbd></span>
       </Button>
       <div className="pointer-events-none flex min-w-0 items-center justify-end gap-0.5 sm:gap-1 [&>*]:pointer-events-auto">
         <div id={desktopInspectorSlot} className="shrink-0 empty:hidden" />
-        {native && !nativeTitlebar && <div className="ns-desktop-controls flex shrink-0 items-center border-l border-border-seam pl-0.5 sm:ml-1 sm:gap-0.5 sm:pl-1" aria-label="窗口控制">
-          <Button variant="ghost" size="icon-sm" className="size-6 sm:size-8" aria-label="最小化窗口" onClick={() => void control('minimize')}><Minus aria-hidden="true" /></Button>
-          <Button variant="ghost" size="icon-sm" className="size-6 sm:size-8" aria-label={maximized ? '还原窗口' : '最大化窗口'} onClick={() => void control('maximize')}>{maximized ? <Copy aria-hidden="true" /> : <Square aria-hidden="true" />}</Button>
-          <Button variant="ghost" size="icon-sm" className="size-6 hover:bg-signal-tint hover:text-signal sm:size-8" aria-label="关闭窗口" onClick={() => void control('close')}><X aria-hidden="true" /></Button>
+        {native && !nativeTitlebar && <div className="ns-desktop-controls flex shrink-0 items-center border-l border-border-seam pl-0.5 sm:ml-1 sm:gap-0.5 sm:pl-1" aria-label={tr("窗口控制")}>
+          <Button variant="ghost" size="icon-sm" className="size-6 sm:size-8" aria-label={tr("最小化窗口")} onClick={() => void control('minimize')}><Minus aria-hidden="true" /></Button>
+          <Button variant="ghost" size="icon-sm" className="size-6 sm:size-8" aria-label={maximized ? tr("还原窗口") : tr("最大化窗口")} onClick={() => void control('maximize')}>{maximized ? <Copy aria-hidden="true" /> : <Square aria-hidden="true" />}</Button>
+          <Button variant="ghost" size="icon-sm" className="size-6 hover:bg-signal-tint hover:text-signal sm:size-8" aria-label={tr("关闭窗口")} onClick={() => void control('close')}><X aria-hidden="true" /></Button>
         </div>}
       </div>
     </header>

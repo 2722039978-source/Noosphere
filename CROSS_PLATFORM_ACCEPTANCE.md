@@ -1,5 +1,13 @@
 # 桌面发行验收
 
+**简体中文** · [English](CROSS_PLATFORM_ACCEPTANCE.en.md)
+
+## v1.4.0 多模型协作与交互性能
+
+[场景、实测与复跑方法](PERFORMANCE_1.4.md) · [协作权限和历史恢复](AGENT_DELIVERY.md) · [构建与验证](https://github.com/2722039978-source/Noosphere/actions/workflows/ci.yml)
+
+Windows x64 安装器和 Linux x64 deb 的原位升级测试以 v1.3.0 为起点，下载后先校验上一版发行文件的 SHA-256。main 构建四个目标，版本标签构建并公开分发 Windows x64 与 Linux x64。macOS 两种架构的预览包用于原生验证。
+
 ## v1.3.0 项目档案、启动与升级
 
 [发行包与校验文件](https://github.com/2722039978-source/Noosphere/releases/tag/v1.3.0) · [标签构建与测试结果](https://github.com/2722039978-source/Noosphere/actions/workflows/ci.yml?query=branch%3Av1.3.0) · [更新记录](CHANGELOG.md)

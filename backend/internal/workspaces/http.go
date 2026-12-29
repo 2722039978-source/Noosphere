@@ -52,7 +52,7 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux) {
 	m.RegisterRoutesWithApprovals(mux, nil)
 }
 
-func (m *Manager) RegisterRoutesWithApprovals(mux *http.ServeMux, pending func(string, []Run) map[string]map[string]int) {
+func (m *Manager) RegisterRoutesWithApprovals(mux *http.ServeMux, pending func(string, []Run) map[string]map[string]int, pendingIDs ...func(string) []string) {
 	m.registerAttachmentRoutes(mux)
 	mux.HandleFunc("GET /api/workspaces", func(w http.ResponseWriter, r *http.Request) {
 		items, e := m.Workspaces()
@@ -101,15 +101,32 @@ func (m *Manager) RegisterRoutesWithApprovals(mux *http.ServeMux, pending func(s
 			}
 			limit = n
 		}
-		items, next, e := m.runsPage(r.PathValue("id"), q.Get("tasks_only") == "true", limit, q.Get("cursor"))
+		workspace, tasksOnly := r.PathValue("id"), q.Get("tasks_only") == "true"
+		items, next, e := m.runsPage(workspace, tasksOnly, limit, q.Get("cursor"))
 		if e != nil {
 			respondError(w, e)
 			return
 		}
 		reply := map[string]any{"runs": items}
 		// runsPage has released the manager lock before we read the journal.
-		if pending != nil && q.Get("tasks_only") == "true" {
-			reply["pending_approvals"] = pending(r.PathValue("id"), items)
+		if pending != nil && tasksOnly {
+			reply["pending_approvals"] = pending(workspace, items)
+		}
+		if tasksOnly && q.Get("summary") == "true" && q.Get("cursor") == "" {
+			var ids []string
+			if len(pendingIDs) != 0 {
+				ids = pendingIDs[0](workspace)
+			}
+			active, err := m.taskActivity(workspace, ids)
+			if err != nil {
+				respondError(w, err)
+				return
+			}
+			activity := map[string]any{"runs": active}
+			if pending != nil && len(pendingIDs) != 0 {
+				activity["pending_approvals"] = pending(workspace, active)
+			}
+			reply["activity"] = activity
 		}
 		if next != "" && (q.Has("limit") || q.Has("cursor")) {
 			reply["next_cursor"] = next

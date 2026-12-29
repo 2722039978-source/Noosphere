@@ -1,3 +1,5 @@
+import { tr } from '../lib/language.ts';
+import { observeVisibility, workbenchHidden } from '@/lib/workbench-visibility';
 import {
   createContext,
   createElement,
@@ -65,7 +67,7 @@ function useBackendController() {
         const failed = Array.isArray(d.failed_modules) ? d.failed_modules : [];
         setFailedModules(previous => JSON.stringify(previous) === JSON.stringify(failed) ? previous : failed);
         setHealth(d.status === "ok" ? "online" : "error");
-        setConnectionError(d.status === "ok" ? null : `后端健康检查返回异常状态：${d.status}`);
+        setConnectionError(d.status === "ok" ? null : tr("后端健康检查返回异常状态：{0}", d.status));
         if (d.status === "ok") setStartError(null);
       // 兼容: ModuleState.state 在 Go 端可能为 null, 归一为字符串
         const m: Record<string, ModuleStateCompat> = {};
@@ -254,13 +256,13 @@ function useBackendController() {
       const workspaceId = useWorkspaceStore.getState().activeId;
       if (!useWorkspaceStore.getState().hydrated) await useWorkspaceStore.getState().refresh();
       let workspace = useWorkspaceStore.getState().workspaces.find(item => item.id === workspaceId);
-      if (!workspace) throw new Error('工作区不存在，请重新选择工作区。');
-      if (!projectPath.trim()) throw new Error('请先填写项目目录。');
+      if (!workspace) throw new Error(tr("工作区不存在，请重新选择工作区。"));
+      if (!projectPath.trim()) throw new Error(tr("请先填写项目目录。"));
       if (workspace.project_path !== projectPath.trim()) {
         workspace = await useWorkspaceStore.getState().save({ ...workspace, project_path: projectPath.trim() });
       }
       const root = workspace.project_path;
-      const submitted = await api.submitWorkspaceRun(workspaceId, 'index', `索引 · ${workspace.name}`, { exclude });
+      const submitted = await api.submitWorkspaceRun(workspaceId, 'index', tr("索引 · {0}", workspace.name), { exclude });
       const completed = await waitForWorkspaceRun(submitted.id, api.getWorkspaceRun);
       // Backend owns the binding; a late completion cannot overwrite another workspace or draft root.
       if (useWorkspaceStore.getState().activeId === workspaceId && useUiStore.getState().projectPath === root) {
@@ -296,12 +298,28 @@ function useBackendController() {
   }, [health, loadMetrics, loadModels, loadSessions]);
 
   useEffect(() => {
-    const t = setInterval(() => {
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (workbenchHidden()) return;
+      const offlineDelay = Math.min(30000, 3000 * 2 ** Math.min(4, Math.max(0, retryCount - 2)));
+      timer = window.setTimeout(refresh, health === "online" ? 10000 : offlineDelay);
+    };
+    const refresh = () => {
+      schedule();
+      if (workbenchHidden()) return;
       void checkHealth();
       void checkBackendStatus();
-    }, health === "online" ? 10000 : 3000);
-    return () => clearInterval(t);
-  }, [checkBackendStatus, checkHealth, health]);
+    };
+    schedule();
+    const stopVisibility = observeVisibility(refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      stopVisibility();
+      window.removeEventListener('online', refresh);
+    };
+  }, [checkBackendStatus, checkHealth, health, retryCount]);
 
   const backendError = health === "online" ? null :
     startError || backendStatus.error?.trim() || connectionError;

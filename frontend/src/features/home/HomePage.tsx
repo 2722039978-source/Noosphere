@@ -1,3 +1,5 @@
+import { language, tr } from '../../lib/language.ts';
+import { observeVisibility, workbenchHidden } from '@/lib/workbench-visibility';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, ArrowUpRight, Bookmark, Cpu, FolderOpen, ListTodo, MessageSquare, Settings } from 'lucide-react';
@@ -13,7 +15,7 @@ import { useExperienceStore } from '@/stores/experience-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { usePendingRuns } from '@/features/chat/approval-query';
 import { chooseWorkspaceSession, sortRecentWorkspaces } from '@/features/chat/workspace-recency';
-import { workspaceRunQuery } from '@/features/chat/workspace-run-query';
+import { TASK_PAGE_SIZE, workspaceTaskPageQuery } from '@/features/chat/workspace-run-query';
 import { selectSessionList, useChatPersistence, useChatStore } from '@/features/chat/chat-store';
 import { isLocalModel } from '@/features/gateway/local-model-match';
 import { useArchiveReturn } from '@/app/ArchiveReturn';
@@ -34,10 +36,12 @@ function UnavailableArchive({ onFailure }: { onFailure: () => void }) {
 const ArchiveCanvas = lazy(() => import('./ArchiveCanvas').catch(() => ({ default: UnavailableArchive })));
 const ModelConnectionWizard = lazy(() => import('@/features/gateway/ModelConnectionWizard')
   .then(module => ({ default: module.ModelConnectionWizard })));
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const dateFormats = {
+  'zh-CN': new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }),
+  en: new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }),
+};
 const OPEN_TRANSFER_MS = ARCHIVE_MOTION.transferMs;
 const OPEN_TOTAL_MS = OPEN_TRANSFER_MS + 200;
-const TASK_LIST_LIMIT = 100;
 
 interface CardFacts {
   path: string;
@@ -116,19 +120,19 @@ function RecentProject({ workspace, ordinal, title, chatReady, threadCount, open
     retry: false,
   });
   const tasks = useQuery({
-    ...workspaceRunQuery(workspace.id),
+    ...workspaceTaskPageQuery(workspace.id),
     enabled,
     retry: false,
     refetchInterval: onWall ? 6500 : false,
   });
   const path = workspace.project_path;
-  const approvals = usePendingRuns(workspace.id, path, enabled && !tasks.isError ? tasks.data : undefined, onWall);
+  const page = enabled && !tasks.isError ? tasks.data : undefined;
+  const approvals = usePendingRuns(workspace.id, path, page?.approvalsComplete ? page.activity : page?.runs, onWall, page?.approvalsComplete);
   const pending = approvals?.length;
   const memoryCount = memory.data ?? undefined;
-  const scopedRuns = tasks.data?.filter(run => run.project?.path === path);
-  const taskCount = tasks.data && tasks.data.length < TASK_LIST_LIMIT &&
-    tasks.data.every(run => run.project) ? scopedRuns?.length : undefined;
-  const running = scopedRuns?.some(run => run.status === 'running');
+  const taskCount = page && !page.nextCursor && (page.activity || page.runs.length < TASK_PAGE_SIZE) &&
+    page.runs.every(run => run.project) ? page.runs.filter(run => run.project?.path === path).length : undefined;
+  const running = (page?.activity ?? page?.runs)?.some(run => run.project?.path === path && run.status === 'running');
 
   useEffect(() => {
     reportFacts(workspace.id, { path, taskCount, memoryCount, pendingApprovalCount: pending, running });
@@ -155,21 +159,21 @@ function RecentProject({ workspace, ordinal, title, chatReady, threadCount, open
         <span className="ns-row-info">
           <span className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
             <span className="ns-row-title min-w-0 flex-1 truncate font-semibold">{workspace.name}</span>
-            {!!pending && <Badge variant="pending">{pending} 待审批任务</Badge>}
-            {!pending && running && <Badge variant="info">运行中</Badge>}
+            {!!pending && <Badge variant="pending">{pending} {tr("待审批任务")}</Badge>}
+            {!pending && running && <Badge variant="info">{tr("运行中")}</Badge>}
             {selected && <ArrowUpRight aria-hidden="true" />}
           </span>
           <code className="ns-row-path truncate" title={workspace.project_path}>{workspace.project_path}</code>
           <span className="ns-row-counts">
-            {[{ Icon: MessageSquare, label: '对话', value: threadCount }, { Icon: ListTodo, label: '任务', value: taskCount },
-              { Icon: Bookmark, label: '记忆', value: memoryCount }].map(({ Icon, label, value }) =>
+            {[{ Icon: MessageSquare, label: tr("对话"), value: threadCount }, { Icon: ListTodo, label: tr("任务"), value: taskCount },
+              { Icon: Bookmark, label: tr("记忆"), value: memoryCount }].map(({ Icon, label, value }) =>
               <span key={label} title={label}>
                 <Icon aria-hidden="true" /><span className="sr-only">{label} </span>{value ?? '—'}
               </span>)}
-            {openedAt && <time className="ml-auto font-mono" dateTime={openedAt} aria-label={'最后打开 ' + dateFormat.format(new Date(openedAt))}>{dateFormat.format(new Date(openedAt))}</time>}
+            {openedAt && <time className="ml-auto font-mono" dateTime={openedAt} aria-label={(tr("最后打开") + " ") + dateFormats[language()].format(new Date(openedAt))}>{dateFormats[language()].format(new Date(openedAt))}</time>}
           </span>
           <span className={selected && title ? 'truncate text-label' : 'sr-only'}
-            title={title}>{title ? '上次对话 · ' + title : chatReady ? '暂无对话' : '上次对话 · —'}</span>
+            title={title}>{title ? (tr("上次对话 ·") + " ") + title : chatReady ? tr("暂无对话") : tr("上次对话 · —")}</span>
         </span>
       </Button>
     </li>
@@ -187,20 +191,20 @@ function FirstProjectSteps({ model, apiModels, checkingModel, modelError, onRetr
   const [dialogOpen, setDialogOpen] = useState(false);
   const choosingApi = useMutation({ mutationFn: onUse });
   return (
-    <ol className="flex flex-col gap-4 text-ui" aria-label="首次使用">
+    <ol className="flex flex-col gap-4 text-ui" aria-label={tr("首次使用")}>
       <li className="flex flex-col gap-2 border-b border-border-soft pb-4">
-        <h2 className="font-semibold">1. 选择或启动模型</h2>
-        {model ? <p className="text-text-2">已选择 {model.name || model.model_name}</p> : (
+        <h2 className="font-semibold">{tr("1. 选择或启动模型")}</h2>
+        {model ? <p className="text-text-2">{tr("已选择")} {model.name || model.model_name}</p> : (
           <>
             {modelError ? <p role="alert" className="text-label text-signal">{modelError}</p>
-              : <p className="text-text-2">{checkingModel ? '正在读取模型…' : '选择本机模型，或配置 API 连接。'}</p>}
+              : <p className="text-text-2">{checkingModel ? tr("正在读取模型…") : tr("选择本机模型，或配置 API 连接。")}</p>}
             <div className="flex flex-wrap gap-2">
               <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                <DialogTrigger asChild><Button variant="outline" size="sm" type="button" disabled={choosingApi.isPending}>选择本机模型</Button></DialogTrigger>
+                <DialogTrigger asChild><Button variant="outline" size="sm" type="button" disabled={choosingApi.isPending}>{tr("选择本机模型")}</Button></DialogTrigger>
                 <DialogContent className="max-w-3xl">
-                  <DialogTitle>选择本机模型</DialogTitle>
-                  <DialogDescription>选择要用于新项目的默认模型。</DialogDescription>
-                  <Suspense fallback={<p role="status" className="text-text-2">正在查找本机模型…</p>}>
+                  <DialogTitle>{tr("选择本机模型")}</DialogTitle>
+                  <DialogDescription>{tr("选择要用于新项目的默认模型。")}</DialogDescription>
+                  <Suspense fallback={<p role="status" className="text-text-2">{tr("正在查找本机模型…")}</p>}>
                     <ModelConnectionWizard onUse={async choice => {
                       await onUse(choice);
                       setDialogOpen(false);
@@ -208,16 +212,16 @@ function FirstProjectSteps({ model, apiModels, checkingModel, modelError, onRetr
                   </Suspense>
                 </DialogContent>
               </Dialog>
-              <Button variant="link" size="sm" asChild><Link to={NOTEBOOK_ROUTES.apiConnections}>配置 API</Link></Button>
-              {modelError && <Button variant="ghost" size="sm" type="button" onClick={onRetry}>重试读取模型</Button>}
+              <Button variant="link" size="sm" asChild><Link to={NOTEBOOK_ROUTES.apiConnections}>{tr("配置 API")}</Link></Button>
+              {modelError && <Button variant="ghost" size="sm" type="button" onClick={onRetry}>{tr("重试读取模型")}</Button>}
             </div>
             {apiModels.length > 0 && (
               <Select value="" disabled={choosingApi.isPending} onValueChange={id => {
                 const choice = apiModels.find(item => item.id === id);
                 if (choice) choosingApi.mutate(choice);
               }}>
-                <SelectTrigger aria-label="选择已配置的 API 模型" className="max-w-full">
-                  <SelectValue placeholder={choosingApi.isPending ? '正在选择 API 模型…' : '选择已配置的 API 模型'} />
+                <SelectTrigger aria-label={tr("选择已配置的 API 模型")} className="max-w-full">
+                  <SelectValue placeholder={choosingApi.isPending ? tr("正在选择 API 模型…") : tr("选择已配置的 API 模型")} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -231,8 +235,8 @@ function FirstProjectSteps({ model, apiModels, checkingModel, modelError, onRetr
         )}
       </li>
       <li className="flex flex-col gap-2">
-        <h2 className="font-semibold">2. 打开目录</h2>
-        <p className="text-text-2">{model ? '选一个本机目录，开始记录项目对话。' : '选好模型后，打开要处理的本机目录。'}</p>
+        <h2 className="font-semibold">{tr("2. 打开目录")}</h2>
+        <p className="text-text-2">{model ? tr("选一个本机目录，开始记录项目对话。") : tr("选好模型后，打开要处理的本机目录。")}</p>
       </li>
     </ol>
   );
@@ -307,13 +311,13 @@ export function HomePage() {
     let timer: number | undefined;
     const schedule = () => {
       clearTimeout(timer);
-      if (!document.hidden) timer = window.setTimeout(() => setAllowCanvas(true), 240);
+      if (!workbenchHidden()) timer = window.setTimeout(() => setAllowCanvas(true), 240);
     };
     schedule();
-    document.addEventListener('visibilitychange', schedule);
+    const stopVisibility = observeVisibility(schedule);
     return () => {
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', schedule);
+      stopVisibility();
     };
   }, [enableCanvas, startupHolding, allowCanvas]);
 
@@ -348,7 +352,7 @@ export function HomePage() {
   const firstProject = hydrated && !projects.length;
   const highQuality = graphics === 'high' || graphics === 'auto' && !autoLow;
   const mountCanvas = enableCanvas && allowCanvas && hydrated && !failed;
-  const canTravel = mountCanvas && sceneReady && highQuality && !reduced && !document.hidden;
+  const canTravel = mountCanvas && sceneReady && highQuality && !reduced && !workbenchHidden();
   const selectedIndex = selected ? projects.indexOf(selected) : -1;
   const pageStart = Math.floor(Math.max(selectedIndex, 0) / ARCHIVE_VISIBLE_PROJECTS) * ARCHIVE_VISIBLE_PROJECTS;
   const currentWallProjects = useMemo(() => projects.slice(pageStart, pageStart + ARCHIVE_VISIBLE_PROJECTS), [projects, pageStart]);
@@ -540,24 +544,24 @@ export function HomePage() {
       className="ns-project-board ns-paper relative grid min-h-0 flex-1">
       <section ref={indexPanel} className="ns-project-index z-10 flex min-h-0 min-w-0 flex-col">
         <header className="ns-archive-masthead">
-          <h1 id="startup-projects-heading">项目<span aria-hidden="true" className="ns-brand-dot">.</span></h1>
+          <h1 id="startup-projects-heading">{tr("项目")}<span aria-hidden="true" className="ns-brand-dot">.</span></h1>
           <div>
             <span aria-hidden="true">PROJECT ARCHIVE</span>
-            <span aria-label={projects.length + ' 个项目'}>{String(projects.length).padStart(2, '0')}</span>
+            <span aria-label={projects.length + (" " + tr("个项目"))}>{String(projects.length).padStart(2, '0')}</span>
           </div>
         </header>
         <div className="ns-archive-scroll min-h-0 flex-1 overflow-y-auto">
           {!hydrated && (workspaceRead.isError && !workspaceRead.isFetching ? (
             <div className="flex flex-col items-start gap-2">
               <p role="alert" className="text-label text-signal">{errMessage(workspaceRead.error)}</p>
-              <Button variant="outline" size="sm" type="button" onClick={() => { void workspaceRead.refetch(); }}>重试读取项目</Button>
+              <Button variant="outline" size="sm" type="button" onClick={() => { void workspaceRead.refetch(); }}>{tr("重试读取项目")}</Button>
             </div>
-          ) : <p role="status" className="text-text-2">{health === 'offline' || health === 'error' ? '暂时无法读取本机项目。' : '正在读取本机项目…'}</p>)}
+          ) : <p role="status" className="text-text-2">{health === 'offline' || health === 'error' ? tr("暂时无法读取本机项目。") : tr("正在读取本机项目…")}</p>)}
           {firstProject && <FirstProjectSteps model={model} apiModels={models.filter(item => item.enabled !== false && !isLocalModel(item))}
             checkingModel={health === 'checking' || health === 'online' && !modelsReady}
             modelError={modelsError} onRetry={() => { void loadModels(); }} onUse={chooseModel} />}
           {projects.length > 0 && (
-            <ul ref={projectList} aria-label="最近项目" className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
+            <ul ref={projectList} aria-label={tr("最近项目")} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
               {projects.map((workspace, index) => (
                 <RecentProject key={workspace.id} workspace={workspace} ordinal={index + 1} chatReady={chatReady}
                   threadCount={chatReady ? threadCounts.get(workspace.id) ?? 0 : undefined}
@@ -577,7 +581,7 @@ export function HomePage() {
             <button type="button" disabled={!!openStep} onClick={() => enterWorkspace(selected.id)}
               className="ns-open-workspace group flex h-10 w-full items-stretch overflow-hidden rounded-control bg-primary text-primary-foreground transition-[opacity,transform] duration-(--motion-fast) ease-(--motion-ease) hover:opacity-95 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50">
               <span className="flex min-w-0 flex-1 items-center gap-2 px-3.5 text-ui font-semibold">
-                <span className="truncate">进入工作区</span>
+                <span className="truncate">{tr("进入工作区")}</span>
               </span>
               <span aria-hidden="true" className="grid w-10 shrink-0 place-items-center bg-amber text-text-1 transition-colors duration-(--motion-fast) group-hover:bg-primary-hover">
                 <ArrowRight className="size-4 stroke-[2] transition-transform duration-(--motion-fast) ease-(--motion-ease) group-hover:translate-x-0.5" />
@@ -585,20 +589,20 @@ export function HomePage() {
             </button>
           ) : (
             <Button type="button" onClick={() => openDirectory()} disabled={openDisabled} className="w-full justify-between px-3.5">
-              <span className="inline-flex items-center gap-2"><FolderOpen aria-hidden="true" />{opening.isPending ? '正在打开目录…' : '打开目录'}</span>
+              <span className="inline-flex items-center gap-2"><FolderOpen aria-hidden="true" />{opening.isPending ? tr("正在打开目录…") : tr("打开目录")}</span>
               <ArrowRight aria-hidden="true" />
             </Button>
           )}
           {candidate && <Button variant="outline" type="button" disabled={openDisabled} onClick={() => openDirectory(candidate)}
             className="h-auto w-full flex-col items-start gap-1 px-3 py-2 text-left">
-            <span>打开检测到的目录</span><span className="w-full truncate font-mono text-meta text-text-3" title={candidate}>{candidate}</span>
+            <span>{tr("打开检测到的目录")}</span><span className="w-full truncate font-mono text-meta text-text-3" title={candidate}>{candidate}</span>
           </Button>}
-          <nav className="flex flex-wrap items-center gap-1.5" aria-label="应用入口">
+          <nav className="flex flex-wrap items-center gap-1.5" aria-label={tr("应用入口")}>
             {selected && <Button variant="outline" size="sm" type="button" onClick={() => openDirectory()} disabled={openDisabled}>
-              <FolderOpen aria-hidden="true" />{opening.isPending ? '正在打开目录…' : '打开目录'}
+              <FolderOpen aria-hidden="true" />{opening.isPending ? tr("正在打开目录…") : tr("打开目录")}
             </Button>}
-            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.localModels}><Cpu aria-hidden="true" />模型</Link></Button>
-            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.settings}><Settings aria-hidden="true" />设置</Link></Button>
+            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.localModels}><Cpu aria-hidden="true" />{tr("模型")}</Link></Button>
+            <Button variant="ghost" size="sm" asChild><Link to={NOTEBOOK_ROUTES.settings}><Settings aria-hidden="true" />{tr("设置")}</Link></Button>
           </nav>
         </footer>
       </section>

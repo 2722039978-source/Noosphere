@@ -1,8 +1,15 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { observeVisibility, workbenchHidden } from '@/lib/workbench-visibility';
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ToastProvider } from "@/components/ui/toast";
 import { BackendProvider } from "@/hooks/useBackend";
+
+focusManager.setEventListener(setFocused => {
+  const refresh = () => setFocused(!workbenchHidden());
+  refresh();
+  return observeVisibility(refresh);
+});
 
 const queryClient = new QueryClient({
   defaultOptions: {

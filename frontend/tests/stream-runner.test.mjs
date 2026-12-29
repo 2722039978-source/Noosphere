@@ -108,3 +108,25 @@ test("OCR allowance is only for first output and durable agents are independent"
   h.runner.start(h.input("agent",{agentMode:true})); await tick();
   t.mock.timers.tick(500_000); assert.equal(h.runner.active.requestId,"agent");
 });
+
+test("interactive streams flush the first answer after reasoning, batch the tail and discard late events", async t => {
+  const h = harness(t, { immediateFirstToken: true });
+  h.runner.start(h.input());
+  await tick();
+  const receive = h.receivers.get("a");
+  receive({ reasoning_content: "准备" });
+  t.mock.timers.tick(32);
+  receive({ token: "甲" });
+  assert.equal(h.text(), "甲");
+  receive({ token: "乙" });
+  t.mock.timers.tick(31);
+  assert.equal(h.text(), "甲");
+  t.mock.timers.tick(1);
+  assert.equal(h.text(), "甲乙");
+  receive({ token: "丙" });
+  await h.runner.cancel();
+  receive({ token: "旧任务" });
+  t.mock.timers.tick(100);
+  assert.equal(h.text(), "甲乙丙");
+  assert.equal(h.terminal().length, 1);
+});

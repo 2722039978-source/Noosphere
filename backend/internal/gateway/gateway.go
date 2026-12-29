@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"github.com/noosphere/backend/internal/errors"
 	"github.com/noosphere/backend/internal/gateway/providers"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/noosphere/backend/internal/gateway/secure"
@@ -96,6 +98,16 @@ func (m ModelConfig) chatOptions(temp float64, maxTokens int, system string) pro
 		MaxTokensField: m.MaxTokensKey(), OmitTemperature: !m.TemperatureEnabled(), TemperatureSupportDeclared: m.SupportsTemperature != nil, ToolTransport: m.ToolTransport, TopP: m.ProtocolOptions.TopP, Reasoning: m.ProtocolOptions.Reasoning}
 }
 
+func (m ModelConfig) requestOptions(temp *float64, maxTokens int, system string) providers.ChatOptions {
+	value := 0.1
+	if temp != nil {
+		value = *temp
+	}
+	opts := m.chatOptions(value, maxTokens, system)
+	opts.ExplicitTemperature = opts.ExplicitTemperature || temp != nil
+	return opts
+}
+
 func (m ModelConfig) OutputTokens(requested int) int {
 	if m.MaxTokens > 0 {
 		requested = m.MaxTokens
@@ -126,6 +138,9 @@ type CallLog struct {
 	ResponsePreview string  `json:"response_preview"`
 	TokensIn        int     `json:"tokens_in"`
 	TokensOut       int     `json:"tokens_out"`
+	UsageKnown      bool    `json:"usage_known"`
+	Attempts        int     `json:"attempts"`
+	ReportedModel   string  `json:"reported_model,omitempty"`
 	LatencyMs       float64 `json:"latency_ms"`
 	Status          string  `json:"status"`
 	Error           string  `json:"error,omitempty"`
@@ -134,6 +149,7 @@ type CallLog struct {
 
 type Gateway struct {
 	admission        inferenceAdmission
+	roles            roleAdmission
 	workspaceManager *workspaces.Manager
 	mu               sync.RWMutex
 	providerMu       sync.Mutex
@@ -520,12 +536,23 @@ func (g *Gateway) HandleStats(w http.ResponseWriter, r *http.Request) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	projectStats := make(map[string]int)
+	var attempts, unknown int
 	for _, l := range g.logs {
 		projectStats[l.Project]++
+		attempts += l.Attempts
+		if !l.UsageKnown {
+			unknown++
+		}
+	}
+	reported := g.totalTokens()
+	var total any
+	if unknown == 0 {
+		total = reported
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"total_models": len(g.config.Models), "total_calls": len(g.logs),
-		"total_tokens": g.totalTokens(), "total_logs": len(g.logs),
+		"total_tokens": total, "total_logs": len(g.logs),
+		"reported_tokens": reported, "unknown_usage_calls": unknown, "http_attempts": attempts,
 		"by_project": projectStats,
 	})
 }
@@ -542,63 +569,66 @@ func (g *Gateway) callLLM(model *ModelConfig, messages []map[string]string, sysP
 }
 
 func (g *Gateway) callLLMContext(parent context.Context, model *ModelConfig, messages []map[string]string, sysPrompt string, temp float64, maxTokens int, images ...string) (string, int, int, error) {
-	if err := model.credentialError(); err != nil {
-		return "", 0, 0, err
+	if model == nil {
+		return "", 0, 0, errors.InvalidInput(errors.CatGateway, "模型连接不可用")
 	}
 	ctx, cancel := context.WithTimeout(parent, 120*time.Second)
 	defer cancel()
+	opts := model.requestOptions(&temp, model.OutputTokens(maxTokens), sysPrompt)
+	response, err := g.requestChat(ctx, model, modelMessages(messages, images), opts)
+	if response == nil {
+		return "", 0, 0, err
+	}
+	return response.Content, response.TokensIn, response.TokensOut, err
+}
+
+func (g *Gateway) requestChat(ctx context.Context, model *ModelConfig, msgs []providers.Message, opts providers.ChatOptions) (*providers.ChatResponse, error) {
+	if err := model.credentialError(); err != nil {
+		return nil, err
+	}
 	foregroundDone, err := g.beginInteractive(ctx)
 	if err != nil {
-		return "", 0, 0, err
+		return nil, err
 	}
 	defer foregroundDone()
 	if err := g.acquireCall(ctx); err != nil {
-		return "", 0, 0, err
+		return nil, err
 	}
 	defer func() { <-g.sem }()
-
-	const maxRetries = 2
-	var lastErr error
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return "", 0, 0, err
-		}
-		if attempt > 0 {
-			backoff := time.Duration(1<<uint(attempt-1)) * time.Second
-			log.Printf("[gateway] retry %d/%d for %s", attempt, maxRetries, model.ID)
-			select {
-			case <-time.After(backoff):
-			case <-ctx.Done():
-				return "", 0, 0, ctx.Err()
-			}
-		}
-		content, tokensIn, tokensOut, err := g.callLLMOnce(ctx, model, modelMessages(messages, images), sysPrompt, temp, maxTokens)
-		if err == nil {
-			return content, tokensIn, tokensOut, nil
-		}
-		lastErr = err
-		if ctx.Err() != nil {
-			return "", 0, 0, ctx.Err()
-		}
-		if !isRetryable(err) {
-			break
-		}
-	}
-	return "", 0, 0, errors.Wrap(lastErr, errors.ErrUnavailable, errors.CatGateway, "LLM call failed after retries")
-}
-
-func (g *Gateway) callLLMOnce(ctx context.Context, model *ModelConfig, msgs []providers.Message, sysPrompt string, temp float64, maxTokens int) (string, int, int, error) {
 	provider, err := g.getOrCreateProvider(model)
 	if err != nil {
-		return "", 0, 0, errors.Wrap(err, errors.ErrInternal, errors.CatGateway, "provider init failed")
+		return nil, errors.Wrap(err, errors.ErrInternal, errors.CatGateway, "provider init failed")
 	}
-	finishInference := g.countInference(false)
-	defer finishInference()
-	resp, err := provider.Chat(ctx, model.ModelName, msgs, model.chatOptions(temp, model.OutputTokens(maxTokens), sysPrompt))
-	if err != nil {
-		return "", 0, 0, errors.Wrap(err, errors.ErrUnavailable, errors.CatGateway, "provider chat failed")
+	ctx, attempts := providers.WithAttempts(ctx)
+	for retry := 0; ; retry++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		finishInference := g.countInference(false)
+		resp, err := provider.Chat(ctx, model.ModelName, msgs, opts)
+		finishInference()
+		if ctx.Err() != nil {
+			return resp, ctx.Err()
+		}
+		if resp == nil && err != nil && attempts.Count() < providers.MaxRequestAttempts && (model.ProtocolOptions.Streaming == nil || *model.ProtocolOptions.Streaming) && connectionProblem(err, false).code == "STREAM_REQUIRED" {
+			defer g.countInference(false)()
+			return readStreamingAnswer(ctx, provider, model.ModelName, msgs, opts)
+		}
+		if err == nil {
+			if resp == nil || strings.TrimSpace(resp.Content) == "" {
+				return resp, &providers.IncompleteError{Reason: "empty"}
+			}
+			return resp, nil
+		}
+		if resp != nil || !isRetryable(err) || attempts.Count() >= providers.MaxRequestAttempts || retry >= 2 {
+			return resp, errors.Wrap(err, errors.ErrUnavailable, errors.CatGateway, "provider chat failed")
+		}
+		select {
+		case <-time.After(time.Second << retry):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
-	return resp.Content, resp.TokensIn, resp.TokensOut, nil
 }
 
 func (g *Gateway) totalTokens() int {
@@ -709,17 +739,15 @@ func (g *Gateway) evictProvider(id string) {
 	}
 }
 
-// isRetryable returns true for transient errors.
+// A known rejection or failed dial is safe to retry. Missing or damaged
+// responses, including timeouts and 5xx from proxies, may already be billed.
 func isRetryable(err error) bool {
-	if err == nil {
+	if err == nil || stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	s := err.Error()
-	if strings.Contains(s, "connection refused") || strings.Contains(s, "timeout") || strings.Contains(s, "EOF") || strings.Contains(s, "connection reset") || strings.Contains(s, "TLS handshake") {
-		return true
+	var upstream *providers.UpstreamHTTPError
+	if stderrors.As(err, &upstream) {
+		return upstream.Status == http.StatusTooManyRequests
 	}
-	if strings.Contains(s, "provider returned 5") || strings.Contains(s, "429") {
-		return true
-	}
-	return false
+	return stderrors.Is(err, syscall.ECONNREFUSED)
 }

@@ -1,12 +1,15 @@
+import { tr } from '../../lib/language.ts';
 import type { AgentAuthorization, ChatAttachmentTurn, ContextCitation } from '@/lib/api';
 
 export const maxReasoningContentUnits = 1024 * 1024;
 
 export type RunPhase = "preparing" | "waiting" | "streaming";
-export type RunStatus = "completed" | "cancelled" | "failed";
+export type RunStatus = "registered" | "disconnected" | "completed" | "cancelled" | "failed";
 export interface RunIdentity { requestId: string; sessionId: string; messageId: string; workspaceId?: string; projectId?: string }
 export interface RunEvent {
   request_id?: string;
+  /** The send has ended; the durable worker owns execution status. */
+  registered?: boolean;
   token?: string;
   reasoning_content?: string;
   attachment_citations?: ContextCitation[];
@@ -33,6 +36,7 @@ interface RunnerOptions {
   attachmentCitations?: (run: RunInput, citations: ContextCitation[]) => void;
   finish: (run: RunIdentity, status: RunStatus, error?: string, content?: string) => void;
   cancelError: (requestId: string, error: unknown) => void;
+  immediateFirstToken?: boolean;
   batchMs?: number;
   timeoutMs?: number;
 }
@@ -42,11 +46,13 @@ interface Running {
   controller: AbortController;
   phase: RunPhase;
   ended: boolean;
+  visibleText?: boolean;
   buffer: string;
   reasoningBuffer: string;
   reasoningUnits: number;
   batch?: ReturnType<typeof setTimeout>;
   deadline?: ReturnType<typeof setTimeout>;
+  registration?: Promise<void>;
   acknowledged?: Promise<void>;
 }
 
@@ -93,7 +99,7 @@ export function createStreamRunner(options: RunnerOptions) {
     const timeout = initial ? (run.input.attachmentTurn?.ocr_purpose ? 375_000 : 195_000) : 130_000;
     run.deadline = setTimeout(() => {
       if (run.ended) return;
-      finish(run, "failed", "等待模型输出超时，请重试。");
+      finish(run, "failed", tr("等待模型输出超时，请重试。"));
       void cancelTransport(run).catch(() => {});
     }, options.timeoutMs ?? timeout);
   }
@@ -116,17 +122,23 @@ export function createStreamRunner(options: RunnerOptions) {
         run.phase = "streaming";
         options.active({ ...run.input, phase: "streaming" });
       }
-      run.batch ??= setTimeout(() => flush(run), options.batchMs ?? 32);
+      // Reasoning can start well before the first visible answer.
+      if (options.immediateFirstToken && event.token && !run.visibleText && !event.done && !event.error && !event.status) {
+        run.visibleText = true;
+        flush(run);
+      } else {
+        run.batch ??= setTimeout(() => flush(run), options.batchMs ?? 32);
+      }
     }
     if (event.error || event.done || event.status) {
-      const status = event.status ?? (event.error ? "failed" : "completed");
+      const status = event.status ?? (event.error ? "failed" : run.input.agentMode && event.registered ? "registered" : "completed");
       finish(run, status, event.error, event.content);
     }
   }
   return {
     get active() { return current && !current.starting ? current.input : null; },
     flush,
-    async waitForRegistration() { await current?.acknowledged; },
+    async waitForRegistration() { await current?.registration; },
     start(input: RunInput): boolean {
       if (current) return false;
       const run: Running = { input, starting: true, controller: new AbortController(), phase: "preparing", ended: false, buffer: "", reasoningBuffer: "", reasoningUnits: 0 };
@@ -137,20 +149,21 @@ export function createStreamRunner(options: RunnerOptions) {
         return false;
       }
       run.starting = false;
-      void (async () => {
-        try {
-          const messages = await input.prepare(run.controller.signal);
-          if (run.ended) return;
-          run.phase = "waiting";
-          options.active({ ...input, phase: "waiting" });
-          // Agent 的执行期限由后台任务管理，排队和多轮请求继续读取任务状态。
-          resetIdleDeadline(run, true);
-          run.acknowledged = options.start(input, messages, (event) => receive(run, event));
-          await run.acknowledged;
-        } catch (error) {
-          if (!run.ended) finish(run, "failed", error instanceof Error ? error.message : String(error));
-        }
+      // Native close waits through asynchronous preparation. An explicit
+      // stop only needs the IPC acknowledgement when a command was sent.
+      run.registration = (async () => {
+        const messages = await input.prepare(run.controller.signal);
+        if (run.ended) return;
+        run.phase = "waiting";
+        options.active({ ...input, phase: "waiting" });
+        // Agent 的执行期限由后台任务管理，排队和多轮请求继续读取任务状态。
+        resetIdleDeadline(run, true);
+        run.acknowledged = options.start(input, messages, (event) => receive(run, event));
+        await run.acknowledged;
       })();
+      void run.registration.catch(error => {
+        if (!run.ended) finish(run, "failed", error instanceof Error ? error.message : String(error));
+      });
       return true;
     },
     cancel(): Promise<unknown> {

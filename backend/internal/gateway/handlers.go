@@ -67,7 +67,7 @@ func (g *Gateway) HandleChat(w http.ResponseWriter, r *http.Request) {
 		SessionID      string                    `json:"session_id"`
 		Project        string                    `json:"project"`
 		SystemPrompt   string                    `json:"system_prompt"`
-		Temperature    float64                   `json:"temperature"`
+		Temperature    *float64                  `json:"temperature"`
 		MaxTokens      int                       `json:"max_tokens"`
 		AttachmentTurn workspaces.AttachmentTurn `json:"attachment_turn"`
 	}
@@ -107,7 +107,14 @@ func (g *Gateway) HandleChat(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	start := time.Now()
-	content, tokensIn, tokensOut, callErr := g.callLLMContext(ctx, model, messages, body.SystemPrompt, body.Temperature, body.MaxTokens, attachments.ImageURLs...)
+	ctx, attempts := providers.WithAttempts(ctx)
+	opts := model.requestOptions(body.Temperature, model.OutputTokens(body.MaxTokens), body.SystemPrompt)
+	reply, callErr := g.requestChat(ctx, model, modelMessages(messages, attachments.ImageURLs), opts)
+	if reply == nil {
+		reply = &providers.ChatResponse{}
+	}
+	content, tokensIn, tokensOut := reply.Content, reply.TokensIn, reply.TokensOut
+	callErr = safeInferenceError(callErr)
 	if ctx.Err() != nil {
 		callErr = ctx.Err()
 	}
@@ -141,6 +148,9 @@ func (g *Gateway) HandleChat(w http.ResponseWriter, r *http.Request) {
 		ResponsePreview: previewText(content),
 		TokensIn:        tokensIn,
 		TokensOut:       tokensOut,
+		Attempts:        attempts.Count(),
+		UsageKnown:      reply.UsageKnown,
+		ReportedModel:   previewText(sanitizeProbeField(reply.Model, model.APIKey)),
 		LatencyMs:       latency,
 		Timestamp:       time.Now().Format(time.RFC3339),
 	}
@@ -154,6 +164,17 @@ func (g *Gateway) HandleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if callErr != nil {
+		var partial *providers.IncompleteError
+		if stderrors.As(callErr, &partial) || (content != "" && !stderrors.Is(callErr, context.Canceled)) {
+			detail := "模型回复中断，已收到的内容仅供查看"
+			if partial != nil {
+				detail = partial.Error()
+			}
+			problem := errors.Wrap(callErr, errors.ErrUnavailable, errors.CatGateway, detail)
+			w.WriteHeader(http.StatusBadGateway)
+			json.NewEncoder(w).Encode(map[string]any{"error": problem, "incomplete": true, "content": content, "usage_known": reply.UsageKnown, "attempts": attempts.Count()})
+			return
+		}
 		responseErr := errors.Wrap(callErr, errors.ErrUnavailable, errors.CatGateway, "模型请求失败，请检查模型服务与连接配置")
 		responseErr.HTTPStatus = http.StatusServiceUnavailable
 		if stderrors.Is(callErr, context.Canceled) {
@@ -165,15 +186,22 @@ func (g *Gateway) HandleChat(w http.ResponseWriter, r *http.Request) {
 		errors.WriteHTTP(w, r, responseErr)
 		return
 	}
+	var total any
+	if reply.UsageKnown {
+		total = tokensIn + tokensOut
+	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":          logEntry.ID,
-		"model":       model.ModelName,
-		"provider":    model.Provider,
-		"content":     content,
-		"tokens_used": tokensIn + tokensOut,
-		"latency_ms":  latency,
-		"project":     body.Project,
-		"timestamp":   logEntry.Timestamp,
+		"id":             logEntry.ID,
+		"model":          model.ModelName,
+		"provider":       model.Provider,
+		"content":        content,
+		"tokens_used":    total,
+		"usage_known":    reply.UsageKnown,
+		"attempts":       attempts.Count(),
+		"reported_model": logEntry.ReportedModel,
+		"latency_ms":     latency,
+		"project":        body.Project,
+		"timestamp":      logEntry.Timestamp,
 	})
 }
 
@@ -226,6 +254,32 @@ func (g *Gateway) ChatTools(ctx context.Context, model *ModelConfig, workspaceID
 	if err := g.ToolCapability(model); err != nil {
 		return nil, err
 	}
+	maxOutput := model.OutputTokens(0)
+	limit, role := ctx.Value(roleLimitKey{}).(int)
+	if role {
+		if limit <= 0 {
+			return nil, fmt.Errorf("协作步骤缺少输出预算")
+		}
+		for _, msg := range messages {
+			if err := model.validateRoleImages(msg.ImageURLs); err != nil {
+				return nil, err
+			}
+			if msg.ImageURL != "" {
+				if err := model.validateRoleImages([]string{msg.ImageURL}); err != nil {
+					return nil, err
+				}
+			}
+		}
+		var release func()
+		var err error
+		ctx, release, err = g.roleContext(ctx, model)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		maxOutput = min(maxOutput, limit)
+	}
+	ctx, attempts := providers.WithAttempts(ctx)
 	foregroundDone, err := g.beginInteractive(ctx)
 	if err != nil {
 		return nil, err
@@ -241,12 +295,36 @@ func (g *Gateway) ChatTools(ctx context.Context, model *ModelConfig, workspaceID
 	}
 	start := time.Now()
 	finishInference := g.countInference(false)
-	result, err := provider.(providers.ToolProvider).ChatTools(ctx, model.ModelName, messages, tools, model.chatOptions(0, model.OutputTokens(0), ""))
+	result, err := provider.(providers.ToolProvider).ChatTools(ctx, model.ModelName, messages, tools, model.chatOptions(0, maxOutput, ""))
 	finishInference()
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if role {
+		if err == nil {
+			err = g.validateRole(model)
+		}
+		var reply *providers.ChatResponse
+		if result != nil {
+			reply = &providers.ChatResponse{Model: result.Model, TokensIn: result.TokensIn, TokensOut: result.TokensOut, UsageKnown: result.UsageKnown}
+		}
+		_, err = makeRoleResult(model, reply, attempts.Count(), err)
+		if err != nil {
+			result = nil
+		}
+	}
 	entry := CallLog{ID: fmt.Sprintf("tool-%d", time.Now().UnixNano()), ModelID: model.ID, Provider: model.Provider, Project: workspaceID, RequestPreview: "Agent structured tool turn", Status: streamLogStatus(err), LatencyMs: float64(time.Since(start).Milliseconds()), Timestamp: time.Now().UTC().Format(time.RFC3339)}
+	entry.Attempts = attempts.Count()
 	if result != nil {
+		result.Attempts = entry.Attempts
+		result.Model = previewText(sanitizeProbeField(result.Model, model.APIKey))
+		entry.ReportedModel = result.Model
+		entry.UsageKnown = result.UsageKnown
 		entry.TokensIn = result.TokensIn
 		entry.TokensOut = result.TokensOut
+	} else if role {
+		info := RoleErrorResult(err)
+		entry.ReportedModel, entry.UsageKnown, entry.TokensIn, entry.TokensOut = info.Model, info.UsageKnown, info.TokensIn, info.TokensOut
 	}
 	if err != nil {
 		entry.Error = err.Error()

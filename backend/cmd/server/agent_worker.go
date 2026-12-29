@@ -29,6 +29,7 @@ import (
 	"github.com/noosphere/backend/internal/agent/host"
 	"github.com/noosphere/backend/internal/agent/sandbox"
 	"github.com/noosphere/backend/internal/agent/toolpack"
+	"github.com/noosphere/backend/internal/collab"
 	"github.com/noosphere/backend/internal/devops/tools"
 	"github.com/noosphere/backend/internal/gateway"
 	"github.com/noosphere/backend/internal/gateway/providers"
@@ -38,6 +39,9 @@ import (
 
 func registerAgentWorker(manager *workspaces.Manager, gw *gateway.Gateway, knowledgeService *knowledge.Service, systemEnabled bool, actionStores ...*agent.Actions) {
 	manager.SetGrantIdentity(host.RootIdentity)
+	if gw != nil {
+		manager.SetRoleResolver(resolveTeam(gw))
+	}
 	manager.Register("agent", "interactive", func(ctx context.Context, ws workspaces.Workspace, input json.RawMessage, emit func(string, string, any)) (any, error) {
 		var args struct {
 			RequestID           string                    `json:"request_id"`
@@ -51,6 +55,7 @@ func registerAgentWorker(manager *workspaces.Manager, gw *gateway.Gateway, knowl
 			SessionID           string                    `json:"session_id"`
 			ReviewedActions     bool                      `json:"reviewed_actions"`
 			AttachmentTurn      workspaces.AttachmentTurn `json:"attachment_turn"`
+			Collaboration       *collab.Config            `json:"collaboration"`
 		}
 		decoder := json.NewDecoder(bytes.NewReader(input))
 		decoder.DisallowUnknownFields()
@@ -67,6 +72,22 @@ func registerAgentWorker(manager *workspaces.Manager, gw *gateway.Gateway, knowl
 			return nil, fmt.Errorf("model gateway unavailable")
 		}
 		model, err := gw.RunModel(ctx, ws.ID, args.SessionID, args.ModelID)
+		if args.Collaboration != nil {
+			if err != nil {
+				return nil, teamWaitError(err)
+			}
+			team, e := newTeam(ctx, manager, gw, knowledgeService, ws, args.SessionID, args.Goal, args.AttachmentTurn, *args.Collaboration, args.Budget)
+			if e != nil {
+				return nil, teamWaitError(e)
+			}
+			if gateway.AgentFingerprint(model) != team.State.Roles[0].Fingerprint {
+				return nil, teamWaitError(fmt.Errorf("主控已变化，请重新核对连接"))
+			}
+			if team.State.Mode != "code" {
+				return team.text(ctx)
+			}
+			return team.code(ctx, args.Mode, args.Budget, systemEnabled)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -127,7 +148,7 @@ func registerAgentWorker(manager *workspaces.Manager, gw *gateway.Gateway, knowl
 			return nil, err
 		}
 		if args.EngineVersion == 2 {
-			return runDeliveryAgent(ctx, manager, ws, args.Goal, model, gw, registry, args.Mode, args.Budget, systemEnabled, args.SessionID, args.AttachmentTurn)
+			return runDeliveryAgent(ctx, manager, ws, args.Goal, model, gw, registry, args.Mode, args.Budget, systemEnabled, args.SessionID, args.AttachmentTurn, nil)
 		}
 		if args.AttachmentTurn.OCRPurpose != "" {
 			return nil, fmt.Errorf("请在普通对话或已授权的 Agent v2 中使用 DeepSeek OCR")
@@ -181,7 +202,7 @@ func (s deliverySession) Controls(after int64) ([]agentcore.Control, error) {
 	}
 	return out, nil
 }
-func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.Workspace, goal string, model *gateway.ModelConfig, gw *gateway.Gateway, registry *agent.Registry, mode string, budget agentBudget, systemEnabled bool, sessionID string, turn workspaces.AttachmentTurn) (any, error) {
+func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.Workspace, goal string, model *gateway.ModelConfig, gw *gateway.Gateway, registry *agent.Registry, mode string, budget agentBudget, systemEnabled bool, sessionID string, turn workspaces.AttachmentTurn, team *teamRun) (any, error) {
 	id := workspaces.RunID(ctx)
 	validate := func() error { return m.ValidateAgent(ctx, id, ws.ID) }
 	if e := validate(); e != nil {
@@ -191,7 +212,7 @@ func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.
 	if e != nil {
 		return nil, e
 	}
-	if s.ModelHash != "" && gateway.AgentFingerprint(model) != s.ModelHash {
+	if team == nil && s.ModelHash != "" && gateway.AgentFingerprint(model) != s.ModelHash {
 		return nil, workspaces.AgentWait{Status: "paused", Reason: "模型配置已变化，请恢复原配置后继续"}
 	}
 	d, e := host.Open(ctx, m.AgentDataDir(), id, ws.ProjectPath, s.Binding)
@@ -199,7 +220,11 @@ func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.
 		return nil, e
 	}
 	var attachments workspaces.AttachmentContext
-	if turn.OCRPurpose != "" {
+	if team != nil {
+		if model.SupportsImageInput() {
+			attachments.ImageURLs = team.Images
+		}
+	} else if turn.OCRPurpose != "" {
 		if !providers.ValidDeepSeekOCRPurpose(turn.OCRPurpose) {
 			return nil, fmt.Errorf("DeepSeek OCR 识别模式无效")
 		}
@@ -240,11 +265,22 @@ func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.
 		o.OutputTokens = model.OutputTokens(0)
 	}
 	o.Protected = deliveryProtectedTools(m, ws, id, d, systemEnabled)
+	if team != nil {
+		if team.State.LocalOnly {
+			o.Protected = nil
+		}
+		if turn.OCRPurpose == "" {
+			turn = workspaces.AttachmentTurn{}
+		}
+	}
 	ocrTool, ocrPrompt, e := deliveryAttachmentOCR(ctx, gw, ws.ID, sessionID, model, turn)
 	if e != nil {
 		return nil, e
 	}
 	if ocrTool != nil {
+		if team != nil {
+			team.cacheOCR(ocrTool)
+		}
 		o.Protected = append(o.Protected, *ocrTool)
 		goal += ocrPrompt
 	}
@@ -291,6 +327,11 @@ func runDeliveryAgent(ctx context.Context, m *workspaces.Manager, ws workspaces.
 	}
 	call := func(c context.Context, msg []providers.ToolMessage, tools []providers.ToolDefinition) (*providers.ToolResponse, error) {
 		return gw.ChatTools(c, model, ws.ID, msg, tools)
+	}
+	if team != nil {
+		o.Review = team.review
+		o.SharedUsage = team.sharedUsage
+		call = team.execute
 	}
 	result, e := agentcore.Execute(ctx, goal, call, d, deliverySession{ctx, m, id}, o)
 	var wait *agentcore.WaitError

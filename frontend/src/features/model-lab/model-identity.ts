@@ -1,8 +1,9 @@
+import { tr, localizeLabels } from '../../lib/language.ts';
 import type { ModelConfig } from '@/lib/api';
 
 type Brand='qwen'|'deepseek'|'openai'|'anthropic'|'google'|'meta'|'mistral'|'unknown';
 const BRANDS:Record<string,Brand>={qwen:'qwen',alibaba:'qwen',通义千问:'qwen',deepseek:'deepseek',深度求索:'deepseek',openai:'openai',anthropic:'anthropic',claude:'anthropic',google:'google',gemini:'google',meta:'meta',llama:'meta',mistral:'mistral'};
-const LABELS:Record<Brand,string>={qwen:'Qwen',deepseek:'DeepSeek',openai:'OpenAI',anthropic:'Anthropic',google:'Google',meta:'Meta',mistral:'Mistral',unknown:'未知厂商'};
+const LABELS:Record<Brand,string>=localizeLabels({qwen:'Qwen',deepseek:'DeepSeek',openai:'OpenAI',anthropic:'Anthropic',google:'Google',meta:'Meta',mistral:'Mistral',unknown:'未知厂商'});
 const ASSETS:Partial<Record<Brand,string>>={qwen:'qwen-color.svg',deepseek:'deepseek-color.svg',openai:'openai.svg',anthropic:'anthropic.svg',google:'gemini-color.svg',meta:'meta-color.svg',mistral:'mistral-color.svg'};
 const normalize=(value:string)=>value.trim().toLowerCase().replace(/[\s_-]+/g,'');
 const series=(name:string):Brand=>{
@@ -28,6 +29,6 @@ export function resolveModelIdentity(model:ModelConfig,metadata?:{vendor?:string
  if(model.deployment==='local'||model.deployment==='api')deployment=model.deployment;
  else try{const host=new URL(model.base_url).hostname.toLowerCase();deployment=['localhost','127.0.0.1','[::1]','::1'].includes(host)?'local':'api';}catch{/* No endpoint assumption. */}
  const provider=({ollama:'Ollama',openvino:'OpenVINO GenAI',deepseek:'DeepSeek',openai:'OpenAI',openai_compatible:'OpenAI-compatible',claude:'Anthropic',anthropic:'Anthropic',gemini:'Gemini'} as Record<string,string>)[model.provider]||model.provider;
- const family=model.model_family||metadata?.family||(brand==='unknown'?'未提供':brand==='anthropic'?'Claude':brand==='google'?(/^gemma/i.test(model.model_name)?'Gemma':'Gemini'):brand==='meta'?'Llama':LABELS[brand]);
- return {brand,vendor,family,provider,deployment,label:`${deployment==='local'?'本地':deployment==='api'?'API':'未知部署'} · ${provider}`,icon:ASSETS[brand]?`/model-brands/${ASSETS[brand]}`:null};
+ const family=model.model_family||metadata?.family||(brand==='unknown'?tr("未提供"):brand==='anthropic'?'Claude':brand==='google'?(/^gemma/i.test(model.model_name)?'Gemma':'Gemini'):brand==='meta'?'Llama':LABELS[brand]);
+ return {brand,vendor,family,provider,deployment,label:`${deployment==='local'?tr('本地'):deployment==='api'?'API':tr('未知部署')} · ${provider}`,icon:ASSETS[brand]?`/model-brands/${ASSETS[brand]}`:null};
 }

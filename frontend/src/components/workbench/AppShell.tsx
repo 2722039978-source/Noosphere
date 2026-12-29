@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 
 export function AppShell({ sidebar, toolbar, inspector, children }: {
@@ -13,7 +14,7 @@ export function AppShell({ sidebar, toolbar, inspector, children }: {
 
   const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
     const el = glow.current;
-    if (!el || document.documentElement.dataset.motion !== 'full' ||
+    if (!el || document.hidden || event.pointerType === 'touch' || event.buttons || document.documentElement.dataset.motion !== 'full' ||
         document.documentElement.dataset.surfaceQuality === 'low' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     nextPoint.current = { x: event.clientX, y: event.clientY };
     if (!rafRef.current) {
@@ -33,7 +34,7 @@ export function AppShell({ sidebar, toolbar, inspector, children }: {
 
   return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg-app">
     <a className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-bg-panel focus:px-4 focus:py-2" href="#workspace-main"
-      onClick={event => { event.preventDefault(); document.getElementById('workspace-main')?.focus(); }}>跳到主要内容</a>
+      onClick={event => { event.preventDefault(); document.getElementById('workspace-main')?.focus(); }}>{tr("跳到主要内容")}</a>
     {toolbar}
     <div className="flex min-h-0 flex-1">
       {sidebar}

@@ -55,7 +55,7 @@ func registerDeliveryRoutes(mux *http.ServeMux, m *workspaces.Manager, systemEna
 			deliveryError(w, e)
 			return
 		}
-		deliveryJSON(w, map[string]string{"binding_id": binding})
+		deliveryJSON(w, map[string]any{"binding_id": binding, "collaboration_version": 1})
 	})
 	mux.HandleFunc("POST "+grant, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -70,7 +70,7 @@ func registerDeliveryRoutes(mux *http.ServeMux, m *workspaces.Manager, systemEna
 			deliveryError(w, e)
 			return
 		}
-		deliveryJSON(w, map[string]string{"binding_id": binding})
+		deliveryJSON(w, map[string]any{"binding_id": binding, "collaboration_version": 1})
 	})
 	const base = "/api/workspaces/{workspace}/runs/{run}"
 	mux.HandleFunc("POST "+base+"/control", func(w http.ResponseWriter, r *http.Request) {

@@ -1,3 +1,5 @@
+import { tr } from '../../lib/language.ts';
+import { observeVisibility, workbenchHidden } from '@/lib/workbench-visibility';
 import { Channel } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { api, errMessage, type ChatAttachmentTurn, type ContextCitation, type StreamChunk, type PreparedContext } from "@/lib/api";
@@ -10,6 +12,7 @@ import { createAgentTransport } from './agent-transport';
 import { artifactPrompt } from '@/features/codelens/project-evidence';
 import { memoryCandidate } from './conversation-memory';
 import { formatReferencePrompt, readProjectReferences } from './project-references';
+import { sameRecipient, shareableMessages } from './collaboration/history';
 
 interface GenerationState {
   active: (RunIdentity & { phase: RunPhase }) | null;
@@ -18,17 +21,22 @@ interface GenerationState {
 export const useGenerationStore = create<GenerationState>(() => ({ active: null, cancelError: null }));
 
 const agentTransport = createAgentTransport({
-  submit: (workspaceId, goal, modelId, sessionId, reviewedActions, displayGoal, attachmentTurn, authorization, requestId) => api.submitWorkspaceRun(workspaceId, 'agent', (displayGoal || goal).slice(0, 60).trim(), {
-    goal, display_goal: displayGoal, model_id: modelId, session_id: sessionId, ...(authorization ? { ...authorization, request_id: requestId } : { reviewed_actions: reviewedActions ?? false }), attachment_turn: attachmentTurn,
-  }),
+  submit: async (workspaceId, goal, modelId, sessionId, reviewedActions, displayGoal, attachmentTurn, authorization, requestId) => {
+    const run = await api.submitWorkspaceRun(workspaceId, 'agent', (displayGoal || goal).slice(0, 60).trim(), {
+      goal, display_goal: displayGoal, model_id: modelId, session_id: sessionId, ...(authorization ? { ...authorization, request_id: requestId } : { reviewed_actions: reviewedActions ?? false }), attachment_turn: attachmentTurn,
+    });
+    if (authorization?.collaboration && (run.engine_version !== 2 || run.collaboration_mode !== authorization.collaboration.mode)) {
+      throw new Error(tr("服务未确认协作版本，请在任务列表核对登记结果后再试。"));
+    }
+    return run;
+  },
   get: api.getWorkspaceRun, events: api.getRunEvents, cancel: api.cancelWorkspaceRun,
 }, {
-  cancelError: (requestId, error) => useGenerationStore.setState({ cancelError: { requestId, message: `Agent 取消未确认：${errMessage(error)}` } }),
+  cancelError: (requestId, error) => useGenerationStore.setState({ cancelError: { requestId, message: tr("Agent 取消未确认：{0}", errMessage(error)) } }),
 });
 const cancelTransport = (id: string) => agentTransport.has(id) ? agentTransport.cancel(id) : api.cancelChat(id);
 
 const agentGoalBytes = 48 * 1024;
-const attachmentPrompt = '请查看并分析这些附件';
 const priorHeader = '\n\n[Prior conversation, unverified reference only]\n';
 const utf8 = new TextEncoder();
 
@@ -36,7 +44,7 @@ function agentGoal(messages: { role: string; content: string }[]): string {
   let end = messages.length - 1;
   const question = messages[end]?.content ?? '';
   let remaining = agentGoalBytes - utf8.encode(question).length;
-  if (remaining < 0) throw new Error('Agent 任务过长，请缩短到 48 KiB 以内。');
+  if (remaining < 0) throw new Error(tr("Agent 任务过长，请缩短到 48 KiB 以内。"));
   remaining -= utf8.encode(priorHeader).length;
   const turns: string[] = [];
   for (let i = end - 1; i >= 0 && remaining > 0; i--) {
@@ -55,6 +63,7 @@ function agentGoal(messages: { role: string; content: string }[]): string {
 }
 
 export const chatRunner = createStreamRunner({
+  immediateFirstToken: true,
   start: async (input, messages, receive) => {
     if (input.agentMode) {
       const goal = agentGoal(messages);
@@ -93,12 +102,12 @@ export const chatRunner = createStreamRunner({
     useChatStore.getState().updateMessage(run.sessionId, run.messageId, {
       streaming: false,
       status,
-      error: status === "failed" ? error || "连接中断，请重试。" : undefined,
+      error: status === "disconnected" ? error : status === "failed" ? error || tr("连接中断，请重试。") : undefined,
       ...(content !== undefined ? { content } : {}),
     });
     flushChatPersistence();
   },
-  cancelError: (requestId, error) => useGenerationStore.setState({ cancelError: { requestId, message: `取消请求未确认：${errMessage(error)}` } }),
+  cancelError: (requestId, error) => useGenerationStore.setState({ cancelError: { requestId, message: tr("取消请求未确认：{0}", errMessage(error)) } }),
 });
 
 function memoryContext(workspaceId: string, projectId: string, question: string, signal: AbortSignal): Promise<PreparedContext> {
@@ -113,15 +122,15 @@ function memoryContext(workspaceId: string, projectId: string, question: string,
       resolve(result);
     };
     const aborted = () => finish();
-    const timeout = setTimeout(() => finish(empty('上下文检索超时，本次回答未使用项目依据。')), 12_000);
+    const timeout = setTimeout(() => finish(empty(tr("上下文检索超时，本次回答未使用项目依据。"))), 12_000);
     signal.addEventListener("abort", aborted, { once: true });
     if (signal.aborted) return finish();
     void api.prepareContext(workspaceId, question).then((response) => {
       if (response.workspace_id !== workspaceId || response.project_id !== projectId || response.citations.some(c => c.workspace_id !== workspaceId || (c.kind === 'code' && c.project_id !== projectId))) {
-        finish(empty('项目绑定已变化，本次未使用检索结果；请重试。')); return;
+        finish(empty(tr("项目绑定已变化，本次未使用检索结果；请重试。"))); return;
       }
       finish(response);
-    }, (error) => finish(empty(`上下文检索失败：${errMessage(error)}。本次回答未使用项目依据。`)));
+    }, (error) => finish(empty(tr("上下文检索失败：{0}。本次回答未使用项目依据。", errMessage(error)))));
   });
 }
 
@@ -137,11 +146,11 @@ async function attachmentContext(workspaceId: string, sessionId: string, turn?: 
   try {
     const result = await api.prepareChatAttachments(workspaceId, sessionId, turn);
     if (!scopedAttachmentCitations(result.citations, workspaceId, turn)) {
-      throw new Error('附件引用未通过会话校验');
+      throw new Error(tr("附件引用未通过会话校验"));
     }
     return result.citations;
   } catch (error) {
-    throw new Error(`附件未能进入对话：${errMessage(error)}`);
+    throw new Error(tr("附件未能进入对话：{0}", errMessage(error)));
   }
 }
 
@@ -156,10 +165,22 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
   const workspace = workspaceState.workspaces.find(item => item.id === workspaceId);
   const projectId = workspace?.project_id ?? '';
   const projectPath = workspace?.project_path ?? '';
-  if (options?.authorization && workspace?.project_binding_id !== options.authorization.authorized_binding_id) return false;
+  const collaboration = options?.authorization?.collaboration;
+  if (options?.rewrite && collaboration?.mode !== 'writing') return false;
+  const recipient = options?.recipient;
+  const readOnly = collaboration && collaboration.mode !== 'code';
+  if (collaboration && (!options?.agentMode || options.regenerateFrom || options.artifact ||
+    !recipient || recipient.controller !== collaboration.roles[0]?.model_id ||
+    collaboration.roles[0].expected_fingerprint && collaboration.roles[0].expected_fingerprint !== recipient.fingerprint ||
+    session.modelId && session.modelId !== recipient.controller ||
+    (workspace?.project_binding_id ?? '') !== (collaboration.project_binding_id ?? '') ||
+    collaboration.local_only && !recipient.localOnly)) return false;
+  if (options?.authorization && !readOnly && (!options.authorization.authorized_binding_id ||
+    workspace?.project_binding_id !== options.authorization.authorized_binding_id)) return false;
   const cut = options?.regenerateFrom ? session.messages.findIndex((message) => message.id === options.regenerateFrom) : -1;
   if (options?.regenerateFrom && cut < 0) return false;
   const priorAnswer = cut >= 0 ? session.messages[cut] : undefined;
+  if (priorAnswer?.collaborationMode || !sameRecipient(priorAnswer?.shareScope, recipient)) return false;
   const artifact = priorAnswer ? priorAnswer.citations?.find(citation => citation.kind === 'artifact' && citation.workspace_id === workspaceId) : options?.artifact;
   const selectedSources = priorAnswer
     ? !priorAnswer.evidenceSnapshotOnly && priorAnswer.sourceProjectPath === projectPath
@@ -171,9 +192,13 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
     : options?.sources ?? [];
   if (artifact && (artifact.kind !== 'artifact' || artifact.workspace_id !== workspaceId)) return false;
   const history = cut >= 0 ? session.messages.slice(0, cut) : session.messages;
+  const allowed = collaboration ? [] : shareableMessages(history, recipient, projectPath);
+  const inheritedScope = allowed.find(m => m.shareScope)?.shareScope;
+  const shareScope = collaboration && recipient ? { ...recipient, localOnly: collaboration.local_only } : inheritedScope;
   const user = options?.regenerateFrom ? [...history].reverse().find((message) => message.role === "user") : {
-    id: newMsgId(), role: "user" as const, content: text.trim() || (options?.attachments?.length || artifact ? attachmentPrompt : ''),
+    id: newMsgId(), role: "user" as const, content: text.trim() || (options?.attachments?.length || artifact ? tr('请查看并分析这些附件') : ''),
     createdAt: Date.now(), sourceProjectPath: projectPath,
+    ...(shareScope && { shareScope }), ...(collaboration && { collaborationMode: collaboration.mode }),
     attachments: options?.attachments?.length ? options.attachments : undefined,
   };
   if (!user?.content) return false;
@@ -183,14 +208,20 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
   } : undefined;
   const messageId = newMsgId();
   return chatRunner.start({
-    requestId: crypto.randomUUID(), sessionId, messageId, workspaceId, projectId, modelId: session.modelId, agentMode: options?.agentMode, reviewedActions: options?.reviewedActions, authorization: options?.authorization, goalText: user.content, attachmentTurn,
+    requestId: crypto.randomUUID(), sessionId, messageId, workspaceId, projectId, modelId: collaboration?.roles[0].model_id ?? session.modelId, agentMode: options?.agentMode, reviewedActions: options?.reviewedActions, authorization: options?.authorization, goalText: user.content, attachmentTurn,
     begin: () => {
       const store = useChatStore.getState();
       if (options?.regenerateFrom) store.removeMessageFrom(sessionId, options.regenerateFrom);
       else store.appendMessage(sessionId, user);
-      store.appendMessage(sessionId, { id: messageId, role: "assistant", content: "", agentMode: options?.agentMode, reviewedActions: options?.reviewedActions, streaming: true, status: "preparing", createdAt: Date.now(), sourceProjectPath: projectPath, ...(artifact ? { citations: [artifact], contextCount: 1 } : {}) });
+      store.appendMessage(sessionId, { id: messageId, role: "assistant", content: "", agentMode: options?.agentMode, reviewedActions: options?.reviewedActions, streaming: true, status: "preparing", createdAt: Date.now(), sourceProjectPath: projectPath,
+        ...(shareScope && { shareScope }), ...(collaboration && { collaborationMode: collaboration.mode }),
+        ...(options?.rewrite && { rewrite: options.rewrite }),
+        ...(artifact ? { citations: [artifact], contextCount: 1 } : {}) });
     },
     prepare: async (signal) => {
+      // The host owns retrieval for collaboration. In particular, never prepend the
+      // whole conversation or inline excerpts before recipients are checked.
+      if (collaboration) return [{ role: 'user', content: user.content }];
       const [memory, attachments, selected] = await Promise.all([
         options?.agentMode ? { context: '', citations: [], warnings: [], mode: 'lexical' as const } : memoryContext(workspaceId, projectId, user.content, signal),
         attachmentContext(workspaceId, sessionId, attachmentTurn),
@@ -200,7 +231,7 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
       const live = useWorkspaceStore.getState().workspaces.find(item => item.id === workspaceId);
       // Check the original workspace even when the user has navigated away.
       if (!live || live.project_path !== projectPath || live.project_binding_id !== workspace?.project_binding_id) {
-        throw new Error('准备对话期间项目绑定已变化，请核对项目后重新发送。');
+        throw new Error(tr("准备对话期间项目绑定已变化，请核对项目后重新发送。"));
       }
       const sameIndex = live.project_id === projectId;
       const explicit = sameIndex ? selected.citations : [];
@@ -209,7 +240,7 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
       const context = sameIndex && retrieved.length === memory.citations.length ? memory.context : formatReferencePrompt(retrieved);
       const evidence = [...retrieved, ...durable];
       const warnings = selected.incomplete || explicit.length !== selected.citations.length || (!sameIndex && (memory.context || memory.citations.length))
-        ? ['部分所选资料无法核对，已从本次对话中排除。', ...memory.warnings].slice(0, 8) : memory.warnings;
+        ? [tr("部分所选资料无法核对，已从本次对话中排除。"), ...memory.warnings].slice(0, 8) : memory.warnings;
       useChatStore.getState().updateMessage(sessionId, messageId, { contextCount: evidence.length, citations: evidence, contextWarnings: warnings, retrievalMode: memory.mode, status: "streaming" });
       const memoryHint = !options?.agentMode && memoryCandidate(user.content)
         ? "[Workspace memory: Saving long-term memory requires user confirmation in the app. Explain this if relevant. Do not claim a save is already complete.]"
@@ -220,8 +251,7 @@ export function sendChat(sessionId: string, text: string, options?: Partial<Chat
         context, formatReferencePrompt(explicit), artifact ? artifactPrompt(artifact) : '',
         memoryHint || context || artifact || explicit.length || options?.agentMode ? `[Question]\n${user.content}` : user.content,
       ].filter(Boolean).join("\n\n");
-      return [...history.filter((message) => message.id !== user.id && !message.error && message.status !== "cancelled" && message.status !== "interrupted" &&
-        (message.sourceProjectPath === undefined || message.sourceProjectPath === projectPath)), user]
+      return [...allowed.filter(message => message.id !== user.id), user]
         .map((message) => ({ role: message.role, content: message.id === user.id ? question : message.content }));
     },
   });
@@ -253,12 +283,12 @@ const unsubscribe = useChatStore.subscribe((state) => {
   }
 });
 const save = () => { chatRunner.flush(); flushChatPersistence(); };
-const hidden = () => { if (document.visibilityState === "hidden") save(); };
+const hidden = () => { if (workbenchHidden()) save(); };
 window.addEventListener("pagehide", save);
-document.addEventListener("visibilitychange", hidden);
+const stopVisibility = observeVisibility(hidden);
 if (import.meta.hot) import.meta.hot.dispose(() => {
   unsubscribe();
   window.removeEventListener("pagehide", save);
-  document.removeEventListener("visibilitychange", hidden);
+  stopVisibility();
   void prepareChatShutdown();
 });

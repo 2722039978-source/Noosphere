@@ -1,3 +1,4 @@
+import { tr } from '../lib/language.ts';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { api, type Workspace } from '@/lib/api';
@@ -42,7 +43,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(persist((set, get) => 
     refreshInFlight = (async () => {
       const response = await api.listWorkspaces();
       if (epoch !== workspaceEpoch) return;
-      if (!Array.isArray(response.workspaces) || !response.workspaces.length) throw new Error('无法读取工作区列表，请重试。');
+      if (!Array.isArray(response.workspaces) || !response.workspaces.length) throw new Error(tr('无法读取工作区列表，请重试。'));
       const state = get();
       const active = response.workspaces.find(workspace => workspace.id === state.activeId) ?? response.workspaces.find(workspace => workspace.id === 'local') ?? response.workspaces[0];
       const oldActive = state.workspaces.find(workspace => workspace.id === state.activeId);

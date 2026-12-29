@@ -1,3 +1,4 @@
+import { tr, localizeLabels } from '../../lib/language.ts';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -8,11 +9,11 @@ import { projectFileQuery, projectSymbolQuery, projectTextQuery, uniqueSourceLoc
 import { projectFileCandidate } from '@/features/chat/composer-tokens';
 import { sessionsInWorkspace } from '@/features/chat/chat-backup';
 import { useGenerationStore } from '@/features/chat/chat-runtime';
-import { useChatPersistence, useChatStore } from '@/features/chat/chat-store';
+import { selectSessionList, useChatPersistence, useChatStore } from '@/features/chat/chat-store';
 import { workspaceRunQuery } from '@/features/chat/workspace-run-query';
 import { searchSessions } from '@/features/chat/session-search';
 import { api, errMessage } from '@/lib/api';
-import { RUN_STATUS_LABEL, TASK_KIND_LABEL } from '@/lib/task-client';
+import { RUN_STATUS_LABEL, taskKindLabel } from '@/lib/task-client';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 
@@ -34,14 +35,14 @@ interface Props {
 }
 
 const groups: readonly Group[] = ['操作', '视图', '对话', '任务', '记忆', '资料'];
-const views = [
+const views = localizeLabels([
   ['所有项目', '/home', '启动页 打开目录 档案墙'],
   ['对话', '/chat', '聊天 历史'],
   ['任务', '/chat/tasks', '运行记录 审批'],
   ['记忆', '/chat/memory', '约定 决策 偏好'],
   ['资料', '/chat/sources', '索引 代码 文件 符号'],
   ['模型', '/models/local', '本地模型 API'],
-] as const;
+] as const);
 
 export function CommandPalette({ open, onOpenChange }: Props) {
   return (
@@ -73,7 +74,7 @@ function PaletteContent({ close }: { close: () => void }) {
   const workspace = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId));
   const hydrated = useWorkspaceStore(state => state.hydrated);
   const chatReady = useChatPersistence(state => state.ready);
-  const sessions = useChatStore(state => state.sessions);
+  const sessions = useChatStore(selectSessionList);
   const activeSessionId = useChatStore(state => state.activeId);
   const generating = useGenerationStore(state => Boolean(state.active));
   const scopedSessions = useMemo(() => sessionsInWorkspace(sessions, workspaceId), [sessions, workspaceId]);
@@ -133,16 +134,16 @@ function PaletteContent({ close }: { close: () => void }) {
   }
   function newConversation(path: string) {
     if (useChatStore.getState().newSession()) go(path);
-    else setActionError('对话还在加载，请稍后再试。');
+    else setActionError(tr("对话还在加载，请稍后再试。"));
   }
   async function reindex() {
     if (pendingIndex.current || !workspace?.project_path) return;
     pendingIndex.current = true;
     setIndexing(true);
     try {
-      const run = await api.submitWorkspaceRun(workspaceId, 'index', `索引 · ${workspace.name}`, {});
+      const run = await api.submitWorkspaceRun(workspaceId, 'index', tr("索引 · {0}", workspace.name), {});
       if (run.workspace_id !== workspaceId || run.kind !== 'index' || !run.id) {
-        throw new Error('索引任务归属不匹配，请从资料页核对。');
+        throw new Error(tr("索引任务归属不匹配，请从资料页核对。"));
       }
       void queryClient.invalidateQueries({ queryKey: ['workspace-tasks', workspaceId] });
       if (mounted.current && stillInWorkspace()) go(`/chat/tasks?task=${encodeURIComponent(run.id)}`);
@@ -158,22 +159,22 @@ function PaletteContent({ close }: { close: () => void }) {
     if (matches(`${title} ${aliases}`)) choices.push({ id, group: '操作', title, run, scoped });
   }
   if (canOpenChat) {
-    addCommand('new-thread', '新对话', '新建对话 开始聊天', () => newConversation('/chat'), true);
+    addCommand('new-thread', tr("新对话"), tr("新建对话 开始聊天"), () => newConversation('/chat'), true);
     if (pathname === '/chat' && !generating && scopedSessions.some(session => session.id === activeSessionId)) {
-      addCommand('convert-run', '转为任务', '执行 当前对话', () => {
+      addCommand('convert-run', tr("转为任务"), tr("执行 当前对话"), () => {
         go(pathname + search + hash, { ...location.state, prepareTask: activeSessionId }, true);
       }, true);
     }
-    addCommand('new-run', '新建任务', '执行 任务草稿', () => newConversation('/chat/tasks?task=new'), true);
-    addCommand('pick-model', '切换模型', '选择对话模型', () => {
+    addCommand('new-run', tr("新建任务"), tr("执行 任务草稿"), () => newConversation('/chat/tasks?task=new'), true);
+    addCommand('pick-model', tr("切换模型"), tr("选择对话模型"), () => {
       const inComposer = pathname === '/chat' || pathname === '/chat/tasks' && new URLSearchParams(search).get('task') === 'new';
       go(inComposer ? pathname + search + hash : '/chat', { ...(inComposer ? location.state : null), openModelPicker: true }, inComposer);
     }, true);
   } else {
-    addCommand('pick-model', '选择模型', '切换模型 连接', () => go('/models/local'));
+    addCommand('pick-model', tr("选择模型"), tr("切换模型 连接"), () => go('/models/local'));
   }
-  if (hasProject && !indexing) addCommand('reindex', '重新索引', '更新索引 扫描目录', () => void reindex(), true);
-  addCommand('settings', '打开设置', '设置 偏好', () => go('/settings'));
+  if (hasProject && !indexing) addCommand('reindex', tr("重新索引"), tr("更新索引 扫描目录"), () => void reindex(), true);
+  addCommand('settings', tr("打开设置"), tr("设置 偏好"), () => go('/settings'));
   for (const [title, path, aliases] of views) {
     if (matches(`${title} ${aliases}`)) choices.push({ id: `path:${path}`, group: '视图', title, run: () => go(path) });
   }
@@ -200,7 +201,7 @@ function PaletteContent({ close }: { close: () => void }) {
   }
   for (const run of (workspace ? tasks.data ?? [] : []).filter(item => matches(`${item.title} ${item.goal ?? ''} ${item.id}`)).slice(0, 8)) {
     choices.push({
-      id: `run:${run.id}`, group: '任务', title: run.title || TASK_KIND_LABEL[run.kind] || '任务',
+      id: `run:${run.id}`, group: '任务', title: run.title || taskKindLabel(run),
       detail: RUN_STATUS_LABEL[run.status], scoped: true,
       run: () => go(`/chat/tasks?task=${encodeURIComponent(run.id)}`),
     });
@@ -250,7 +251,7 @@ function PaletteContent({ close }: { close: () => void }) {
 
   function execute(choice: Choice) {
     if (choice.scoped && !stillInWorkspace()) {
-      setActionError('当前项目已切换，请重新选择。');
+      setActionError(tr("当前项目已切换，请重新选择。"));
       return;
     }
     setActionError('');
@@ -273,47 +274,47 @@ function PaletteContent({ close }: { close: () => void }) {
   const loading = tasks.isFetching || (Boolean(term) && knowledge.isFetching) ||
     (searchSources && (sourceTerm !== term || sources.isFetching || symbols.isFetching || file.isFetching));
   const unavailable = [
-    tasks.isError ? '任务' : null,
-    term && knowledge.isError ? '记忆' : null,
-    searchSources && sourceTerm === term && sources.isError ? '资料正文' : null,
-    searchSources && sourceTerm === term && hasSymbolIndex && symbols.isError ? '符号' : null,
+    tasks.isError ? tr("任务") : null,
+    term && knowledge.isError ? tr("记忆") : null,
+    searchSources && sourceTerm === term && sources.isError ? tr("资料正文") : null,
+    searchSources && sourceTerm === term && hasSymbolIndex && symbols.isError ? tr("符号") : null,
   ].filter(Boolean).join('、');
   const partial = searchSources && sourceTerm === term && sources.data?.partial;
 
   return (
     <DialogContent
-      className="max-w-2xl gap-4"
+      className="ns-command-palette max-w-2xl gap-4"
       onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}
       onCloseAutoFocus={event => event.preventDefault()}
     >
       <DialogHeader>
-        <DialogTitle>命令面板</DialogTitle>
-        <DialogDescription>{hasProject ? `当前项目 · ${workspace?.name}` : '输入命令或视图名称。'}</DialogDescription>
+        <DialogTitle>{tr("命令面板")}</DialogTitle>
+        <DialogDescription>{hasProject ? tr("当前项目 · {0}", workspace?.name) : tr("输入命令或视图名称。")}</DialogDescription>
       </DialogHeader>
       <Input
         ref={input}
         type="text"
         role="combobox"
-        aria-label="搜索命令和项目内容"
+        aria-label={tr("搜索命令和项目内容")}
         aria-autocomplete="list"
         aria-controls={listId}
         aria-expanded="true"
         aria-activedescendant={activeOptionId}
         autoComplete="off"
-        placeholder="搜索命令、对话、任务、记忆或资料"
+        placeholder={tr("搜索命令、对话、任务、记忆或资料")}
         value={query}
         onChange={event => { setQuery(event.target.value); setSelectedChoice(null); }}
         onCompositionStart={() => setComposing(true)}
         onCompositionEnd={() => setComposing(false)}
         onKeyDown={handleKeys}
       />
-      <div id={listId} role="listbox" aria-label="搜索结果" tabIndex={-1} className="max-h-[50dvh] min-h-0 overflow-y-auto">
+      <div id={listId} role="listbox" aria-label={tr("搜索结果")} tabIndex={-1} className="h-[min(46dvh,22rem)] min-h-0 overflow-y-auto">
         {groups.map(group => {
           const items = choices.filter(choice => choice.group === group);
           if (!items.length) return null;
           return (
-            <div key={group} role="group" aria-label={group} className="mb-2">
-              <p aria-hidden="true" className="px-2 py-1 text-meta font-medium text-text-3">{group}</p>
+            <div key={group} role="group" aria-label={tr(group)} className="mb-2">
+              <p aria-hidden="true" className="px-2 py-1 text-meta font-medium text-text-3">{tr(group)}</p>
               {items.map(choice => (
                 <div
                   key={choice.id}
@@ -334,10 +335,10 @@ function PaletteContent({ close }: { close: () => void }) {
       </div>
       {actionError && <p role="alert" className="text-label text-signal">{actionError}</p>}
       <p role="status" className="text-label text-text-3">
-        {indexing ? '正在提交索引任务…' : loading ? '正在搜索项目…' :
-          unavailable ? `暂时无法读取${unavailable}。` :
-            !choices.length ? '没有找到匹配项。' :
-              partial ? '资料搜索只覆盖部分文件。' : '↑ ↓ 选择，Enter 打开，Esc 关闭'}
+        {indexing ? tr("正在提交索引任务…") : loading ? tr("正在搜索项目…") :
+          unavailable ? tr("暂时无法读取{0}。", unavailable) :
+            !choices.length ? tr("没有找到匹配项。") :
+              partial ? tr("资料搜索只覆盖部分文件。") : tr("↑ ↓ 选择，Enter 打开，Esc 关闭")}
       </p>
     </DialogContent>
   );

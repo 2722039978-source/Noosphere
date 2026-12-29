@@ -1,3 +1,4 @@
+import { tr } from '../lib/language.ts';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { RefreshCw, ArrowRight } from 'lucide-react';
@@ -9,8 +10,8 @@ import { useExperienceStore } from '@/stores/experience-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { notifyStartupRevealed, setStartupHolding } from './startup-readiness';
 
-const SETTLE_DELAY_MS = 120;
-const REVEAL_DURATION_MS = 460;
+const SETTLE_DELAY_MS = 40;
+const REVEAL_DURATION_MS = 240;
 const COLD_START_GRACE_MS = 6500;
 const FALLBACK_TIMEOUT_MS = 10000;
 
@@ -24,6 +25,7 @@ export function StartupCurtain() {
   const { pathname } = useLocation();
   const [archiveLayout] = useState(readArchiveLayout);
   const bootEnabled = useExperienceStore(state => state.boot);
+  const motion = useExperienceStore(state => state.motion);
   const { health, modelsReady, modelsError, startingBackend, backendError, restartBackend } = useBackend();
   const workspacesHydrated = useWorkspaceStore(state => state.hydrated);
 
@@ -72,29 +74,29 @@ export function StartupCurtain() {
     const doneTimer = window.setTimeout(() => {
       setPhase('done');
       notifyStartupRevealed();
-    }, REVEAL_DURATION_MS);
+    }, motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : REVEAL_DURATION_MS);
     return () => window.clearTimeout(doneTimer);
-  }, [phase]);
+  }, [phase, motion]);
 
   if (phase === 'done') return null;
 
   const steps: ReadonlyArray<{ code: string; label: string; detail: string; state: StepState }> = [
     {
       code: '01',
-      label: '后端服务',
-      detail: backendDone ? '已连接' : backendFailed ? '连接失败' : startingBackend || waitingForColdStart ? '正在启动后端…' : '检测服务中…',
+      label: tr("后端服务"),
+      detail: backendDone ? tr("已连接") : backendFailed ? tr("连接失败") : startingBackend || waitingForColdStart ? tr("正在启动后端…") : tr("检测服务中…"),
       state: backendDone ? 'done' : backendFailed ? 'error' : 'loading',
     },
     {
       code: '02',
-      label: '模型连接',
-      detail: modelsReady ? '已就绪' : modelsError ? '读取异常' : '同步本地与 API 模型…',
+      label: tr("模型连接"),
+      detail: modelsReady ? tr("已就绪") : modelsError ? tr("读取异常") : tr("同步本地与 API 模型…"),
       state: modelsDone ? (modelsError ? 'error' : 'done') : 'loading',
     },
     {
       code: '03',
-      label: '项目档案',
-      detail: projectsDone ? '已加载' : '读取工作区记录…',
+      label: tr("项目档案"),
+      detail: projectsDone ? tr("已加载") : tr("读取工作区记录…"),
       state: projectsDone ? 'done' : backendFailed ? 'error' : 'loading',
     },
   ];
@@ -107,7 +109,7 @@ export function StartupCurtain() {
     <div
       role="status"
       aria-live="polite"
-      aria-label="正在准备 Noosphere 工作台"
+      aria-label={tr("正在准备 Noosphere 工作台")}
       data-startup-curtain=""
       data-archive-layout={archiveLayout}
       data-state={phase}
@@ -131,7 +133,7 @@ export function StartupCurtain() {
           </span>
         </header>
 
-        <ol className="grid" aria-label="启动进度">
+        <ol className="grid" aria-label={tr("启动进度")}>
           {steps.map(step => (
             <li
               key={step.code}
@@ -176,11 +178,11 @@ export function StartupCurtain() {
             <div className="flex flex-wrap items-center justify-end gap-2">
               {backendFailed && (
                 <Button type="button" size="sm" variant="outline" disabled={startingBackend} onClick={() => void restartBackend()}>
-                  <RefreshCw aria-hidden="true" />{startingBackend ? '正在重启…' : '重试启动后端'}
+                  <RefreshCw aria-hidden="true" />{startingBackend ? tr("正在重启…") : tr("重试启动后端")}
                 </Button>
               )}
               <Button type="button" size="sm" onClick={() => setPhase('revealing')}>
-                直接进入<ArrowRight aria-hidden="true" />
+                {tr("直接进入")}<ArrowRight aria-hidden="true" />
               </Button>
             </div>
           </footer>

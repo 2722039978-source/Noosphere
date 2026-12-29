@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { create } from 'zustand';
@@ -36,12 +37,12 @@ export function useLocalEngines(workspacePath: string, enabled: boolean) {
     const existing = pending.get(engine.id);
     if (existing && action !== 'stop') {
       if (existing.action === action && existing.model === model) return existing.operation;
-      throw new Error('本地服务正在切换状态，请稍后重试。');
+      throw new Error(tr("本地服务正在切换状态，请稍后重试。"));
     }
     const expectedIdentity = engine.id === 'custom_llama' && action !== 'stop'
       ? engine.models.find(item => item.id === model)?.launch_identity : undefined;
     if (engine.id === 'custom_llama' && action !== 'stop' && !expectedIdentity) {
-      throw new Error('模型加载配置尚未确认，请重新扫描。');
+      throw new Error(tr("模型加载配置尚未确认，请重新扫描。"));
     }
     const operation = api.controlLocalEngine(engine.id, action, engine.directory, model, expectedIdentity);
     pending.set(engine.id, { action, model, operation });

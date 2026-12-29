@@ -121,25 +121,27 @@ func (p *ClaudeProvider) Chat(ctx context.Context, model string, messages []Mess
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("read: %w", err)
-	}
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		return nil, &UpstreamHTTPError{Status: resp.StatusCode, Detail: truncateDetail(RedactCredential(string(respBody), p.apiKey))}
+	}
+	return readClaude(resp.Body, opts.OmitTemperature)
+}
+
+func readClaude(body io.Reader, omitted bool) (*ChatResponse, error) {
+	respBody, err := readChatBody(body)
+	if err != nil {
+		return nil, err
 	}
 
 	var result struct {
-		Model   string `json:"model"`
-		Content []struct {
+		Model      string `json:"model"`
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
-		Usage struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage messageUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
@@ -151,13 +153,13 @@ func (p *ClaudeProvider) Chat(ctx context.Context, model string, messages []Mess
 			content.WriteString(block.Text)
 		}
 	}
-	return &ChatResponse{
+	answer := &ChatResponse{
 		Content:            content.String(),
 		Model:              result.Model,
-		TokensIn:           result.Usage.InputTokens,
-		TokensOut:          result.Usage.OutputTokens,
-		TemperatureOmitted: opts.OmitTemperature,
-	}, nil
+		TemperatureOmitted: omitted,
+	}
+	answer.TokensIn, answer.TokensOut, answer.UsageKnown = result.Usage.counts()
+	return completeText(answer, result.StopReason)
 }
 
 func (p *ClaudeProvider) ChatStream(ctx context.Context, model string, messages []Message, opts ChatOptions) (<-chan StreamChunk, error) {
@@ -214,9 +216,25 @@ func (p *ClaudeProvider) ChatStream(ctx context.Context, model string, messages 
 	go func() {
 		defer close(ch)
 		defer resp.Body.Close()
-		scanner := bufio.NewScanner(resp.Body)
+		body, envelope := streamBody(resp.Body)
+		if envelope {
+			sendChunk(ctx, ch, TerminalChunk(readClaude(body, opts.OmitTemperature)))
+			return
+		}
+		scanner := bufio.NewScanner(body)
 		scanner.Buffer(make([]byte, 4096), 2<<20)
 		var full strings.Builder
+		var reason string
+		var usage messageUsage
+		answer := &ChatResponse{TemperatureOmitted: opts.OmitTemperature}
+		complete := func(err error) {
+			answer.Content = full.String()
+			answer.TokensIn, answer.TokensOut, answer.UsageKnown = usage.counts()
+			if err == nil {
+				_, err = completeText(answer, reason)
+			}
+			sendChunk(ctx, ch, TerminalChunk(answer, err))
+		}
 		for scanner.Scan() {
 			if ctx.Err() != nil {
 				return
@@ -227,33 +245,56 @@ func (p *ClaudeProvider) ChatStream(ctx context.Context, model string, messages 
 			}
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "[DONE]" {
-				sendChunk(ctx, ch, StreamChunk{Done: true, Content: full.String(), TemperatureOmitted: opts.OmitTemperature})
+				complete(nil)
 				return
 			}
 			// Anthropic SSE format: {"type":"content_block_delta","delta":{"type":"text_delta","text":"..."}}
 			var event struct {
-				Type  string `json:"type"`
+				Type    string `json:"type"`
+				Message struct {
+					Model string       `json:"model"`
+					Usage messageUsage `json:"usage"`
+				} `json:"message"`
+				Usage messageUsage `json:"usage"`
 				Error struct {
 					Message string `json:"message"`
 				} `json:"error"`
 				Delta struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
+					StopReason string `json:"stop_reason"`
+					Type       string `json:"type"`
+					Text       string `json:"text"`
 				} `json:"delta"`
 			}
 			if err := json.Unmarshal([]byte(data), &event); err != nil {
-				sendChunk(ctx, ch, StreamChunk{Error: fmt.Errorf("invalid upstream stream event: %w", err)})
+				complete(fmt.Errorf("invalid upstream stream event: %w", err))
 				return
 			}
+			if event.Type == "message_start" {
+				answer.Model = event.Message.Model
+				usage = event.Message.Usage
+				// message_start's output count is provisional.
+				usage.Output = nil
+			}
+			if event.Type == "message_delta" {
+				if event.Delta.StopReason != "" && finishProblem(reason) == "" {
+					reason = event.Delta.StopReason
+				}
+				if event.Usage.Output != nil {
+					usage.Output = event.Usage.Output
+				}
+				if event.Usage.Input != nil {
+					usage.Input = event.Usage.Input
+				}
+			}
 			if event.Type == "message_stop" {
-				sendChunk(ctx, ch, StreamChunk{Done: true, Content: full.String(), TemperatureOmitted: opts.OmitTemperature})
+				complete(nil)
 				return
 			}
 			if event.Type == "error" {
-				sendChunk(ctx, ch, StreamChunk{Error: fmt.Errorf("upstream stream error: %s", RedactCredential(event.Error.Message, p.apiKey))})
+				complete(&UpstreamStreamError{Detail: truncateDetail(RedactCredential(event.Error.Message, p.apiKey))})
 				return
 			}
-			if event.Type != "content_block_delta" {
+			if event.Type != "content_block_delta" || (event.Delta.Type != "" && event.Delta.Type != "text_delta") {
 				continue
 			}
 			token := event.Delta.Text
@@ -265,7 +306,7 @@ func (p *ClaudeProvider) ChatStream(ctx context.Context, model string, messages 
 				return
 			}
 		}
-		sendChunk(ctx, ch, StreamChunk{Error: streamReadError(ctx, scanner.Err()), Content: full.String()})
+		complete(streamReadError(ctx, scanner.Err()))
 	}()
 	return ch, nil
 }
@@ -299,12 +340,6 @@ func (p *GeminiProvider) Name() string { return "gemini" }
 func (p *GeminiProvider) Chat(ctx context.Context, model string, messages []Message, opts ChatOptions) (*ChatResponse, error) {
 	// Build Gemini generateContent format
 	contents := make([]map[string]interface{}, 0)
-	if opts.SystemPrompt != "" {
-		contents = append(contents, map[string]interface{}{
-			"role":  "user",
-			"parts": []map[string]string{{"text": opts.SystemPrompt}},
-		})
-	}
 	for _, m := range messages {
 		role := m.Role
 		if role == "assistant" {
@@ -341,6 +376,9 @@ func (p *GeminiProvider) Chat(ctx context.Context, model string, messages []Mess
 		"contents":         contents,
 		"generationConfig": generationConfig,
 	}
+	if opts.SystemPrompt != "" {
+		body["systemInstruction"] = map[string]any{"parts": []map[string]string{{"text": opts.SystemPrompt}}}
+	}
 
 	jsonBody, _ := json.Marshal(body)
 	url := GeminiGenerateURL(p.baseURL, model)
@@ -360,51 +398,72 @@ func (p *GeminiProvider) Chat(ctx context.Context, model string, messages []Mess
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("read: %w", err)
-	}
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		return nil, &UpstreamHTTPError{Status: resp.StatusCode, Detail: truncateDetail(RedactCredential(string(respBody), p.apiKey))}
+	}
+	respBody, err := readChatBody(resp.Body)
+	if err != nil {
+		return nil, err
 	}
 
 	var result struct {
-		ModelVersion string `json:"modelVersion"`
-		Candidates   []struct {
+		ModelVersion   string `json:"modelVersion"`
+		PromptFeedback struct {
+			BlockReason string `json:"blockReason"`
+		} `json:"promptFeedback"`
+		Candidates []struct {
+			FinishReason  string `json:"finishReason"`
+			SafetyRatings []struct {
+				Blocked bool `json:"blocked"`
+			} `json:"safetyRatings"`
 			Content struct {
 				Parts []struct {
-					Text string `json:"text"`
+					Text    string `json:"text"`
+					Thought bool   `json:"thought"`
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
 		UsageMetadata struct {
-			PromptTokenCount     int `json:"promptTokenCount"`
-			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			PromptTokenCount     *int `json:"promptTokenCount"`
+			CandidatesTokenCount *int `json:"candidatesTokenCount"`
+			ThoughtsTokenCount   int  `json:"thoughtsTokenCount"`
 		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 
-	content := ""
-	tokensIn := 0
-	tokensOut := 0
+	var content strings.Builder
+	reason := ""
 	if len(result.Candidates) > 0 {
+		reason = result.Candidates[0].FinishReason
+		for _, rating := range result.Candidates[0].SafetyRatings {
+			if rating.Blocked {
+				reason = "blocked"
+				break
+			}
+		}
 		for _, part := range result.Candidates[0].Content.Parts {
-			content += part.Text
+			if !part.Thought {
+				content.WriteString(part.Text)
+			}
 		}
 	}
-	tokensIn = result.UsageMetadata.PromptTokenCount
-	tokensOut = result.UsageMetadata.CandidatesTokenCount
-
-	return &ChatResponse{
-		Content:            content,
+	if result.PromptFeedback.BlockReason != "" && result.PromptFeedback.BlockReason != "BLOCK_REASON_UNSPECIFIED" {
+		reason = "blocked"
+	}
+	answer := &ChatResponse{
+		Content:            content.String(),
 		Model:              result.ModelVersion,
-		TokensIn:           tokensIn,
-		TokensOut:          tokensOut,
 		TemperatureOmitted: opts.OmitTemperature,
-	}, nil
+	}
+	usage := result.UsageMetadata
+	answer.TokensIn, answer.TokensOut, answer.UsageKnown = reportedUsage(usage.PromptTokenCount, usage.CandidatesTokenCount)
+	if answer.UsageKnown && usage.ThoughtsTokenCount > 0 && usage.ThoughtsTokenCount <= 1<<30 {
+		answer.TokensOut += usage.ThoughtsTokenCount
+	}
+	return completeText(answer, reason)
 }
 
 func (p *GeminiProvider) ChatStream(ctx context.Context, model string, messages []Message, opts ChatOptions) (<-chan StreamChunk, error) {
@@ -413,12 +472,8 @@ func (p *GeminiProvider) ChatStream(ctx context.Context, model string, messages 
 		defer close(ch)
 		// Gemini streaming not yet implemented - fall back to non-streaming
 		resp, err := p.Chat(ctx, model, messages, opts)
-		if err != nil {
-			sendChunk(ctx, ch, StreamChunk{Error: err})
-			return
-		}
 		// The fallback's single terminal frame carries the full answer.
-		sendChunk(ctx, ch, StreamChunk{Content: resp.Content, Done: true, TemperatureOmitted: resp.TemperatureOmitted})
+		sendChunk(ctx, ch, TerminalChunk(resp, err))
 	}()
 	return ch, nil
 }

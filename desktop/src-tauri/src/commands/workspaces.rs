@@ -78,10 +78,33 @@ pub async fn save_workspace(workspace:Value)->Result<Value,ApiError>{
     if let Some(id)=workspace.get("id").and_then(Value::as_str) {if !id.is_empty(){validate_id(id)?;}}
     request("/api/workspaces".into(),Some(workspace)).await
 }
+fn run_list_path(
+    workspace_id: &str, tasks_only: bool, limit: Option<u16>, cursor: Option<&str>, summary: bool,
+) -> Result<String, ApiError> {
+    validate_id(workspace_id)?;
+    let mut path = format!("/api/workspaces/{workspace_id}/runs?tasks_only={tasks_only}");
+    if let Some(size) = limit {
+        if !(1..=100).contains(&size) {
+            return Err(ApiError::new("每页应为 1 到 100 条任务"));
+        }
+        path.push_str(&format!("&limit={size}"));
+    }
+    if let Some(id) = cursor {
+        validate_id(id)?;
+        path.push_str("&cursor=");
+        path.push_str(id);
+    } else if tasks_only && summary {
+        path.push_str("&summary=true");
+    }
+    Ok(path)
+}
+
 #[tauri::command]
-pub async fn list_workspace_runs(workspace_id: String, tasks_only: Option<bool>) -> Result<Value, ApiError> {
-    validate_id(&workspace_id)?;
-    request(format!("/api/workspaces/{workspace_id}/runs?tasks_only={}", tasks_only.unwrap_or(false)), None).await
+pub async fn list_workspace_runs(
+    workspace_id: String, tasks_only: Option<bool>, limit: Option<u16>, cursor: Option<String>, summary: Option<bool>,
+) -> Result<Value, ApiError> {
+    let path = run_list_path(&workspace_id, tasks_only.unwrap_or(false), limit, cursor.as_deref(), summary.unwrap_or(false))?;
+    request(path, None).await
 }
 #[tauri::command]
 pub async fn submit_workspace_run(workspace_id:String,kind:String,title:String,input:Value)->Result<Value,ApiError>{
@@ -97,6 +120,22 @@ pub async fn cancel_workspace_run(id:String)->Result<Value,ApiError>{validate_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_list_paging_preserves_legacy_calls_and_validates_cursors() {
+        assert_eq!(run_list_path("ws", false, None, None, false).unwrap(),
+            "/api/workspaces/ws/runs?tasks_only=false");
+        assert_eq!(run_list_path("ws", true, Some(100), None, true).unwrap(),
+            "/api/workspaces/ws/runs?tasks_only=true&limit=100&summary=true");
+        assert_eq!(run_list_path("ws", true, Some(25), Some("task-000"), true).unwrap(),
+            "/api/workspaces/ws/runs?tasks_only=true&limit=25&cursor=task-000");
+        for invalid in [0, 101, u16::MAX] {
+            assert!(run_list_path("ws", true, Some(invalid), None, true).is_err());
+        }
+        for invalid in ["", "x&limit=1", "../tasks", "x#ignored", "%00"] {
+            assert!(run_list_path("ws", true, Some(20), Some(invalid), false).is_err());
+        }
+    }
 
     #[test]
     fn opaque_ids_cannot_modify_the_request_path_or_query() {

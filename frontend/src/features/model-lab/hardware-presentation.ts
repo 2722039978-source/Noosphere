@@ -1,7 +1,8 @@
+import { tr } from '../../lib/language.ts';
 import type { HardwareInventory } from '@/lib/hardware-types';
 
 export function hardwareCapacity(bytes?: number | null): string {
-  return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : '未知';
+  return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : tr("未知");
 }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const strings = (v: Record<string, unknown>, keys: string[]) => keys.every(k => typeof v[k] === 'string');

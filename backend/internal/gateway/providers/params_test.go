@@ -22,7 +22,7 @@ func TestNativeCloudProtocolsOmitDisabledTemperature(t *testing.T) {
 		stream                       bool
 	}{
 		{"claude chat", "/proxy/v1/messages", "max_tokens", `{"content":[{"type":"text","text":"ok"}]}`, NewClaude, false},
-		{"claude stream", "/proxy/v1/messages", "max_tokens", "data: {\"type\":\"message_stop\"}\n\n", NewClaude, true},
+		{"claude stream", "/proxy/v1/messages", "max_tokens", "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n", NewClaude, true},
 		{"gemini chat", "/proxy/v1/models/fixture:generateContent", "maxOutputTokens", `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`, NewGemini, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,10 +58,17 @@ func TestNativeCloudProtocolsOmitDisabledTemperature(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				var terminal bool
 				for chunk := range chunks {
 					if chunk.Error != nil {
 						t.Fatal(chunk.Error)
 					}
+					if chunk.Done && chunk.Content == "ok" {
+						terminal = true
+					}
+				}
+				if !terminal {
+					t.Error("missing Claude terminal answer")
 				}
 			} else if _, err := provider.Chat(context.Background(), "fixture", messages, options); err != nil {
 				t.Fatal(err)

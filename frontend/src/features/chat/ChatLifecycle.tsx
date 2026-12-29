@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -34,8 +35,8 @@ export function ChatLifecycle() {
         closing = true;
         try {
           if (await prepareChatShutdown()) await windowHandle.destroy();
-          else setCloseError("退出前保存或取消请求未完成，请重试后关闭窗口。");
-        } catch { setCloseError("暂时无法关闭窗口，请重试。"); }
+          else setCloseError(tr("退出前保存或取消请求未完成，请重试后关闭窗口。"));
+        } catch { setCloseError(tr("暂时无法关闭窗口，请重试。")); }
         finally { closing = false; }
       });
       if (disposed) cleanup();
@@ -43,7 +44,7 @@ export function ChatLifecycle() {
     };
     if (isTauri()) {
       void installCloseHandler().catch(() => {
-        if (!disposed) setCloseError("窗口关闭监听不可用，请先确认会话已保存。");
+        if (!disposed) setCloseError(tr("窗口关闭监听不可用，请先确认会话已保存。"));
       });
     }
     return () => { disposed = true; unlisten?.(); window.removeEventListener("beforeunload", beforeUnload); };
@@ -55,7 +56,7 @@ export function ChatLifecycle() {
       <Button size="sm" variant="outline" onClick={() => {
         chatRunner.flush();
         void Promise.all([flushChatPersistence(),retryCancellation()]).then(([saved,cancelled]) => { if (saved && cancelled) setCloseError(""); });
-      }}>重试</Button>
+      }}>{tr("重试")}</Button>
     </div>
   );
 }

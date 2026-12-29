@@ -165,7 +165,7 @@
   --signal-tint: var(--accent-signal-tint);
   --ns-shadow-pop: var(--shadow-pop);
   --motion-ease: cubic-bezier(.22, 1, .36, 1);
-  --motion-fast: 140ms;
+  --motion-fast: 110ms;
   --motion-normal: 220ms;
   --radius: var(--radius-control);
   --background: var(--bg-app);

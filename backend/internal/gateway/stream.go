@@ -63,6 +63,20 @@ func streamLogStatus(err error) string {
 	}
 }
 
+// Provider diagnostics can echo the submitted material. Keep it out of
+// saved errors, handoffs and operational logs.
+func safeInferenceError(err error) error {
+	var httpErr *providers.UpstreamHTTPError
+	var streamErr *providers.UpstreamStreamError
+	if stderrors.As(err, &httpErr) {
+		return fmt.Errorf("%s (HTTP %d)", connectionProblem(err, false).message, httpErr.Status)
+	}
+	if stderrors.As(err, &streamErr) {
+		return fmt.Errorf("服务中断了生成，已收到的内容只作草稿保留")
+	}
+	return err
+}
+
 func (g *Gateway) HandleChatStream(w http.ResponseWriter, r *http.Request) {
 	g.handleChatStream(w, r, 120*time.Second, 15*time.Second)
 }
@@ -80,7 +94,7 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 		ModelID        string                    `json:"model_id"`
 		Project        string                    `json:"project"`
 		SystemPrompt   string                    `json:"system_prompt"`
-		Temperature    float64                   `json:"temperature"`
+		Temperature    *float64                  `json:"temperature"`
 		MaxTokens      int                       `json:"max_tokens"`
 		AttachmentTurn workspaces.AttachmentTurn `json:"attachment_turn"`
 		Preview        bool                      `json:"preview"`
@@ -157,6 +171,8 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 	if execution != nil && len(attachments.Citations) > 0 {
 		execution.Emit("attachments", "已准备附件引用", attachments)
 	}
+	ctx, attempts := providers.WithAttempts(ctx)
+	var receipt providers.StreamChunk
 	if !body.Preview {
 		defer func() {
 			entry := CallLog{
@@ -164,7 +180,9 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 				ModelID: model.ID, Provider: model.Provider, Project: body.Project,
 				RequestPreview: g.preview(body.Messages), ResponsePreview: previewText(full.String()),
 				Status: streamLogStatus(callErr), LatencyMs: float64(time.Since(start)) / float64(time.Millisecond),
-				Timestamp: time.Now().Format(time.RFC3339),
+				Attempts: attempts.Count(), UsageKnown: receipt.UsageKnown, TokensIn: receipt.TokensIn, TokensOut: receipt.TokensOut,
+				ReportedModel: previewText(sanitizeProbeField(receipt.Model, model.APIKey)),
+				Timestamp:     time.Now().Format(time.RFC3339),
 			}
 			if callErr != nil {
 				entry.Error = callErr.Error()
@@ -204,10 +222,7 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 		return
 	}
 	pMsgs := modelMessages(messages, attachments.ImageURLs)
-	temp, maxT := body.Temperature, model.OutputTokens(body.MaxTokens)
-	if temp == 0 {
-		temp = 0.1
-	}
+	maxT := model.OutputTokens(body.MaxTokens)
 	if body.Preview && (maxT < 1 || maxT > 768) {
 		maxT = 768
 	}
@@ -218,31 +233,43 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 	// that flushes a non-success status and never finishes its explanation.
 	idle := time.AfterFunc(idleBudget, func() { cancelStream(context.DeadlineExceeded) })
 	defer idle.Stop()
-	opts := model.chatOptions(temp, maxT, body.SystemPrompt)
+	opts := model.requestOptions(body.Temperature, maxT, body.SystemPrompt)
 	var ch <-chan providers.StreamChunk
-	if model.ProtocolOptions.Streaming != nil && !*model.ProtocolOptions.Streaming {
+	streaming := model.ProtocolOptions.Streaming == nil || *model.ProtocolOptions.Streaming
+	if streaming {
+		ch, err = provider.ChatStream(streamCtx, model.ModelName, pMsgs, opts)
+		if err != nil && model.ProtocolOptions.Streaming == nil && rejectedStreaming(err) && attempts.Count() < providers.MaxRequestAttempts {
+			finishInference()
+			finishInference = g.countInference(false)
+			streaming = false
+		}
+	}
+	if !streaming {
 		var reply *providers.ChatResponse
 		reply, err = provider.Chat(streamCtx, model.ModelName, pMsgs, opts)
-		if err == nil {
+		if reply != nil {
 			result := make(chan providers.StreamChunk, 1)
-			result <- providers.StreamChunk{Done: true, Content: reply.Content, TemperatureOmitted: reply.TemperatureOmitted}
+			result <- providers.TerminalChunk(reply, err)
 			close(result)
 			ch = result
+			err = nil
+		} else if err == nil {
+			err = &providers.IncompleteError{Reason: "empty"}
 		}
-	} else {
-		ch, err = provider.ChatStream(streamCtx, model.ModelName, pMsgs, opts)
 	}
 	if err != nil {
 		cause := context.Cause(streamCtx)
 		stopStream()
 		finishInference()
-		callErr = err
+		callErr = safeInferenceError(err)
 		if ctx.Err() != nil {
 			callErr = ctx.Err()
 		}
 		if r.Context().Err() == nil {
 			code := errors.ErrUnavailable
-			detail := "连接模型失败：" + previewText(providers.RedactCredential(callErr.Error(), model.APIKey))
+			// Preserve the short connection diagnostic in the requesting chat.
+			// The task and log retain the sanitized status in callErr.
+			detail := "连接模型失败：" + previewText(providers.RedactCredential(err.Error(), model.APIKey))
 			if stderrors.Is(cause, context.DeadlineExceeded) || stderrors.Is(err, context.DeadlineExceeded) {
 				code = errors.ErrTimeout
 				callErr = context.DeadlineExceeded
@@ -293,7 +320,7 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 		}
 	}
 	fail := func(err error) {
-		callErr = err
+		callErr = safeInferenceError(err)
 		if ctx.Err() != nil {
 			callErr = ctx.Err()
 		}
@@ -330,7 +357,18 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 				fail(fmt.Errorf("stream ended without a completion marker: %w", io.ErrUnexpectedEOF))
 				return
 			}
+			if chunk.Error != nil || chunk.Done {
+				receipt = chunk
+			}
 			if chunk.Error != nil {
+				// A non-streaming adapter may return its only visible text
+				// alongside the error. Emit it exactly once before the failure.
+				if full.Len() == 0 && chunk.Content != "" {
+					full.WriteString(chunk.Content)
+					if callErr = writeEvent(map[string]string{"type": "token", "token": chunk.Content}); callErr != nil {
+						return
+					}
+				}
 				fail(chunk.Error)
 				return
 			}
@@ -359,6 +397,10 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 				if chunk.Content != "" {
 					full.Reset()
 					full.WriteString(chunk.Content)
+				}
+				if strings.TrimSpace(full.String()) == "" {
+					fail(&providers.IncompleteError{Reason: "empty"})
+					return
 				}
 				if execution != nil {
 					if err := execution.Finish(map[string]any{"content": full.String(), "model_id": model.ID}, nil); err != nil {
@@ -393,6 +435,11 @@ func (g *Gateway) handleChatStream(w http.ResponseWriter, r *http.Request, idleB
 			}
 		}
 	}
+}
+
+func rejectedStreaming(err error) bool {
+	var upstream *providers.UpstreamHTTPError
+	return stderrors.As(err, &upstream) && streamHint(upstream.Status, upstream.Detail) == "nonstream"
 }
 
 func previewText(content string) string {

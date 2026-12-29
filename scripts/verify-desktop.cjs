@@ -116,6 +116,43 @@ async function setDesktopFiles(page, files) {
 }
 
 const modelCalls = [];
+const specialistCalls = [];
+const specialist = createServer(async (request, response) => {
+  try {
+    const bytes = [];
+    for await (const chunk of request) bytes.push(chunk);
+    const body = JSON.parse(Buffer.concat(bytes));
+    specialistCalls.push(body);
+    assert.equal(request.url, '/prefix/v1/chat/completions');
+    assert.equal(body.model, 'specialist-02');
+    if (body.tools?.length) {
+      assert.match(JSON.stringify(body.messages), /team-private-draft/);
+      const current = body.messages.at(-1);
+      if (current.role === 'tool') assert.equal(JSON.parse(current.content).ok, true);
+      const message = current.role === 'tool' ? {content: '已准备私有草稿'} : {
+        tool_calls: [{id:'write-once', type:'function', function:{name:'write_file',
+          arguments:JSON.stringify({path:'draft-only.txt', content:'violet-321'})}}],
+      };
+      response.writeHead(200, { 'Content-Type':'application/json' });
+      response.end(JSON.stringify({model:body.model, choices:[{message, finish_reason:message.tool_calls ? 'tool_calls' : 'stop'}]}));
+      return;
+    }
+    if (JSON.stringify(body.messages).includes('team-writing-fixture')) {
+      assert.match(JSON.stringify(body.messages), /主笔/);
+      response.writeHead(200, { 'Content-Type':'application/json' });
+      response.end(JSON.stringify({model:body.model, choices:[{message:{content:'姐姐在午后敲门。'},finish_reason:'stop'}]}));
+      return;
+    }
+    assert.match(JSON.stringify(body.messages), /提取原文/);
+    assert.ok(!body.tools && !body.stream);
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ model: 'specialist-02', choices: [{ finish_reason: 'stop',
+      message: { content: '独立核对结果 amber-642' } }] }));
+  } catch (error) {
+    console.error(error);
+    response.writeHead(500).end();
+  }
+});
 const upstream = createServer(async (request, response) => {
   try {
     if (request.method === 'GET' && request.url === '/v1/models') {
@@ -129,6 +166,28 @@ const upstream = createServer(async (request, response) => {
     const body = JSON.parse(Buffer.concat(data));
     assert.equal(body.model, 'fixture-model');
     modelCalls.push(body);
+    if (JSON.stringify(body.messages).includes('team-private-draft')) {
+      assert.ok(!body.tools);
+      assert.match(JSON.stringify(body.messages), /violet-321/);
+      response.writeHead(200, { 'Content-Type':'application/json' });
+      response.end(JSON.stringify({model:body.model, choices:[{message:{content:'HOLD\n缺少验证，请核对草稿。'},finish_reason:'stop'}]}));
+      return;
+    }
+    if (JSON.stringify(body.messages).includes('team-writing-fixture')) {
+      assert.ok(!body.tools);
+      assert.match(JSON.stringify(body.messages), /姐姐在午后敲门/);
+      response.writeHead(200, { 'Content-Type':'application/json' });
+      response.end(JSON.stringify({model:body.model, choices:[{message:{content:'姐姐午后来敲门。\n<<<NOTES>>>\n保留称呼与时间。'},finish_reason:'stop'}]}));
+      return;
+    }
+    if (JSON.stringify(body.messages).includes('amber-642') && !body.stream) {
+      assert.match(JSON.stringify(body.messages), /核对证据/);
+      assert.ok(!body.tools);
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ model: 'fixture-model', choices: [{ finish_reason: 'stop',
+        message: { content: '主控核实了 amber-642' } }] }));
+      return;
+    }
     if (body.stream) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       response.write('data: {"choices":[{"delta":{"content":"delivery "}}]}\n\n');
@@ -242,10 +301,13 @@ async function main() {
   const source = path.join(project, 'example.py');
   writeFileSync(source, 'def fixture_greet():\n    return "before"\n');
   const modelPort = await listen(upstream);
+  const specialistPort = await listen(specialist);
   const modelUrl = `http://127.0.0.1:${modelPort}/v1`;
   writeFileSync(path.join(data, 'models.yaml'), JSON.stringify({ default_model: 'fixture', providers: [
     { id: 'fixture', name: 'Delivery fixture', type: 'deepseek', model: 'fixture-model', base_url: modelUrl, enabled: true },
     { id: 'local-preview', name: 'Local delivery preview', type: 'openai_compatible', model: 'fixture-model', base_url: modelUrl, enabled: true },
+    { id: 'team/aux?#', name: 'Collaboration fixture', type: 'openai_compatible', model: 'specialist-02',
+      base_url: `http://127.0.0.1:${specialistPort}/prefix/v1`, enabled: true },
   ] }));
   const occupied = [createServer(), createServer()];
   const [serverPort, workerPort] = await Promise.all(occupied.map(listen));
@@ -326,6 +388,21 @@ async function main() {
       await page.screenshot({ path: path.join(evidence, '10-final-windows-project-archive.png') });
       await page.setViewportSize({ width: 1280, height: 800 });
     }
+    await page.evaluate(() => { location.hash = '/settings'; });
+    const language = page.locator('#interface-language');
+    await language.selectOption('en');
+    await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
+    await page.keyboard.press('Control+k');
+    const commands = page.getByRole('dialog', { name: 'Command palette' });
+    await commands.waitFor();
+    await page.keyboard.press('Escape');
+    await commands.waitFor({ state: 'detached' });
+    await language.selectOption('zh-CN');
+    await page.getByRole('heading', { level: 1, name: '设置', exact: true }).waitFor();
+    await page.evaluate(() => { location.hash = '/home'; });
+    await page.getByRole('heading', { level: 1, name: '项目', exact: true }).waitFor();
+    console.log('PASS packaged language switch, English command palette and Chinese restore');
     const initialRuns = await ipc('list_workspace_runs', { workspaceId: 'local' });
     await page.getByRole('navigation', { name: '应用入口' }).getByRole('link', { name: '模型', exact: true }).click();
     await page.getByRole('navigation', { name: '模型导航' }).getByRole('link', { name: '连接检查', exact: true }).click();
@@ -484,6 +561,71 @@ async function main() {
     await assert.rejects(() => ipc('prepare_chat_attachments', { workspaceId: 'local', sessionId: 'foreign-session', turn }), /找不到此附件/);
     console.log('PASS 200 MiB native text/PDF attachments, oversized rejection, drag and drop, page/line provenance, bounded model context and workspace/session isolation');
 
+    assert.equal(specialistCalls.length, 0, 'ordinary chat never invokes the specialist');
+    const previousCalls = modelCalls.length;
+    await question.fill('研究并核对本地模拟资料的版本标记。');
+    await page.getByRole('button', { name: '协作', exact: true }).click();
+    const team = page.getByTestId('collaboration-config');
+    await team.getByLabel('协作模式').selectOption('research');
+    await team.getByLabel('研究员连接').selectOption('team/aux?#');
+    if (evidence) await page.screenshot({ path: path.join(evidence, 'team-plan.png') });
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await page.getByText('主控核实了 amber-642', { exact: true }).first().waitFor();
+    const teams = (await ipc('list_workspace_runs', { workspaceId: 'local', tasksOnly: true, limit: 100 })).runs
+      .filter(item => item.collaboration_mode === 'research');
+    assert.equal(teams.length, 1);
+    const teamRun = await ipc('get_workspace_run', { id: teams[0].id });
+    assert.equal(teamRun.status, 'completed');
+    assert.equal(teamRun.result.answer, '主控核实了 amber-642');
+    assert.deepEqual(teamRun.collaboration.steps.map(step => step.reported_model), ['specialist-02', 'fixture-model']);
+    assert.equal(specialistCalls.length, 1);
+    assert.equal(modelCalls.length, previousCalls + 1);
+    assert.equal(await page.getByRole('button', { name: '协作', exact: true }).getAttribute('aria-pressed'), 'false');
+    if (evidence) await page.screenshot({ path: path.join(evidence, 'team-result.png') });
+    await question.fill('继续解释这个版本标记，使用原会话模型。');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    const followup = await waitFor(() => modelCalls[previousCalls + 1], 'ordinary follow-up');
+    assert.equal(followup.model, 'fixture-model');
+    assert.ok(followup.stream && !followup.tools);
+    assert.ok(followup.messages.some(m => m.role === 'assistant' && m.content.includes('主控核实了 amber-642')));
+    assert.ok(!JSON.stringify(followup.messages).includes('独立核对结果'));
+    assert.equal(specialistCalls.length, 1);
+    console.log('PASS native two-endpoint role handoff, task projection and one-shot composer');
+
+    const writing = await run('agent', {
+      request_id:'desktop-writing', session_id:'desktop-writing', model_id:'fixture', mode:'review',
+      engine_version:2, goal:'team-writing-fixture 润色第二段，保留称呼和时间。',
+      collaboration:{version:1, mode:'writing', local_only:true, project_binding_id:ws.project_binding_id,
+        roles:[{model_id:'fixture',duty:'定稿',materials:[]},{model_id:'team/aux?#',duty:'主笔',materials:[]}]},
+    });
+    assert.equal(writing.status, 'completed', writing.error);
+    assert.equal(writing.result.answer, '姐姐午后来敲门。');
+    assert.equal(writing.collaboration.steps[0].content, '姐姐在午后敲门。');
+    assert.equal(writing.collaboration.steps[1].notes, '保留称呼与时间。');
+    const codeInput = {
+      request_id:'desktop-code', session_id:'desktop-code', model_id:'fixture', mode:'auto',
+      engine_version:2, authorized_binding_id:ws.project_binding_id, goal:'team-private-draft 只在本轮草稿写入文本。',
+      collaboration:{version:1, mode:'code', local_only:true, project_binding_id:ws.project_binding_id,
+        roles:[{model_id:'fixture',duty:'审查',materials:['draft']},{model_id:'team/aux?#',duty:'执行',materials:['draft']}]},
+    };
+    await assert.rejects(() => run('agent', codeInput), /授权/);
+    await ipc('agent_grant', { workspaceId:ws.id, bindingId:ws.project_binding_id });
+    const pending = await run('agent', codeInput);
+    assert.equal(pending.status, 'waiting_approval', pending.error);
+    const target = {workspaceId:ws.id, runId:pending.id};
+    const delivery = await ipc('agent_delivery', target);
+    assert.match(delivery.changes[0].diff, /violet-321/);
+    assert.ok(!existsSync(path.join(project,'draft-only.txt')));
+    await ipc('agent_control', {...target, control:{action:'reject', expected:delivery.approval, request_id:'decline-violet'}});
+    const declined = await waitFor(async () => {
+      const current = await ipc('get_workspace_run', {id:pending.id});
+      return current.status === 'completed' && current;
+    }, 'declined team draft');
+    assert.equal(declined.result.delivery_declined, true);
+    assert.equal(declined.result.published, false);
+    assert.ok(!existsSync(path.join(project,'draft-only.txt')));
+    console.log('PASS native writing revisions, grant gate, real draft diff, review hold and rejection');
+
     if (process.env.NOOSPHERE_TEST_GGUF) await verifyImportedWeight(ipc, page, path.resolve(process.env.NOOSPHERE_TEST_GGUF));
 
     const backend = () => children(child.pid).find(process => process.Name === 'noosphere-backend.exe')?.ProcessId;
@@ -500,6 +642,9 @@ async function main() {
       return current && current.instance_id !== first.instance_id;
     }, 'backend restart and worker recovery', 60000);
     assert.equal((await ipc('get_workspace_run', { id: indexed.id })).status, 'completed');
+    const restoredTeam = await ipc('get_workspace_run', { id: teamRun.id });
+    assert.deepEqual(restoredTeam.collaboration.steps, teamRun.collaboration.steps);
+    assert.equal(restoredTeam.result.answer, teamRun.result.answer);
     const retained = await ipc('prepare_chat_attachments', { workspaceId: 'local', sessionId: attachmentRun.session_id, turn });
     assert.ok(retained.citations.some(citation => citation.excerpt.includes('satori-742')));
     const newGo = await waitFor(backend, 'new backend child');
@@ -528,4 +673,7 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => upstream.close());
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
+  upstream.close();
+  specialist.close();
+});

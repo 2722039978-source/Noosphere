@@ -231,20 +231,33 @@ func (e *engine) finish() (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.o.Review != nil {
+		return e.finishReviewed(changes)
+	}
 	if len(changes) == 0 {
 		return e.result(changes, false)
 	}
+	return e.authorizePublication(changes)
+}
+func (e *engine) authorizePublication(changes []contract.Change) (any, error) {
 	digest := contract.ManifestDigest(changes)
 	policy := e.publicationPolicy(changes)
 	reason := policy.Reason
 	approval := e.reviewDigest(digest)
+	if e.o.Review != nil {
+		approval = e.ReviewKey
+		if e.ReviewHold != "" {
+			policy.Decision = ask
+			reason = e.ReviewHold
+		}
+	}
 	if policy.Decision == ask && e.ApprovedDigest != approval {
 		e.WaitingDigest = approval
 		return nil, e.wait("waiting_approval", reason, map[string]any{"digest": approval, "manifest_digest": digest, "reason": reason, "count": len(changes), "failed_checks": e.checkSummary()})
 	}
 	// Drain steering and policy updates that arrived while hashing the draft.
 	cursor := e.Cursor
-	if err = e.controls(); err != nil {
+	if err := e.controls(); err != nil {
 		return nil, err
 	}
 	if e.Cursor != cursor {
@@ -319,7 +332,20 @@ func (e *engine) checkSummary() []string {
 }
 func (e *engine) result(changes []contract.Change, published bool) (any, error) {
 	result := e.usage()
-	result["answer"] = e.Answer
+	answer := e.Answer
+	if e.o.Review != nil {
+		if e.ReviewAnswer != "" {
+			answer = e.ReviewAnswer
+		}
+		if e.Declined {
+			answer = "已拒绝写回。以下为未发布草稿。\n\n" + answer
+		} else if published {
+			answer = "宿主已写回本轮文件改动。以下是发布前的核验说明。\n\n" + answer
+		} else {
+			answer = "本轮没有写回项目文件。\n\n" + answer
+		}
+	}
+	result["answer"] = answer
 	result["published"] = published
 	result["change_count"] = len(changes)
 	result["artifact_count"] = len(e.Artifacts)

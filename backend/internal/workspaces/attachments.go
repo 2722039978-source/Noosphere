@@ -397,22 +397,28 @@ func (m *Manager) deleteAttachments(ctx context.Context, filter string, args ...
 }
 
 func (m *Manager) PrepareAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn) (AttachmentContext, error) {
-	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, false, false, nil)
+	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, false, false, nil, 0)
 }
 
 // PrepareModelAttachments resolves original images only for an explicitly vision-capable chat.
 func (m *Manager) PrepareModelAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, vision bool) (AttachmentContext, error) {
-	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, true, vision, nil)
+	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, true, vision, nil, 0)
 }
 
 func (m *Manager) PrepareModelAttachmentsWithOCR(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, ocr AttachmentOCROptions) (AttachmentContext, error) {
 	if turn.OCRPurpose == "" || ocr.MaxBytes <= 0 || ocr.Recognize == nil {
 		return AttachmentContext{}, ErrInvalid
 	}
-	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, true, false, &ocr)
+	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, true, false, &ocr, 0)
 }
 
-func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, modelInput, vision bool, ocr *AttachmentOCROptions) (AttachmentContext, error) {
+// PrepareTeamAttachments ranks once for all authorized readers. A bounded
+// share per file prevents the first document from crowding out the comparison.
+func (m *Manager) PrepareTeamAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, pixels bool, perFile int) (AttachmentContext, error) {
+	return m.prepareAttachments(ctx, workspaceID, sessionID, turn, pixels, pixels, nil, min(6, max(1, perFile)))
+}
+
+func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID string, turn AttachmentTurn, modelInput, vision bool, ocr *AttachmentOCROptions, perFile int) (AttachmentContext, error) {
 	out := AttachmentContext{Citations: []AttachmentCitation{}}
 	if len(turn.IDs) == 0 {
 		return out, nil
@@ -447,9 +453,11 @@ func (m *Manager) prepareAttachments(ctx context.Context, workspaceID, sessionID
 		return out, fmt.Errorf("%w: 请添加 PNG、JPEG、PDF、DOCX 或 PPTX 附件以使用 DeepSeek OCR", ErrInvalid)
 	}
 	terms := attachmentTerms(turn.Question)
-	perFile := 1
-	if len(turn.IDs) == 1 {
-		perFile = 2
+	if perFile == 0 {
+		perFile = 1
+		if len(turn.IDs) == 1 {
+			perFile = 2
+		}
 	}
 	for i, id := range turn.IDs {
 		ref, record := refs[i], records[i]

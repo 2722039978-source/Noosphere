@@ -1,8 +1,13 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,5 +66,47 @@ func TestDeepSeekOCRToolResultStaysStructuredWithLargeEscapedText(t *testing.T) 
 	if err != nil || !json.Valid(payload) || len(payload) > 14<<10 || !result.Truncated || len(result.Pages) != 2 ||
 		result.Pages[1].Page != 2 || result.Pages[1].Text == "" || !utf8.ValidString(result.Pages[1].Text) || !result.Pages[1].Truncated {
 		t.Fatalf("expected bounded structured OCR tool result: len=%d pages=%d err=%v", len(payload), len(result.Pages), err)
+	}
+}
+
+func TestOCRGuardRechecksSelectedConnectionAndAttachment(t *testing.T) {
+	g, manager, ws := publicSelectionGateway(t)
+	m := ModelConfig{ID: "ocr", Provider: "deepseek", BaseURL: "https://api.deepseek.com/v1", Enabled: true, APIKey: "fixture-ocr-key", storedCredential: "fixture-reference"}
+	g.config.Models = append(g.config.Models, m)
+	mux := http.NewServeMux()
+	manager.RegisterRoutes(mux)
+	var file bytes.Buffer
+	if err := png.Encode(&file, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := json.Marshal(map[string]any{"workspace_id": ws.ID, "session_id": "ocr-session", "id": "ocr-image", "project_path": ws.ProjectPath, "name": "page.png", "size": file.Len()})
+	req := httptest.NewRequest("POST", "/api/chat-attachments/stage", &file)
+	req.Header.Set("X-Noosphere-Attachment", url.PathEscape(string(meta)))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("stage: %d %s", rec.Code, rec.Body)
+	}
+	ref, err := g.OCRAttachmentInfo(t.Context(), ws.ID, "ocr-session", "ocr-image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	validate := g.ocrPreflight(t.Context(), &m, m.APIKey, ws.ID, "ocr-session", ref)
+	if err := validate(); err != nil {
+		t.Fatal(err)
+	}
+	g.config.Models[len(g.config.Models)-1].Enabled = false
+	if err := validate(); err == nil {
+		t.Fatal("disabled OCR credential accepted")
+	}
+	g.config.Models[len(g.config.Models)-1].Enabled = true
+	foreign := g.ocrPreflight(t.Context(), &m, m.APIKey, ws.ID, "another-session", ref)
+	if err := foreign(); err == nil {
+		t.Fatal("foreign attachment scope accepted")
+	}
+	ref.SourceHash = "previous-version"
+	stale := g.ocrPreflight(t.Context(), &m, m.APIKey, ws.ID, "ocr-session", ref)
+	if err := stale(); err == nil {
+		t.Fatal("stale OCR attachment version accepted")
 	}
 }

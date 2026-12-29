@@ -126,6 +126,11 @@ func (p *OllamaProvider) nativeJSONPath(ctx context.Context, c *http.Client, ori
 	if p.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
+	// Native OpenVINO chat uses a metadata read followed by inference. Only
+	// logical chat calls carry an attempt budget; evaluations remain unchanged.
+	if err := beginAttempt(ctx); err != nil {
+		return nil, nil, err
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -253,6 +258,9 @@ func cloudAlias(name string) bool {
 	n := strings.ToLower(name)
 	return strings.Contains(n, ":cloud") || strings.HasSuffix(n, "-cloud") || strings.Contains(n, "-cloud:") || strings.Contains(n, "ollama.com/")
 }
+
+// IsCloudAlias identifies known hosted Ollama deployments behind a local daemon.
+func IsCloudAlias(name string) bool { return cloudAlias(name) }
 func canonicalModel(name string) string {
 	last := name[strings.LastIndex(name, "/")+1:]
 	if !strings.Contains(last, ":") {

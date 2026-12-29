@@ -115,28 +115,6 @@ func (p *OpenAIProvider) applyDeepSeekThinking(body map[string]any, reasoning *b
 	body["thinking"] = map[string]string{"type": mode}
 }
 
-// maxAdjustmentAttempts bounds how many times one request may be rebuilt after
-// the upstream names a rejected parameter. Each retry only reacts to a newly
-// reported field, so a content-level rejection is never retried.
-const maxAdjustmentAttempts = 2
-
-// maxNetworkRetries bounds transport-level retries for one request. The request
-// body is rebuilt each time, so the caller never observes a half-sent payload.
-const maxNetworkRetries = 1
-
-func retryableTransportError(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	for _, needle := range []string{"unexpected eof", "connection reset", "broken pipe", "server closed idle connection"} {
-		if strings.Contains(message, needle) {
-			return true
-		}
-	}
-	return false
-}
-
 // adjustChatOptions turns one rejected request into the parameter set the
 // upstream says it wants. It only reacts to provider-reported parameter names,
 // so a content-level 400 is never retried.
@@ -144,19 +122,23 @@ func adjustChatOptions(detail string, opts ChatOptions) (ChatOptions, bool) {
 	lower := strings.ToLower(detail)
 	adjusted := opts
 	changed := false
-	if !strings.EqualFold(opts.MaxTokensField, "max_completion_tokens") &&
-		(strings.Contains(lower, "max_completion_tokens") ||
-			(strings.Contains(lower, "max_tokens") && strings.Contains(lower, "unsupported"))) {
+	unsupported := strings.Contains(lower, "unsupported") || strings.Contains(lower, "not supported") ||
+		strings.Contains(lower, "does not support") || strings.Contains(lower, "unknown parameter") || strings.Contains(lower, "unrecognized parameter")
+	if opts.MaxTokensField == "max_completion_tokens" && unsupported && strings.Contains(lower, "max_completion_tokens") {
+		adjusted.MaxTokensField = "max_tokens"
+		changed = true
+	} else if opts.MaxTokensField != "max_completion_tokens" && (unsupported && strings.Contains(lower, "max_tokens") ||
+		strings.Contains(lower, "use max_completion_tokens") || strings.Contains(lower, "use 'max_completion_tokens'")) {
 		adjusted.MaxTokensField = "max_completion_tokens"
 		changed = true
 	}
 	if !opts.OmitTemperature &&
 		strings.Contains(lower, "temperature") &&
-		(strings.Contains(lower, "unsupported") || strings.Contains(lower, "does not support") || strings.Contains(lower, "only the default")) {
+		(unsupported || strings.Contains(lower, "only the default")) {
 		adjusted.OmitTemperature = true
 		changed = true
 	}
-	if opts.TopP != nil && strings.Contains(lower, "top_p") && (strings.Contains(lower, "unsupported") || strings.Contains(lower, "not supported")) {
+	if opts.TopP != nil && strings.Contains(lower, "top_p") && unsupported {
 		adjusted.TopP = nil
 		changed = true
 	}
@@ -172,9 +154,12 @@ type acceptedChatResponse struct {
 // rejected field. The caller owns the response body. A nonpositive maxBody
 // disables the request body size check.
 func (p *OpenAIProvider) postChat(ctx context.Context, path string, build func(ChatOptions) map[string]interface{}, opts ChatOptions, maxBody int, needsVision bool) (*acceptedChatResponse, error) {
-	attempts := 0
-	networkRetries := 0
+	ctx, attempts := WithAttempts(ctx)
+	changedTokenField := false
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		body := build(opts)
 		encoded, err := json.Marshal(body)
 		if err != nil {
@@ -198,12 +183,8 @@ func (p *OpenAIProvider) postChat(ctx context.Context, path string, build func(C
 		}
 		resp, err := sendChatRequest(client, req)
 		if err != nil {
-			// A dropped connection is common on public relays and the request is
-			// a read-only completion, so one retry is safe.
-			if networkRetries < maxNetworkRetries && ctx.Err() == nil && retryableTransportError(err) {
-				networkRetries++
-				continue
-			}
+			// Once a POST may have reached inference, an EOF/reset/timeout
+			// cannot establish whether the provider has already billed it.
 			return nil, fmt.Errorf("fetch: %w", err)
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -212,11 +193,26 @@ func (p *OpenAIProvider) postChat(ctx context.Context, path string, build func(C
 		}
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		resp.Body.Close()
-		if (resp.StatusCode == 400 || resp.StatusCode == 422) && attempts < maxAdjustmentAttempts {
-			if adjusted, ok := adjustChatOptions(string(detail), opts); ok {
-				opts = adjusted
-				attempts++
-				continue
+		if (resp.StatusCode == 400 || resp.StatusCode == 422) && attempts.Count() < MaxRequestAttempts {
+			sentOptions := opts
+			if _, sent := body["max_completion_tokens"]; sent {
+				sentOptions.MaxTokensField = "max_completion_tokens"
+			}
+			if adjusted, ok := adjustChatOptions(string(detail), sentOptions); ok {
+				// Never replay an identical request when a field was already
+				// omitted, or bounce between the two output keys.
+				if path != "/chat/completions" || adjusted.MaxTokensField == sentOptions.MaxTokensField || changedTokenField {
+					adjusted.MaxTokensField = opts.MaxTokensField
+				} else {
+					changedTokenField = true
+				}
+				if _, sent := body["temperature"]; !sent {
+					adjusted.OmitTemperature = opts.OmitTemperature
+				}
+				if adjusted != opts {
+					opts = adjusted
+					continue
+				}
 			}
 		}
 		return nil, &UpstreamHTTPError{Status: resp.StatusCode, Detail: truncateDetail(p.redact(string(detail)))}
@@ -284,38 +280,41 @@ func (p *OpenAIProvider) Chat(ctx context.Context, model string, messages []Mess
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	return readCompletion(resp.Body, resp.temperatureOmitted)
+}
+
+func readCompletion(body io.Reader, omitted bool) (*ChatResponse, error) {
+	respBody, err := readChatBody(body)
 	if err != nil {
-		return nil, fmt.Errorf("read: %w", err)
+		return nil, err
 	}
 
 	var result struct {
 		Model   string `json:"model"`
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content string `json:"content"`
+				Refusal string `json:"refusal"`
 			} `json:"message"`
 		} `json:"choices"`
-		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-		} `json:"usage"`
+		Usage completionUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 
-	content := ""
+	answer := &ChatResponse{Model: result.Model, TemperatureOmitted: omitted}
+	answer.TokensIn, answer.TokensOut, answer.UsageKnown = reportedUsage(result.Usage.Input, result.Usage.Output)
+	reason := ""
 	if len(result.Choices) > 0 {
-		content = result.Choices[0].Message.Content
+		answer.Content = result.Choices[0].Message.Content
+		reason = result.Choices[0].FinishReason
+		if result.Choices[0].Message.Refusal != "" {
+			reason = "refusal"
+		}
 	}
-	if strings.TrimSpace(content) == "" {
-		return nil, fmt.Errorf("upstream returned no answer content; check model/output settings")
-	}
-	return &ChatResponse{
-		Content: content, Model: result.Model, TokensIn: result.Usage.PromptTokens,
-		TokensOut: result.Usage.CompletionTokens, TemperatureOmitted: resp.temperatureOmitted,
-	}, nil
+	return completeText(answer, reason)
 }
 
 func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages []Message, opts ChatOptions) (<-chan StreamChunk, error) {
@@ -344,10 +343,23 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 	go func() {
 		defer close(ch)
 		defer resp.Body.Close()
-		scanner := bufio.NewScanner(resp.Body)
+		body, envelope := streamBody(resp.Body)
+		if envelope {
+			sendChunk(ctx, ch, TerminalChunk(readCompletion(body, resp.temperatureOmitted)))
+			return
+		}
+		scanner := bufio.NewScanner(body)
 		scanner.Buffer(make([]byte, 4096), 2<<20)
 		var full strings.Builder
 		var finishReason string
+		answer := &ChatResponse{TemperatureOmitted: resp.temperatureOmitted}
+		complete := func(err error) {
+			answer.Content = full.String()
+			if err == nil {
+				_, err = completeText(answer, finishReason)
+			}
+			sendChunk(ctx, ch, TerminalChunk(answer, err))
+		}
 		for scanner.Scan() {
 			if ctx.Err() != nil {
 				return
@@ -358,41 +370,49 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 			}
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "[DONE]" {
-				if finishReason == "length" || finishReason == "content_filter" || strings.TrimSpace(full.String()) == "" {
-					sendChunk(ctx, ch, StreamChunk{Error: fmt.Errorf("模型未返回完整答复，请检查输出预算或模型设置"), Content: full.String()})
-					return
-				}
-				sendChunk(ctx, ch, StreamChunk{Done: true, Content: full.String(), TemperatureOmitted: resp.temperatureOmitted})
+				complete(nil)
 				return
 			}
 			var chunk struct {
+				Model string           `json:"model"`
+				Usage *completionUsage `json:"usage"`
 				Error *struct {
 					Message string `json:"message"`
 				} `json:"error"`
 				Choices []struct {
 					FinishReason string `json:"finish_reason"`
 					Delta        struct {
+						Refusal          string `json:"refusal"`
 						Content          string `json:"content"`
 						ReasoningContent string `json:"reasoning_content"`
 					} `json:"delta"`
 				} `json:"choices"`
 			}
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-				sendChunk(ctx, ch, StreamChunk{Error: fmt.Errorf("invalid upstream stream event: %w", err)})
+				complete(fmt.Errorf("invalid upstream stream event: %w", err))
 				return
 			}
+			if chunk.Model != "" {
+				answer.Model = chunk.Model
+			}
+			if chunk.Usage != nil {
+				answer.TokensIn, answer.TokensOut, answer.UsageKnown = reportedUsage(chunk.Usage.Input, chunk.Usage.Output)
+			}
 			if chunk.Error != nil {
-				sendChunk(ctx, ch, StreamChunk{Error: fmt.Errorf("upstream stream error: %s", p.redact(chunk.Error.Message))})
+				complete(&UpstreamStreamError{Detail: truncateDetail(p.redact(chunk.Error.Message))})
 				return
 			}
 			if len(chunk.Choices) == 0 {
 				continue
 			}
 			choice := chunk.Choices[0]
-			if choice.FinishReason != "" {
+			if choice.FinishReason != "" && finishProblem(finishReason) == "" {
 				finishReason = choice.FinishReason
 			}
 			delta := choice.Delta
+			if delta.Refusal != "" {
+				finishReason = "refusal"
+			}
 			if delta.Content == "" && delta.ReasoningContent == "" {
 				continue
 			}
@@ -401,7 +421,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, model string, messages 
 				return
 			}
 		}
-		sendChunk(ctx, ch, StreamChunk{Error: streamReadError(ctx, scanner.Err()), Content: full.String()})
+		complete(streamReadError(ctx, scanner.Err()))
 	}()
 	return ch, nil
 }

@@ -1,3 +1,4 @@
+import { restoreLanguage } from './lib/language';
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -16,8 +17,14 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   window.removeEventListener('drop', preventFileNavigation);
 });
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+function mount() {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  );
+}
+
+const loading = restoreLanguage();
+if (loading) void loading.then(mount, mount);
+else mount();

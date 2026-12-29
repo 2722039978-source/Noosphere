@@ -20,6 +20,7 @@ import (
 
 	"github.com/noosphere/backend/internal/agent/contract"
 	"github.com/noosphere/backend/internal/attachmentfile"
+	"github.com/noosphere/backend/internal/collab"
 	_ "modernc.org/sqlite"
 )
 
@@ -48,6 +49,8 @@ type Workspace struct {
 	UpdatedAt        string `json:"updated_at"`
 }
 type Run struct {
+	CollaborationMode   string          `json:"collaboration_mode,omitempty"`
+	Collaboration       *collab.State   `json:"collaboration,omitempty"`
 	EngineVersion       int             `json:"engine_version,omitempty"`
 	Generation          int64           `json:"generation,omitempty"`
 	ID                  string          `json:"id"`
@@ -108,6 +111,7 @@ type job struct {
 	withModel func(context.Context) context.Context
 }
 type Manager struct {
+	roleResolver      collab.Resolve
 	dataDir           string
 	grantIdentity     func(string) (string, error)
 	publications      map[string]string // workspace -> run holding the binding across a real filesystem commit
@@ -187,9 +191,10 @@ func Open(path string) (*Manager, error) {
 		`CREATE UNIQUE INDEX IF NOT EXISTS unique_workspace_root ON workspaces(root_key) WHERE root_key<>''`,
 		`CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), status TEXT NOT NULL, created_at TEXT NOT NULL, body BLOB NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS workspace_runs ON runs(workspace_id,created_at DESC)`,
+		taskActivityIndex, taskHistoryIndex,
 		`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id), phase TEXT NOT NULL, message TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS run_events ON events(run_id,seq)`,
-		agentGrantSchema, agentSessionSchema, agentControlSchema, agentArtifactSchema, agentTranscriptSchema, serviceEffectsSchema,
+		agentGrantSchema, agentSessionSchema, agentControlSchema, agentArtifactSchema, agentTranscriptSchema, serviceEffectsSchema, collaborationSchema,
 		`UPDATE agent_service_effects SET status='unknown' WHERE status IN ('applying','restoring')`,
 		chatAttachmentSchema,
 		`CREATE INDEX IF NOT EXISTS chat_attachments_session ON chat_attachments(workspace_id, session_id)`,
@@ -511,6 +516,7 @@ type sqlWriter interface {
 }
 
 func writeRun(tx sqlWriter, r Run) error {
+	r.Collaboration = nil // Details live only in the session, never in paginated lists.
 	b, e := json.Marshal(r)
 	if e != nil {
 		return e
@@ -541,7 +547,21 @@ func (m *Manager) Run(id string) (Run, error) {
 	if m.closed {
 		return Run{}, ErrClosed
 	}
-	return m.run(id)
+	r, err := m.run(id)
+	if err == nil && r.CollaborationMode != "" {
+		r.Collaboration, err = m.collaborationLocked(id)
+		if err == nil {
+			err = m.db.QueryRow("SELECT history FROM agent_sessions WHERE run_id=?", id).Scan(&r.Collaboration.History)
+			if r.Status == "paused" || terminal(r.Status) {
+				for i, p := range r.Collaboration.Steps {
+					if p.Status == "running" {
+						r.Collaboration.Steps[i].Status = "unknown"
+					}
+				}
+			}
+		}
+	}
+	return r, err
 }
 
 // FindReferencedRun resolves a durable dispatch independently of the bounded
@@ -584,12 +604,16 @@ func (m *Manager) runsPage(id string, tasksOnly bool, limit int, cursor string) 
 		return nil, "", e
 	}
 	// Use the same timestamp and rowid ordering as the legacy list. Bind the cursor to its workspace and filter.
-	query := `SELECT json_remove(CAST(body AS TEXT),'$.result','$.goal') FROM runs WHERE workspace_id=? AND (?=0 OR json_extract(CAST(body AS TEXT),'$.kind')<>'chat')`
-	args := []any{id, tasksOnly}
+	filter := ""
+	if tasksOnly {
+		filter = " AND " + taskRow
+	}
+	query := runPageQuery + filter
+	args := []any{id}
 	if cursor != "" {
 		var stamp string
 		var row int64
-		err := m.db.QueryRow(`SELECT created_at,rowid FROM runs WHERE id=? AND workspace_id=? AND (?=0 OR json_extract(CAST(body AS TEXT),'$.kind')<>'chat')`, cursor, id, tasksOnly).Scan(&stamp, &row)
+		err := m.db.QueryRow(`SELECT created_at,rowid FROM runs WHERE id=? AND workspace_id=?`+filter, cursor, id).Scan(&stamp, &row)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ErrInvalid
 		}
@@ -599,7 +623,7 @@ func (m *Manager) runsPage(id string, tasksOnly bool, limit int, cursor string) 
 		query += " AND (created_at,rowid)<(?,?)"
 		args = append(args, stamp, row)
 	}
-	rows, e := m.db.Query(query+" ORDER BY created_at DESC,rowid DESC LIMIT ?", append(args, limit+1)...)
+	rows, e := m.db.Query(query+runPageOrder, append(args, limit+1)...)
 	if e != nil {
 		return nil, "", e
 	}
@@ -726,6 +750,11 @@ func (m *Manager) createRun(r Run, status string, admission ...*agentAdmission) 
 		if _, e = tx.Exec("INSERT INTO agent_sessions(run_id,input,binding,model_hash) VALUES(?,?,?,?)", r.ID, []byte(a.input), a.binding, a.modelHash); e != nil {
 			return Run{}, e
 		}
+		if a.team != nil {
+			if e = writeCollaboration(tx, r.ID, a.team); e != nil {
+				return Run{}, e
+			}
+		}
 	}
 	if e = writeEvent(tx, r.ID, status, "", json.RawMessage("null")); e != nil {
 		return Run{}, e
@@ -789,9 +818,15 @@ func (m *Manager) submit(workspaceID, kind, title string, reference TaskReferenc
 	// Resolve outside m.mu: Gateway resolution reads this Manager. Retain the
 	// actual configuration in memory because an ID can be edited while queued.
 	var withModel func(context.Context) context.Context
+	var team *collab.State
+	var projectBinding string
 	if kind == "agent" {
+		if prior, found, err := m.collaborationReceipt(workspaceID, input); err != nil || found {
+			return prior, err
+		}
 		m.mu.Lock()
 		resolver := m.modelResolver
+		roles := m.roleResolver
 		m.mu.Unlock()
 		if resolver != nil {
 			var source struct {
@@ -812,6 +847,11 @@ func (m *Manager) submit(workspaceID, kind, title string, reference TaskReferenc
 			}
 			fields["model_id"], _ = json.Marshal(id)
 			input, _ = json.Marshal(fields)
+		}
+		var err error
+		team, projectBinding, err = resolveCollaboration(workspaceID, input, roles)
+		if err != nil {
+			return Run{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 	}
 	m.mu.Lock()
@@ -884,11 +924,27 @@ func (m *Manager) submit(workspaceID, kind, title string, reference TaskReferenc
 			if err := validateAgentBudget(input); err != nil {
 				return Run{}, err
 			}
-			if (v.Mode != "auto" && v.Mode != "review") || v.Binding == "" || ws.ProjectBindingID != v.Binding {
+			if v.Mode != "auto" && v.Mode != "review" {
 				return Run{}, ErrInvalid
 			}
-			if err := m.checkGrantLocked(ws); err != nil {
-				return Run{}, err
+			if team != nil {
+				spec.CollaborationMode = team.Mode
+				if projectBinding != ws.ProjectBindingID {
+					return Run{}, fmt.Errorf("%w: 协作项目已变化", ErrConflict)
+				}
+			}
+			if spec.readOnlyTeam() {
+				if v.Binding != "" {
+					return Run{}, ErrInvalid
+				}
+				v.Binding = ws.ProjectBindingID
+			} else {
+				if v.Binding == "" || ws.ProjectBindingID != v.Binding {
+					return Run{}, ErrInvalid
+				}
+				if err := m.checkGrantLocked(ws); err != nil {
+					return Run{}, err
+				}
 			}
 			if v.RequestID != "" {
 				if !safeID.MatchString(v.RequestID) {
@@ -914,7 +970,10 @@ func (m *Manager) submit(workspaceID, kind, title string, reference TaskReferenc
 			if withModel != nil {
 				fingerprint = AgentModelFingerprint(withModel(context.Background()))
 			}
-			admission = &agentAdmission{input: input, binding: v.Binding, modelHash: fingerprint}
+			if team != nil && fingerprint != team.Roles[0].Fingerprint {
+				return Run{}, fmt.Errorf("%w: 主控配置已变化", ErrConflict)
+			}
+			admission = &agentAdmission{input: input, binding: v.Binding, modelHash: fingerprint, team: team}
 		}
 	}
 	if len(q) == cap(q) {

@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cpu, FolderOpen, RefreshCw } from 'lucide-react';
@@ -68,7 +69,7 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
   const waitingForOther = conflict?.state === 'starting';
   const externalConflict = Boolean(conflict && !switching && !waitingForOther);
   const needsStart = !!engine && !online;
-  const actionLabel = needsStart ? switching ? '切换并启动' : '启动并使用' : standalone ? '开始对话' : '使用模型';
+  const actionLabel = needsStart ? switching ? tr("切换并启动") : tr("启动并使用") : standalone ? tr("开始对话") : tr("使用模型");
   const checking = discovery.isPending && discovery.isFetching;
   const conflictName = conflict?.models.find(model => model.loaded)?.name ?? (conflict && localEngineName(conflict));
 
@@ -86,7 +87,7 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
   }
 
   async function changeLibrary(change: LibraryChange) {
-    setWorking('正在更新本机模型库…');
+    setWorking(tr("正在更新本机模型库…"));
     const next = await api.changeModelLibrary(change);
     queryClient.setQueryData(['model-library'], next);
     await queryClient.invalidateQueries({ queryKey: ['local-engines'] });
@@ -94,7 +95,7 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
   }
 
   async function operate(target: LocalEngine, action: LocalEngineAction) {
-    setWorking(action === 'stop' ? '正在停止模型…' : action === 'switch' ? '正在切换并加载模型…' : '正在启动模型…');
+    setWorking(action === 'stop' ? tr("正在停止模型…") : action === 'switch' ? tr("正在切换并加载模型…") : tr("正在启动模型…"));
     if (action !== 'stop') setStartingEngine(target);
     let next: LocalEngine;
     try { next = await discovery.operate(target, action, target.id === engine?.id ? modelName : undefined); }
@@ -104,7 +105,7 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
       if (target.id !== 'custom_llama') preferences.revoke(target);
       else if (selection?.config) preferences.grant(selection.config, target, false);
     }
-    if (action !== 'stop' && next.state !== 'online') throw new Error(next.error || '服务尚未就绪。请查看日志后重试。');
+    if (action !== 'stop' && next.state !== 'online') throw new Error(next.error || tr("服务尚未就绪。请查看日志后重试。"));
     return next;
   }
 
@@ -119,7 +120,7 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
         liveEngine = refreshed.data?.engines.find(item => item.id === 'custom_llama');
         liveModel = liveEngine?.models.find(item => item.id === modelName);
         if (!liveEngine?.managed || liveEngine.state !== 'online' || !liveModel?.loaded || liveModel.needs_restart) {
-          throw new Error('当前模型运行状态已变化，请重新选择并启动。');
+          throw new Error(tr("当前模型运行状态已变化，请重新选择并启动。"));
         }
       }
       if (engine && !online) {
@@ -128,14 +129,14 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
         const requested = modelNameKey(selection.target.provider, selection.target.model_name);
         liveModel = started.models.find(item => modelNameKey(started.provider, item.id) === requested);
         if (!liveModel || custom && (!started.managed || !liveModel.loaded)) {
-          throw new Error('服务已在线，但未发现所选模型。请刷新列表。');
+          throw new Error(tr("服务已在线，但未发现所选模型。请刷新列表。"));
         }
       }
       if (!mounted.current) return;
-      setWorking('正在验证模型…');
+      setWorking(tr("正在验证模型…"));
       const latest = selection.config ? undefined : await api.getModels();
       const existing = selection.config ?? localModelChoices(latest?.models ?? [], []).find(item => item.key === selection.key)?.config;
-      if (existing?.enabled === false) throw new Error('此模型已停用，可在高级管理中启用。');
+      if (existing?.enabled === false) throw new Error(tr("此模型已停用，可在高级管理中启用。"));
       const base: ModelConfig = existing ?? {
         id: await discoveredModelId(selection.key), name: selection.name, ...selection.target, enabled: true, deployment: 'local',
       };
@@ -167,22 +168,22 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
 
   const libraryModels = new Map(library.data?.models?.map(model => [model.id, model]));
   return <div className={cn('ns-model-connection', standalone && 'ns-card rounded-panel border border-border-seam p-4')}>
-    {!standalone && <h3 className="text-ui font-semibold">本机模型</h3>}
+    {!standalone && <h3 className="text-ui font-semibold">{tr("本机模型")}</h3>}
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
     <ImportModels models={library.data?.models ?? []} run={perform} change={changeLibrary} busy={!!working} onImport={id => {
       setSearch('');
       const target = discovery.engines.find(item => item.id === 'custom_llama');
       if (target) setSelectedKey(modelConnectionKey({ ...target, model_name: id }));
     }} />
-      <Button variant="outline" size="sm" disabled={discovery.isFetching || !!working} onClick={() => { void discovery.refetch(); void library.refetch(); }}><RefreshCw aria-hidden="true" />重新扫描</Button>
+      <Button variant="outline" size="sm" disabled={discovery.isFetching || !!working} onClick={() => { void discovery.refetch(); void library.refetch(); }}><RefreshCw aria-hidden="true" />{tr("重新扫描")}</Button>
     </div>
-    {checking && <p role="status" className="text-xs text-text-2">正在查找本地模型…</p>}
+    {checking && <p role="status" className="text-xs text-text-2">{tr("正在查找本地模型…")}</p>}
     {discovery.isError && <p role="alert" className="text-xs text-err">{errMessage(discovery.error)}</p>}
     {library.isError && <p role="alert" className="text-xs text-err">{errMessage(library.error)}</p>}
     {library.data?.warnings?.map((warning, i) => <p key={i} role="status" className="text-xs text-text-2">{warning}</p>)}
-    {choices.length > 0 && <Input type="search" aria-label="搜索模型" placeholder="搜索模型" value={search} onChange={event => setSearch(event.target.value)} />}
-    {search && !matched.length && <p role="status" className="text-xs text-text-2">没有匹配的模型。</p>}
-    {choices.length > 0 && <div className={cn('ns-local-model-list grid min-w-0 gap-2', standalone && 'sm:grid-cols-2')} aria-label="本地模型列表">
+    {choices.length > 0 && <Input type="search" aria-label={tr("搜索模型")} placeholder={tr("搜索模型")} value={search} onChange={event => setSearch(event.target.value)} />}
+    {search && !matched.length && <p role="status" className="text-xs text-text-2">{tr("没有匹配的模型。")}</p>}
+    {choices.length > 0 && <div className={cn('ns-local-model-list grid min-w-0 gap-2', standalone && 'sm:grid-cols-2')} aria-label={tr("本地模型列表")}>
       {matched.map(item => {
         const local = item.engine?.id === 'custom_llama' ? libraryModels.get(item.target.model_name) : undefined;
         const online = modelIsOnline(item) && item.config?.enabled !== false;
@@ -206,18 +207,18 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
         </button>;
       })}
     </div>}
-    {!checking && !choices.length && <p className="text-ui text-text-2">请选择 GGUF 文件，或启动 Ollama、LM Studio 后重新扫描。</p>}
-    {!checking && selectedKey && !selection && <p role="alert" className="text-xs text-err">未找到所选模型，请重新扫描或选择列表中的模型。</p>}
+    {!checking && !choices.length && <p className="text-ui text-text-2">{tr("请选择 GGUF 文件，或启动 Ollama、LM Studio 后重新扫描。")}</p>}
+    {!checking && selectedKey && !selection && <p role="alert" className="text-xs text-err">{tr("未找到所选模型，请重新扫描或选择列表中的模型。")}</p>}
     {entry && library.data && <LibraryModelDetails key={JSON.stringify(entry)} model={entry} library={library.data} run={perform} change={changeLibrary} busy={!!working || generating || !!selection?.model?.loaded || engine?.state === 'starting'} onForget={() => setSelectedKey('')} />}
     <RuntimeManager key={entry?.id ?? ''} library={library.data} required={!!entry && entry.status.startsWith('runtime_')} busy={!!working || generating || !!discovery.engines.find(item => item.id === 'custom_llama' && item.managed)} run={perform} change={changeLibrary} />
     {selection && <div className="ns-model-use ns-well rounded-panel border border-border-seam p-3">
-      {switching && <p>切换时会先停止 {conflictName}。</p>}
-      {waitingForOther && <p>{conflictName} 正在启动，完成后可以切换。</p>}
-      {externalConflict && <p>请先在原应用中停止 {conflictName} 服务，再重新扫描。</p>}
+      {switching && <p>{tr("切换时会先停止")} {conflictName}。</p>}
+      {waitingForOther && <p>{conflictName} {tr("正在启动，完成后可以切换。")}</p>}
+      {externalConflict && <p>{tr("请先在原应用中停止")} {conflictName} {tr("服务，再重新扫描。")}</p>}
       {engine?.error && !online && !working && <p>{engine.error}</p>}
-      {selection.config?.enabled === false && <p>此模型已停用，可在 API 连接中编辑配置。</p>}
+      {selection.config?.enabled === false && <p>{tr("此模型已停用，可在 API 连接中编辑配置。")}</p>}
       <div className="ns-model-use-actions">
-        {engine && canStart && allowAutoStart && <label><input type="checkbox" className="accent-primary" checked={auto} disabled={!!working} onChange={event => setAuto(event.target.checked)} />下次自动启动</label>}
+        {engine && canStart && allowAutoStart && <label><input type="checkbox" className="accent-primary" checked={auto} disabled={!!working} onChange={event => setAuto(event.target.checked)} />{tr("下次自动启动")}</label>}
         <Button disabled={!!working || checking || !modelsReady || generating || selection.config?.enabled === false ||
           engine?.state === 'starting' || needsStart && (!canStart || externalConflict || waitingForOther)} onClick={() => void useModel()}>{actionLabel}</Button>
       </div>
@@ -225,37 +226,37 @@ export function ModelConnectionWizard({ preferred, onUse, allowAutoStart = true,
     {(startingEngine || engine?.state === 'starting') &&
       <Button variant="outline" size="sm" className="justify-self-start" onClick={() => {
         void discovery.operate((startingEngine ?? engine)!, 'stop', modelName).catch(problem => setError(errMessage(problem)));
-      }}>取消启动</Button>}
+      }}>{tr("取消启动")}</Button>}
     {working && <p role="status" className="text-xs text-text-2">{working}</p>}
-    {generating && <p className="text-xs text-text-2">对话正在运行，结束后可切换模型。</p>}
+    {generating && <p className="text-xs text-text-2">{tr("对话正在运行，结束后可切换模型。")}</p>}
     {result && <ConnectionDiagnostics result={result} />}
     {error && <p role="alert" className="text-label text-signal">{error}</p>}
     <details className="ns-model-details">
-      <summary>高级选项</summary>
+      <summary>{tr("高级选项")}</summary>
       <div className="grid gap-3 px-3 pb-3 text-label text-text-2">
         <Button className="justify-self-start" variant="outline" size="sm" disabled={!!working} onClick={() => void perform(async () => {
           const path = await api.pickProjectFolder();
           if (path && mounted.current) { setDirectory(path); setSelectedKey(''); setLog(undefined); }
-        })}><FolderOpen aria-hidden="true" />选择模型目录…</Button>
+        })}><FolderOpen aria-hidden="true" />{tr("选择模型目录…")}</Button>
         {engine && <div className="grid gap-2">
           <p className="wrap-anywhere font-mono">{engine.base_url}{engine.version ? ' · ' + engine.version : ''}</p>
           {engine.directory && <p className="wrap-anywhere font-mono">{engine.directory}</p>}
           <div className="flex flex-wrap gap-2">
             {engine.managed && (!custom || selection?.model?.loaded) && allowAutoStart && <>
-              <Button size="sm" variant="outline" disabled={!!working || generating} onClick={() => void perform(async () => { await operate(engine, 'stop'); })}>停止服务</Button>
-              <Button size="sm" variant="outline" disabled={!!working || generating} onClick={() => void perform(async () => { await operate(engine, 'restart'); })}>重启服务</Button>
+              <Button size="sm" variant="outline" disabled={!!working || generating} onClick={() => void perform(async () => { await operate(engine, 'stop'); })}>{tr("停止服务")}</Button>
+              <Button size="sm" variant="outline" disabled={!!working || generating} onClick={() => void perform(async () => { await operate(engine, 'restart'); })}>{tr("重启服务")}</Button>
             </>}
             {engine.log_path && <Button size="sm" variant="outline" disabled={!!working} onClick={() => void perform(async () => {
-              setWorking('正在读取日志…'); setLog(await api.localEngineLog(engine.id));
-            })}>查看日志</Button>}
+              setWorking(tr("正在读取日志…")); setLog(await api.localEngineLog(engine.id));
+            })}>{tr("查看日志")}</Button>}
           </div>
-          {log && <><p className="wrap-anywhere font-mono">{log.path}</p><pre className="max-h-44 overflow-auto rounded-panel border border-border-soft bg-bg-app p-3 font-mono whitespace-pre-wrap">{log.content || '暂无日志'}</pre></>}
+          {log && <><p className="wrap-anywhere font-mono">{log.path}</p><pre className="max-h-44 overflow-auto rounded-panel border border-border-soft bg-bg-app p-3 font-mono whitespace-pre-wrap">{log.content || tr("暂无日志")}</pre></>}
         </div>}
         {discovery.engines.filter(item => item.id in installation && !item.models.length).map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2">
           <span>{item.name}</span>
-          {!item.installed ? <a className="text-text-1 underline underline-offset-4" href={installation[item.id]} target="_blank" rel="noreferrer">安装</a>
-            : (item.can_start ?? item.installed) && item.state !== 'online' ? <Button size="sm" variant="outline" disabled={!!working || generating || item.state === 'starting'} onClick={() => void perform(async () => { await operate(item, 'start'); })}>启动服务</Button>
-            : <span>{item.error || '未发现模型'}</span>}
+          {!item.installed ? <a className="text-text-1 underline underline-offset-4" href={installation[item.id]} target="_blank" rel="noreferrer">{tr("安装")}</a>
+            : (item.can_start ?? item.installed) && item.state !== 'online' ? <Button size="sm" variant="outline" disabled={!!working || generating || item.state === 'starting'} onClick={() => void perform(async () => { await operate(item, 'start'); })}>{tr("启动服务")}</Button>
+            : <span>{item.error || tr("未发现模型")}</span>}
         </div>)}
       </div>
     </details>

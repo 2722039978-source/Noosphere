@@ -66,12 +66,25 @@ type ActionExecutor interface {
 	ServiceState(context.Context, string) (string, error)
 	Execute(context.Context, Action) (string, error)
 }
+
+type approvalProject struct{ path, id, binding string }
+type approvalIndex map[string]map[approvalProject]int // run ID -> project snapshot -> count
+
+func (a Action) approvalProject() approvalProject {
+	return approvalProject{a.Root, a.ProjectID, a.ProjectBindingID}
+}
+
+func (p approvalProject) matches(ws workspaces.Workspace) bool {
+	return p.path == ws.ProjectPath && p.id == ws.ProjectID && p.binding == ws.ProjectBindingID
+}
+
 type Actions struct {
 	mu       sync.Mutex
 	dir      string
 	manager  *workspaces.Manager
 	executor ActionExecutor
 	items    map[string]Action
+	pending  map[string]approvalIndex
 	cancel   map[string]context.CancelFunc
 	workers  sync.WaitGroup
 	closed   bool
@@ -164,6 +177,7 @@ func (s *Actions) save(a Action) error {
 		return err
 	}
 	s.items[a.ID] = a
+	s.pending = nil
 	return nil
 }
 func (s *Actions) Close() {
@@ -175,32 +189,78 @@ func (s *Actions) Close() {
 	s.mu.Unlock()
 	s.workers.Wait()
 }
+
+// Approval badges poll frequently but journal changes are uncommon. Build a
+// payload-free, immutable index once after each journal update. A change
+// to the workspace itself must also hide any superseded approvals.
+func (s *Actions) pendingFor(workspaceID string) (approvalIndex, *workspaces.Workspace) {
+	s.mu.Lock()
+	if s.pending == nil {
+		s.pending = make(map[string]approvalIndex)
+		for _, a := range s.items {
+			if a.Status != "pending" || a.RestoredHistory {
+				continue
+			}
+			if s.pending[a.WorkspaceID] == nil {
+				s.pending[a.WorkspaceID] = make(approvalIndex)
+			}
+			index := s.pending[a.WorkspaceID]
+			if index[a.RunID] == nil {
+				index[a.RunID] = make(map[approvalProject]int)
+			}
+			index[a.RunID][a.approvalProject()]++
+		}
+	}
+	index := s.pending[workspaceID]
+	s.mu.Unlock()
+	if len(index) == 0 || s.manager == nil {
+		return index, nil
+	}
+	ws, err := s.manager.Workspace(workspaceID)
+	if err != nil {
+		return nil, nil
+	}
+	return index, &ws
+}
+
+// PendingRunIDs supplies candidates for the workspace activity index. The
+// workspace route rechecks task ownership and project via PendingCounts.
+func (s *Actions) PendingRunIDs(workspaceID string) []string {
+	index, current := s.pendingFor(workspaceID)
+	var ids []string
+	for run, scopes := range index {
+		for project := range scopes {
+			if current == nil || project.matches(*current) {
+				ids = append(ids, run)
+				break
+			}
+		}
+	}
+	return ids
+}
+
 // PendingCounts summarizes a single task page without reading proposal payloads
 // over IPC or running the review checks required by the full actions view.
 func (s *Actions) PendingCounts(workspaceID string, runs []workspaces.Run) map[string]map[string]int {
-	page := make(map[string]*workspaces.RunProject, len(runs))
-	for _, r := range runs {
-		if r.WorkspaceID == workspaceID && r.Kind == "agent" {
-			page[r.ID] = r.Project
-		}
-	}
 	counts := make(map[string]map[string]int)
-	if len(page) == 0 {
+	if len(runs) == 0 {
 		return counts
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, a := range s.items {
-		if a.WorkspaceID != workspaceID || a.Status != "pending" || a.RestoredHistory {
+	index, current := s.pendingFor(workspaceID)
+	for _, run := range runs {
+		if run.WorkspaceID != workspaceID || run.Kind != "agent" ||
+			run.Status == "failed" || run.Status == "cancelled" || run.Status == "interrupted" {
 			continue
 		}
-		if project, ok := page[a.RunID]; !ok || (project != nil && project.Path != a.Root) {
-			continue
+		for project, count := range index[run.ID] {
+			if current != nil && !project.matches(*current) || run.Project != nil && run.Project.Path != project.path {
+				continue
+			}
+			if counts[run.ID] == nil {
+				counts[run.ID] = make(map[string]int)
+			}
+			counts[run.ID][project.path] += count
 		}
-		if counts[a.RunID] == nil {
-			counts[a.RunID] = make(map[string]int)
-		}
-		counts[a.RunID][a.Root]++
 	}
 	return counts
 }
@@ -227,7 +287,7 @@ func (s *Actions) binding(a Action) error {
 	if err != nil {
 		return err
 	}
-	if ws.ProjectPath != a.Root || ws.ProjectID != a.ProjectID || ws.ProjectBindingID != a.ProjectBindingID {
+	if !a.approvalProject().matches(ws) {
 		return fmt.Errorf("工作区项目已变化，请重新生成操作预览")
 	}
 	return nil
@@ -668,6 +728,7 @@ func (s *Actions) execute(ctx context.Context, cancel context.CancelFunc, a Acti
 		pending.Status = "interrupted"
 		pending.Error = "执行结果保存失败，请重启后核查实际状态"
 		s.items[a.ID] = pending
+		s.pending = nil
 	}
 }
 

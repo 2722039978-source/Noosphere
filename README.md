@@ -2,6 +2,10 @@
 
 # Noosphere
 
+**简体中文** · [English](README.en.md)
+
+在「设置 → 界面语言」切换简体中文和英文，选择保存在本机。 [1.4.0 性能记录](PERFORMANCE_1.4.md)
+
 Noosphere 是本地优先的 AI 项目工作台。每个项目有自己的对话、任务、记忆和资料。重新打开目录后，可以沿着原来的会话和任务继续工作。
 
 本地模型和云端 API 共用对话右下角的模型菜单。已经安装的本地引擎可以在应用里发现、启动和验证。配置好云端 API 后，也可以在当前会话中切过去。
@@ -37,6 +41,22 @@ Noosphere 是本地优先的 AI 项目工作台。每个项目有自己的对话
 
 ## 用 Noosphere 做什么
 
+### 在同一段对话里让多个模型分工
+
+先在「模型」里配置两个可用连接，回到对话选好主控。在输入框下方点「协作」，或输入 `/协作` 选择命令。核对每个角色的连接、资料与权限，再按发送。只有一个模型时可以明确确认由同一连接分角色，每步仍会分别调用。
+
+下面是 Windows x64 v1.4.0 的研究模式。示例项目用两份观测记录演示如何分工。Atlas 和 Tide 是本机演示连接，发送前可以看到每个角色将收到哪些资料。
+
+![研究协作中主控与研究员的资料范围、两份附件和本机限制](screenshots/v1.4.0/research.png)
+
+| 选择 | 可以这样试 | 如何核对 |
+| --- | --- | --- |
+| 研究 | 附上两份接口说明，输入「逐项对比参数、限额与迁移风险，有矛盾时列出两处原文。」 | 打开引文看对应版本和节选。加入核对员可以独立找反例。 |
+| 写作 | 「只润色第二段。保留姐姐这个称呼，按午后、傍晚的顺序，其他段落原样保留。」再贴上原文。 | 展开版本，比较初稿和修订稿，保存手改、选段重写或导出 Markdown。 |
+| 编程 | 在已授权的项目中输入「复现配置解析的空字符串边界，补回归用例，修复后运行原测试。」 | 选有工具能力的执行者，保留写入前审阅。检查具体差异和验证结果，再决定是否写回。 |
+
+自动分工只建议只读路径。要改项目请明确选「编程」。本轮登记后会回到普通输入，任务在后台继续，原会话和「任务」都能看进度。普通对话与单模型 Agent 不需要打开协作。详见[模型和资料范围](MODEL_GUIDE.md#协作连接与资料范围)及[执行、复核与恢复](AGENT_DELIVERY.md#协作的执行与恢复)。
+
 ### 接手一个项目，找到代码入口
 
 在「资料」为当前目录建立索引，浏览文件树、搜索定义、查看静态关系。在对话里可以问「这个项目从哪里启动？配置是在哪一步加载的？」也可以输入 `@` 选取文件或符号。点击回答中的出处，在检查器里定位对应源码行。资料工具也支持读取项目内 Windows 可执行文件的 PE 导入表和 Go 构建信息。
@@ -61,12 +81,12 @@ Noosphere 是本地优先的 AI 项目工作台。每个项目有自己的对话
 
 ## 开始使用
 
-1. 打开 [GitHub Releases](https://github.com/2722039978-source/Noosphere/releases/latest)，下载适用的软件包。Windows 可运行安装器，或完整解压 ZIP 后启动 `Noosphere.exe`，便携版使用系统 WebView2 Runtime。Linux 可用 `sudo apt install ./Noosphere-1.3.0-linux-x64.deb` 安装 deb（文件名以下载的版本为准），或给 AppImage 添加执行权限后启动。
+1. 打开 [GitHub Releases](https://github.com/2722039978-source/Noosphere/releases/latest)，下载适用的软件包。Windows 可运行安装器，或完整解压 ZIP 后启动 `Noosphere.exe`，便携版使用系统 WebView2 Runtime。Linux 可用 `sudo apt install ./Noosphere-1.4.0-linux-x64.deb` 安装 deb（文件名以下载的版本为准），或给 AppImage 添加执行权限后启动。
 2. 首次启动时，先选择或启动模型。接入云端服务时，在「模型 → API 连接」填写连接信息。配置完成后，从同一个模型菜单选择本地模型或标有「API」的模型。
 3. 在「项目」选择「打开目录」。也可以直接打开检测到的目录。最近项目按打开时间排列，左侧列表可以用方向键选择、按 `Enter` 进入工作区。应用上次退出时如果留在某个项目里，下次启动会恢复该项目。
 4. 直接提问，或用附件按钮添加资料。按 `Ctrl+K` 搜索对话、任务、记忆和资料。按 `Ctrl+\` 切换检查器，按 `Ctrl+Shift+O` 返回所有项目。
 
-桌面发行面向 Windows x64 和 Linux x64。Linux 包在 Ubuntu 22.04 桌面环境验收。AppImage 普通启动需要 FUSE 和系统图形运行库，缺少 FUSE 时可用 `./Noosphere-1.3.0-linux-x64.AppImage --appimage-extract-and-run`。 [发行与验收状态](CROSS_PLATFORM_ACCEPTANCE.md)
+桌面发行面向 Windows x64 和 Linux x64。Linux 包在 Ubuntu 22.04 桌面环境验收。AppImage 普通启动需要 FUSE 和系统图形运行库，缺少 FUSE 时可用 `./Noosphere-1.4.0-linux-x64.AppImage --appimage-extract-and-run`。 [发行与验收状态](CROSS_PLATFORM_ACCEPTANCE.md)
 
 ### 开放式本地模型库
 
@@ -115,6 +135,7 @@ v1.0.1 快照同时包含本地模型注册表，权重、投影器和推理运�
 ```powershell
 pwsh -NoProfile -File scripts/setup.ps1 -InstallBrowser
 pwsh -NoProfile -File scripts/dev.ps1
+pwsh -NoProfile -File scripts/test.ps1 -Browser -Rust
 ```
 
 ```powershell

@@ -1,3 +1,4 @@
+import { tr, localizeLabels } from '../../lib/language.ts';
 import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pause, Play, RefreshCw } from 'lucide-react';
@@ -19,9 +20,9 @@ import { DiagnosticAgentPanel } from './DiagnosticAgentPanel';
 import { capacity, readMetric, ResourceMeter, RuntimeMetrics } from './RuntimeMetrics';
 
 const hostMetricsKey = ['runtime-host-metrics'] as const;
-const engineState: Record<LocalEngine['state'], string> = {
+const engineState: Record<LocalEngine['state'], string> = localizeLabels({
   missing: '未发现', stopped: '未启动', starting: '启动中', online: '运行中', unavailable: '不可用',
-};
+});
 
 interface Diagnosis {
   ai_diagnosis?: string;
@@ -35,9 +36,9 @@ export function DevOpsPage() {
   if (diagnostics) nextView.delete('view');
   else nextView.set('view', 'diagnostics');
 
-  return <ModelSpacePage title="运行状态" actions={
+  return <ModelSpacePage title={tr("运行状态")} actions={
     <Button asChild variant="outline">
-      <Link to={{ search: nextView.toString() }}>{diagnostics ? '返回运行状态' : '诊断工具'}</Link>
+      <Link to={{ search: nextView.toString() }}>{diagnostics ? tr("返回运行状态") : tr("诊断工具")}</Link>
     </Button>
   }>
     {diagnostics ? <RuntimeDiagnostics /> : <RuntimeMonitor />}
@@ -72,23 +73,23 @@ function RuntimeMonitor() {
     <section className="ns-card grid min-w-0 gap-3 rounded-panel border border-border-seam p-4" aria-labelledby={sectionId}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
-          <h2 id={sectionId} className="text-view font-semibold">系统资源</h2>
+          <h2 id={sectionId} className="text-view font-semibold">{tr("系统资源")}</h2>
           <p className="flex flex-wrap gap-x-3 text-label text-text-3">
-            <span className="text-text-2" data-testid="metrics-sampling-state" data-paused={!automatic}>{automatic ? '自动更新' : '已暂停更新'}</span>
-            <span className="text-text-2" data-testid="metrics-updated-at">{displayTime ? <>更新于 <time className="font-mono" dateTime={timestamp}>{displayTime}</time></> : '等待采样'}</span>
+            <span className="text-text-2" data-testid="metrics-sampling-state" data-paused={!automatic}>{automatic ? tr("自动更新") : tr("已暂停更新")}</span>
+            <span className="text-text-2" data-testid="metrics-updated-at">{displayTime ? <>{tr("更新于")} <time className="font-mono" dateTime={timestamp}>{displayTime}</time></> : tr("等待采样")}</span>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" type="button" aria-label={automatic ? '暂停自动采样' : '恢复自动采样'} onClick={toggleSampling}>
-            {automatic ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{automatic ? '暂停采样' : '恢复采样'}
+          <Button variant="outline" size="sm" type="button" aria-label={automatic ? tr("暂停自动采样") : tr("恢复自动采样")} onClick={toggleSampling}>
+            {automatic ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{automatic ? tr("暂停采样") : tr("恢复采样")}
           </Button>
-          <Button variant="outline" size="sm" type="button" aria-label="手动刷新系统指标" disabled={host.isFetching} onClick={() => void host.refetch()}>
-            <RefreshCw aria-hidden="true" />{host.isFetching ? '刷新中…' : '手动刷新'}
+          <Button variant="outline" size="sm" type="button" aria-label={tr("手动刷新系统指标")} disabled={host.isFetching} onClick={() => void host.refetch()}>
+            <RefreshCw aria-hidden="true" />{host.isFetching ? tr("刷新中…") : tr("手动刷新")}
           </Button>
         </div>
       </div>
       {host.isError && <p role="alert" className="text-label text-signal">
-        系统采样失败{host.data ? '，保留上次记录' : ''}。{errMessage(host.error)}
+        {tr("系统采样失败")}{host.data ? tr("，保留上次记录") : ''}。{errMessage(host.error)}
       </p>}
       <RuntimeMetrics sample={host.data} />
     </section>
@@ -113,25 +114,25 @@ function GraphicsMemory({ sample }: { sample?: SystemMetrics }) {
     ? free / total * 100 : undefined;
 
   return <section aria-labelledby={id} className="ns-card grid min-w-0 gap-2 rounded-panel border border-border-seam p-4">
-    <h2 id={id} className="text-view font-semibold">显存</h2>
+    <h2 id={id} className="text-view font-semibold">{tr("显存")}</h2>
     <p className="text-label text-text-2">
-      {free === undefined ? '实时占用未提供。' : <>可用显存 <span className="font-mono tabular-nums">{capacity(free)}{availablePercent !== undefined && ' · ' + availablePercent.toFixed(1) + '%'}</span></>}
+      {free === undefined ? tr("实时占用未提供。") : <>{tr("可用显存")} <span className="font-mono tabular-nums">{capacity(free)}{availablePercent !== undefined && ' · ' + availablePercent.toFixed(1) + '%'}</span></>}
     </p>
-    {availablePercent !== undefined && <ResourceMeter label="可用显存比例" percent={availablePercent} />}
-    {hardware.isPending && <p role="status" className="text-label text-text-3">正在读取显卡容量…</p>}
+    {availablePercent !== undefined && <ResourceMeter label={tr("可用显存比例")} percent={availablePercent} />}
+    {hardware.isPending && <p role="status" className="text-label text-text-3">{tr("正在读取显卡容量…")}</p>}
     {hardware.isError ? <div className="flex flex-wrap items-center gap-2 text-label">
-      <p role="alert" className="text-signal">显卡容量读取失败。</p>
-      <Button size="sm" variant="outline" onClick={() => void hardware.refetch()}>重试读取容量</Button>
+      <p role="alert" className="text-signal">{tr("显卡容量读取失败。")}</p>
+      <Button size="sm" variant="outline" onClick={() => void hardware.refetch()}>{tr("重试读取容量")}</Button>
     </div> : gpus.length > 0 ? (
       <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
         {gpus.map((gpu, index) => <div key={gpu.model + ':' + index} className="ns-well flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-1 rounded-control border border-border-seam px-3 py-2">
-          <dt className="font-medium">{gpu.model || '显卡'}</dt>
+          <dt className="font-medium">{gpu.model || tr("显卡")}</dt>
           <dd className="text-label text-text-2">
-            总容量 {gpu.total_vram_bytes ? <span className="font-mono">{capacity(gpu.total_vram_bytes)}</span> : '未提供'}
+            {tr("总容量")} {gpu.total_vram_bytes ? <span className="font-mono">{capacity(gpu.total_vram_bytes)}</span> : tr("未提供")}
           </dd>
         </div>)}
       </dl>
-    ) : hardware.isSuccess && <p className="text-label text-text-3">显卡容量未提供。</p>}
+    ) : hardware.isSuccess && <p className="text-label text-text-3">{tr("显卡容量未提供。")}</p>}
   </section>;
 }
 
@@ -143,16 +144,16 @@ function RuntimeProcesses() {
   const engines = query.engines.filter(engine => engine.installed || engine.managed || engine.state === 'online' || engine.state === 'starting');
   return <section aria-labelledby={id} className="ns-card grid min-w-0 gap-3 rounded-panel border border-border-seam p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 id={id} className="text-view font-semibold">运行时进程</h2>
-      <Button asChild variant="outline" size="sm"><Link to={NOTEBOOK_ROUTES.localModels}>管理本地模型</Link></Button>
+      <h2 id={id} className="text-view font-semibold">{tr("运行时进程")}</h2>
+      <Button asChild variant="outline" size="sm"><Link to={NOTEBOOK_ROUTES.localModels}>{tr("管理本地模型")}</Link></Button>
     </div>
-    {query.isPending && <p role="status" className="text-label text-text-3">正在读取本地运行时…</p>}
+    {query.isPending && <p role="status" className="text-label text-text-3">{tr("正在读取本地运行时…")}</p>}
     {query.isError && <div className="flex flex-wrap items-center gap-2 text-label">
-      <p role="alert" className="text-signal">本地运行时读取失败。{errMessage(query.error)}</p>
-      <Button variant="outline" size="sm" onClick={() => void query.refetch()}>重试读取运行时</Button>
+      <p role="alert" className="text-signal">{tr("本地运行时读取失败。")}{errMessage(query.error)}</p>
+      <Button variant="outline" size="sm" onClick={() => void query.refetch()}>{tr("重试读取运行时")}</Button>
     </div>}
-    {query.isSuccess && !engines.length && <EmptyState title="未发现本地运行时" />}
-    {engines.length > 0 && <ul aria-label="本地运行时" className="grid min-w-0 gap-2">
+    {query.isSuccess && !engines.length && <EmptyState title={tr("未发现本地运行时")} />}
+    {engines.length > 0 && <ul aria-label={tr("本地运行时")} className="grid min-w-0 gap-2">
       {engines.map(engine => {
         const online = engine.state === 'online';
         const loaded = engine.models.filter(model => model.loaded === true);
@@ -160,13 +161,13 @@ function RuntimeProcesses() {
           <div className="min-w-0 space-y-1">
             <p className="font-medium">{localEngineName(engine)}</p>
             <p className="wrap-anywhere font-mono text-label text-text-3">{engine.base_url}</p>
-            {online && loaded.length > 0 && <p className="text-label text-text-2">已加载 {loaded.map(model => model.name || model.id).join('、')}</p>}
+            {online && loaded.length > 0 && <p className="text-label text-text-2">{tr("已加载")} {loaded.map(model => model.name || model.id).join('、')}</p>}
             {engine.error && <p className="wrap-anywhere text-label text-signal">{engine.error}</p>}
           </div>
           <p className="flex flex-wrap items-center gap-2 self-start text-label text-text-2">
             <StatusDot status={online ? 'ok' : engine.error ? 'err' : 'idle'} />
             {engineState[engine.state]}
-            {(online || engine.managed) && <span>{engine.managed ? '本应用管理' : '外部服务'}</span>}
+            {(online || engine.managed) && <span>{engine.managed ? tr("本应用管理") : tr("外部服务")}</span>}
           </p>
         </li>;
       })}
@@ -193,10 +194,10 @@ function RuntimeDiagnostics() {
   }
 
   return <>
-    <h2 className="text-view font-semibold">诊断工具</h2>
+    <h2 className="text-view font-semibold">{tr("诊断工具")}</h2>
     <DiagnosticAgentPanel />
     <details className="ns-card rounded-panel border border-border-seam p-4">
-      <summary className="w-fit cursor-pointer rounded-control py-1 font-medium">服务状态</summary>
+      <summary className="w-fit cursor-pointer rounded-control py-1 font-medium">{tr("服务状态")}</summary>
       <dl className="mt-2 divide-y divide-border-soft">
         {Object.entries(modules).map(([key, module]) => <div key={key} className="flex justify-between gap-3 py-2">
           <dt>{moduleName(key)}</dt>
@@ -204,14 +205,14 @@ function RuntimeDiagnostics() {
         </div>)}
       </dl>
     </details>
-    <section aria-label="系统检查" className="grid gap-3">
-      <Button className="justify-self-start" variant="outline" type="button" disabled={loading} onClick={() => void run()}>{loading ? '诊断中…' : '一键诊断'}</Button>
+    <section aria-label={tr("系统检查")} className="grid gap-3">
+      <Button className="justify-self-start" variant="outline" type="button" disabled={loading} onClick={() => void run()}>{loading ? tr("诊断中…") : tr("一键诊断")}</Button>
       {error && <p role="alert" className="text-label text-signal">{error}</p>}
       {diagnosis && <div className="grid gap-3">
-        <h2 className="text-view font-semibold">诊断结果</h2>
+        <h2 className="text-view font-semibold">{tr("诊断结果")}</h2>
         {diagnosis.ai_diagnosis && <p className="whitespace-pre-wrap">{diagnosis.ai_diagnosis}</p>}
         {Object.entries(diagnosis.tools ?? {}).map(([name, result]) => <details key={name} className="ns-well rounded-panel border border-border-seam p-3">
-          <summary className="cursor-pointer rounded-control"><code>{name}</code> · {result.success ? '成功' : '失败'}</summary>
+          <summary className="cursor-pointer rounded-control"><code>{name}</code> · {result.success ? tr("成功") : tr("失败")}</summary>
           {(result.output || result.error) && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-label">{result.output || result.error}</pre>}
         </details>)}
       </div>}

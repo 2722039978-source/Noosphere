@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import {
   createContext,
   useCallback,
@@ -90,7 +91,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 {t.action.label}
               </button>
             )}
-            <button disabled={t.leaving} aria-label="关闭提示" onClick={() => dismiss(t.id)}>
+            <button disabled={t.leaving} aria-label={tr("关闭提示")} onClick={() => dismiss(t.id)}>
               <X size={15} />
             </button>
           </div>

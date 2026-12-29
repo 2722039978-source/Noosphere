@@ -19,7 +19,10 @@ desktop=/usr/bin/noosphere-desktop
 candidate="$packages/Noosphere-$version-linux-x64.deb"
 previous_version=1.0.2
 previous_sha256=26e271025862a83bba55ebfcfb521c700304a2451513244240bbd3519d26c77e
-if [[ "$version" == 1.3.0 ]]; then
+if [[ "$version" == 1.4.0 ]]; then
+  previous_version=1.3.0
+  previous_sha256=f69a5109a0fb7b92cc833fcd450c060187958317b51c86ce90e90b1d3f2944ee
+elif [[ "$version" == 1.3.0 ]]; then
   previous_version=1.2.0
   previous_sha256=b2549e1e16fea989facad23412ddf8e62f07d40a3b4363088c26872781377785
 elif [[ "$version" == 1.2.0 ]]; then

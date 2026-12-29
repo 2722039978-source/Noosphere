@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -86,7 +87,7 @@ export function SourceFileTree({ nodes, onOpen }: { nodes: SourceTreeNode[]; onO
     });
   }
 
-  return <div ref={tree} role="tree" aria-label="搜索结果文件树" className="min-w-0 space-y-1">
+  return <div ref={tree} role="tree" aria-label={tr("搜索结果文件树")} className="min-w-0 space-y-1">
     {renderLevel()}
   </div>;
 }

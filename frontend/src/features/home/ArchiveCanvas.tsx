@@ -1,3 +1,4 @@
+import { observeVisibility, workbenchHidden } from '@/lib/workbench-visibility';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { archiveThumbnail, saveArchiveThumbnail } from './archive-thumbnail';
 import { FrameBudget } from './render-budget';
@@ -199,7 +200,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     let allowOverlap = false;
     let layout = '';
     let renderedFrames = 0;
-    let applied: Pick<ArchiveCanvasProps, 'layout' | 'projects' | 'selectedId' | 'hoveredId' | 'inspecting' | 'zoom' | 'resetView' | 'motionDisabled' | 'entranceSignal' | 'transition'> | undefined;
+    let applied: Pick<ArchiveCanvasProps, 'layout' | 'projects' | 'selectedId' | 'hoveredId' | 'inspecting' | 'zoom' | 'resetView' | 'motionDisabled' | 'paused' | 'entranceSignal' | 'transition'> | undefined;
     let appliedHighQuality: boolean | undefined;
     let appliedAdaptive: boolean | undefined;
     let capturedOpening: number | undefined;
@@ -207,7 +208,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     let requestedLow = false;
 
     function canDraw() {
-      return drawingEnabled && !disposed && !document.hidden && intersecting && container.clientWidth > 0 && container.clientHeight > 0;
+      return drawingEnabled && !disposed && !workbenchHidden() && intersecting && container.clientWidth > 0 && container.clientHeight > 0;
     }
 
     function stopDrawing() {
@@ -237,10 +238,19 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       // renderer.render() submits commands. The driver may still be drawing
       // the first frame when it returns, particularly on a software GPU.
       const gl = scene.renderer.getContext();
-      const expires = performance.now() + 15000;
+      const submittedAt = performance.now();
+      const expires = submittedAt + 15000;
       const currentFrame = () => !disposed && performance.now() < expires;
       if ('fenceSync' in gl && !await gpuComplete(gl, currentFrame, 10)) return fail();
       if (disposed) return;
+      // A software driver can take seconds per frame. Waiting for three
+      // more moving frames here queues work long after the last input.
+      if (scene.software && current.current.adaptive && current.current.highQuality &&
+          performance.now() - submittedAt > 250 && !workbenchHidden()) {
+        requestedLow = true;
+        current.current.onAutoQuality();
+        scene.setReduced(true);
+      }
       drawingEnabled = true;
       if (!applied?.transition || applied.transition.kind === 'idle') scene.triggerEntrance();
       noteActivity();
@@ -393,7 +403,10 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       }
       if (entranceChanged) scene.triggerEntrance();
       if (phaseChanged) scene.setProjectTransition(phase);
-      if (qualityChanged || !next.paused) requestDraw();
+      const changed = qualityChanged || projectDataChanged || selectionChanged || hoverChanged || inspectChanged ||
+        entranceChanged || phaseChanged || applied?.layout !== next.layout || applied?.zoom !== next.zoom ||
+        applied?.resetView !== next.resetView || applied?.paused !== next.paused;
+      if (qualityChanged || (changed && !next.paused)) requestDraw();
       applied = {
         layout: next.layout,
         projects: next.projects,
@@ -403,6 +416,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
         zoom: next.zoom,
         resetView: next.resetView,
         motionDisabled: next.motionDisabled,
+        paused: next.paused,
         entranceSignal: next.entranceSignal,
         transition: next.transition,
       };
@@ -446,7 +460,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
       canvas.removeEventListener('pointermove', noteActivity);
       media.removeEventListener('change', changeMotion);
       window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', changeVisibility);
+      stopVisibility();
       synchronize.current = undefined;
       scene.onInvalidate = undefined;
       scene.onProjectSelect = undefined;
@@ -474,7 +488,7 @@ export default function ArchiveCanvas(props: ArchiveCanvasProps) {
     canvas.addEventListener('pointermove', noteActivity, { passive: true });
     media.addEventListener('change', changeMotion);
     window.addEventListener('resize', resize, { passive: true });
-    document.addEventListener('visibilitychange', changeVisibility);
+    const stopVisibility = observeVisibility(changeVisibility);
     scene.onInvalidate = requestDraw;
     scene.onProjectSelect = id => current.current.onSelect(id);
     scene.onProjectOpen = id => current.current.onOpen(id);

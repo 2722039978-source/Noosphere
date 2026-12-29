@@ -9,11 +9,17 @@ const identityEventsCompiled = ts.transpileModule(identityEventsSource, { compil
 const identityEventsURL = `data:text/javascript;base64,${Buffer.from(identityEventsCompiled).toString('base64')}`;
 const source = await readFile(new URL('../src/lib/model-engineering-client.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+  .replace(/from ['"]\.\/language\.ts['"]/g, `from ${JSON.stringify(new URL('../src/lib/language.ts', import.meta.url).href)}`)
   .replace(/^import .*? from ['"]\.\/api['"];?$/m, 'const api = globalThis.__modelEngineeringApi; const invoke = globalThis.__modelEngineeringInvoke;')
   .replace(/^import .*? from ['"]\.\/task-client['"];?$/m, 'const waitForWorkspaceRun = globalThis.__modelEngineeringObserver;')
   .replace(/from ['"]\.\/model-identity-events['"]/g, `from ${JSON.stringify(identityEventsURL)}`);
 const calls = [];
-globalThis.__modelEngineeringInvoke = async (command, args) => { calls.push({ command, args }); return { release_id: 'release-a', run_id: 'run-a', status: 'queued' }; };
+let listResponse;
+globalThis.__modelEngineeringInvoke = async (command, args) => {
+  if (args.request.operation.startsWith('list_')) return listResponse;
+  calls.push({ command, args });
+  return { release_id: 'release-a', run_id: 'run-a', status: 'queued' };
+};
 globalThis.__modelEngineeringApi = { getWorkspaceRun: async () => ({ id: 'run-a', status: 'completed' }) };
 globalThis.__modelEngineeringObserver = async (id, getRun) => getRun(id);
 const { modelEngineering, waitForModelEngineeringRun, asModelEngineeringError } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
@@ -37,6 +43,25 @@ test('structured backend gate error remains accessible to UI', () => {
   assert.equal(error.details.current_revision, 8);
   assert.equal(error.details.gates[0].status, 'insufficient');
   assert.equal(asModelEngineeringError({ message: 'old' }).message, 'old');
+});
+
+test('invalid list responses fail before rendering while empty and paginated lists stay valid', async () => {
+  const operations = {
+    list_models: 'models', list_profiles: 'profiles', list_datasets: 'datasets',
+    list_evaluations: 'evaluations', list_policies: 'policies', list_releases: 'releases',
+    list_live_canaries: 'releases', list_live_canary_requests: 'requests',
+  };
+  for (const [operation, key] of Object.entries(operations)) {
+    const request = { operation };
+    for (const value of [undefined, null, {}, { [key]: {} }, { [key]: [null] }]) {
+      listResponse = value;
+      await assert.rejects(() => modelEngineering(request), /列表不完整/);
+    }
+    for (const rows of [[], [{ id: 'first' }]]) {
+      listResponse = { [key]: rows, next_cursor: 'next' };
+      assert.strictEqual(await modelEngineering(request), listResponse);
+    }
+  }
 });
 
 test('model engineering observer delegates to existing durable task observer', async () => {

@@ -28,7 +28,7 @@ export function replaceComposerToken(text: string, token: ComposerToken, replace
 }
 
 export function readRememberCommand(text: string): string | undefined {
-  return /^\s*\/记住(?:\s+|[：:]\s*|$)([\s\S]*)$/u.exec(text)?.[1].trim();
+  return /^\s*\/(?:记住|remember)(?:\s+|[：:]\s*|$)([\s\S]*)$/iu.exec(text)?.[1].trim();
 }
 
 

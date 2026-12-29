@@ -92,6 +92,10 @@ pub struct Capability {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_endpoint: Option<bool>,
     pub schema_version: u32,
     pub source: String,
     pub chat: Capability,
@@ -177,6 +181,15 @@ mod capability_transport_tests {
         let capability=json!({"supported":true,"available":true,"code":"ADAPTER_SUPPORTED","reason":"协议已接入，未验证具体模型","verification":"not_checked"});
         let input=json!({"models":[{"id":"local","name":"Local","provider":"ollama","base_url":"http://127.0.0.1:11434","model_name":"test","enabled":true,"is_default":false,"capabilities":{"schema_version":1,"source":"gateway-adapter-policy-v1","chat":capability,"agent_tools":capability,"native_evaluation":{"supported":false,"available":false,"code":"LOCAL_ENDPOINT_REQUIRED","reason":"需要本机核验","verification":"not_applicable"}}}],"count":1});
         let response:ModelsResponse=serde_json::from_value(input.clone()).unwrap();
+        for local in [true, false] {
+            let mut scoped = input.clone();
+            scoped["models"][0]["capabilities"]["local_endpoint"] = json!(local);
+            scoped["models"][0]["capabilities"]["fingerprint"] = json!("pinned");
+            let result: ModelsResponse = serde_json::from_value(scoped).unwrap();
+            let transported = serde_json::to_value(result).unwrap();
+            assert_eq!(transported["models"][0]["capabilities"]["local_endpoint"], local);
+            assert_eq!(transported["models"][0]["capabilities"]["fingerprint"], "pinned");
+        }
         let output=serde_json::to_value(response).unwrap();
         assert_eq!(output["models"][0]["capabilities"],input["models"][0]["capabilities"]);
         let mut legacy=input;legacy["models"][0].as_object_mut().unwrap().remove("capabilities");

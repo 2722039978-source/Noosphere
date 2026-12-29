@@ -26,9 +26,13 @@ async function addFixture(context) {
     const lines = ['// fixture', '', 'export function lookup() {', '  return 1;', '}'];
     let maximized = false;
     window.qa.win = [];
+    window.qa.health = 0;
+    window.qa.minimized = false;
     window.qa.sourceReads = [];
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === 'check_health') window.qa.health++;
       if (command.startsWith('plugin:window|')) {
+        if (command.endsWith('is_minimized')) return window.qa.minimized;
         window.qa.win.push(command);
         if (command.endsWith('toggle_maximize')) maximized = !maximized;
         if (command.endsWith('is_maximized')) return maximized;
@@ -123,6 +127,23 @@ async function screenshot(page, name, width) {
         await page.goto(base + '#/chat/sources');
         await page.getByRole('heading', { name: '资料', level: 1, exact: true }).waitFor();
         await assertDarkWindow(page, systemScheme);
+        // A minimized host may leave document.visibilityState at 'visible'.
+        await page.evaluate(() => {
+          window.qa.minimized = true;
+          window.dispatchEvent(new Event('blur'));
+        });
+        await page.waitForFunction(() => document.documentElement.hasAttribute('data-minimized'));
+        const previous = await page.evaluate(() => {
+          window.dispatchEvent(new Event('online'));
+          return window.qa.health;
+        });
+        await page.evaluate(() => {
+          window.qa.minimized = false;
+          window.dispatchEvent(new Event('focus'));
+        });
+        await page.waitForFunction(count => !document.documentElement.hasAttribute('data-minimized') && window.qa.health > count, previous);
+        assert.equal(await page.evaluate(() => window.qa.health), previous + 1);
+
         await page.getByRole('searchbox', { name: '搜索符号或文件', exact: true }).fill('lookup');
         await page.getByRole('button', { name: '搜索', exact: true }).click();
         const citation = page.getByRole('region', { name: '符号', exact: true })

@@ -133,3 +133,12 @@ test('low quality caps oversized drawing buffers even at native desktop scale', 
   const ratio = renderPixelRatio(3840, 2160, 1.5, false);
   assert.ok(3840 * 2160 * ratio * ratio <= 3_000_001);
 });
+
+test('only the low software buffer gets the smaller pixel budget', async () => {
+  const { renderPixelRatio } = await loadSource('../src/features/home/render-budget.ts');
+  const low = renderPixelRatio(1440, 930, 1, false, false, false, true);
+  assert.ok(Math.round(1440 * 930 * low ** 2) <= 720000);
+  assert.equal(renderPixelRatio(1440, 930, 1, true, false, false, true), 1);
+  assert.equal(renderPixelRatio(1440, 930, 1, false), 1);
+  assert.equal(renderPixelRatio(900, 600, 1, false, false, false, true), 1);
+});

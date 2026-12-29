@@ -1,3 +1,4 @@
+import { localizeLabels } from '../lib/language.ts';
 export const NOTEBOOK_ROUTES = {
   home: '/home',
   chat: '/chat',
@@ -16,7 +17,7 @@ export const NOTEBOOK_ROUTES = {
   settings: '/settings',
 } as const;
 
-export const MODEL_NAV_ITEMS = [
+export const MODEL_NAV_ITEMS = localizeLabels([
   { to: NOTEBOOK_ROUTES.localModels, label: '本地模型' },
   { to: NOTEBOOK_ROUTES.apiConnections, label: 'API 连接' },
   { to: NOTEBOOK_ROUTES.connectionCheck, label: '连接检查' },
@@ -24,7 +25,7 @@ export const MODEL_NAV_ITEMS = [
   { to: NOTEBOOK_ROUTES.reports, label: '评测报告' },
   { to: NOTEBOOK_ROUTES.releases, label: '发布' },
   { to: NOTEBOOK_ROUTES.runtimeStatus, label: '运行状态' },
-] as const;
+] as const);
 
 type Alias = readonly [from: string, to: string, preserveRecord?: true];
 

@@ -21,6 +21,7 @@ function DropdownMenuTrigger({
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  onEscapeKeyDown,
   container,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
@@ -31,6 +32,10 @@ function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
+        onEscapeKeyDown={event => {
+          if (event.isComposing || event.keyCode === 229) { event.preventDefault(); return; }
+          onEscapeKeyDown?.(event);
+        }}
         className={cn(
           "ns-frosted z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 overflow-x-hidden overflow-y-auto rounded-float border border-border-seam p-1 text-text-1 shadow-pop",
           className

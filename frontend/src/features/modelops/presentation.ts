@@ -1,6 +1,7 @@
+import { localizeLabels } from '../../lib/language.ts';
 import type { DecisionPreview, Release, ReleaseCommand } from '@/lib/model-engineering-types';
 export const STAGES = ['DRAFT','OFFLINE_EVAL','SHADOW','CANARY_5','CANARY_25','CANARY_50','PROMOTED'] as const;
-export const COMMAND_LABEL: Record<ReleaseCommand,string> = {start_offline:'开始离线验证',advance:'晋级下一阶段',pause:'暂停',resume:'恢复',reject:'拒绝候选',rollback:'回滚候选'};
+export const COMMAND_LABEL: Record<ReleaseCommand,string> = localizeLabels({start_offline:'开始离线验证',advance:'晋级下一阶段',pause:'暂停',resume:'恢复',reject:'拒绝候选',rollback:'回滚候选'});
 export interface Assignment { arm:'stable'|'candidate'; admitted_epoch:number; revoked_at?:string; session_key?:string; cohort_id?:string }
 export interface SimulationStage { state:string; admission_epoch:number; cohort_id:string; window_start_seconds:number; assignments:Assignment[]; replayed?:boolean; source?:string; offline_source?:string; report_id?:string; report_hash?:string; case_ids?:string[]; replay_count?:number; unique_cases?:number; real_inference_count?:number; candidate_user_outputs?:number; side_effects?:number }
 export interface SimulationView { version:string; authorization:string; clock_seconds:number; source?:string; offline_source?:string; stages:SimulationStage[]; alerts:string[]; events:unknown[]; task?:{run_id:string;status:string;generation:number} }
@@ -36,11 +37,11 @@ export function previewMatches(r:Pick<Release,'id'|'revision'|'mode'>,command:Re
  return !!p&&r.mode==='simulation'&&p.command===command&&p.value.release_id===r.id&&p.value.revision===r.revision&&p.value.decision.allowed&&!!p.value.evidence_hash&&p.value.evidence_hash===p.value.decision.evidence_hash;
 }
 
-const RELEASE_STATE_LABEL: Record<string, string> = {
+const RELEASE_STATE_LABEL: Record<string, string> = localizeLabels({
   DRAFT: '草稿', OFFLINE_EVAL: '离线验证', SHADOW: '影子演练', CANARY_5: '灰度 5%',
   CANARY_25: '灰度 25%', CANARY_50: '灰度 50%', PROMOTED: '已晋级',
   PAUSED: '已暂停', REJECTED: '已拒绝', ROLLED_BACK: '已回滚',
-};
+});
 
 export function releaseStateLabel(state: string) {
   return RELEASE_STATE_LABEL[state] ?? state;

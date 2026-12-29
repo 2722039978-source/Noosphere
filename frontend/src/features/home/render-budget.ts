@@ -47,8 +47,10 @@ export class FrameBudget {
     return slow;
   }
 }
-export function renderPixelRatio(width: number, height: number, dpr: number, high: boolean, inspecting = false, studio = false) {
-  const pixelBudget = high ? 5_000_000 : 3_000_000;
+export function renderPixelRatio(width: number, height: number, dpr: number, high: boolean, inspecting = false, studio = false, software = false) {
+  // Limit only the low-quality software surface. The DOM, project names,
+  // controls and explicit high-quality inspection keep native resolution.
+  const pixelBudget = high ? 5_000_000 : software ? 720_000 : 3_000_000;
   const pixels = Math.max(1, width * height);
   // MSAA smooths silhouettes, but misses subpixel glints *inside* the glass.
   // Auto keeps the array at native resolution. A deliberate high-quality

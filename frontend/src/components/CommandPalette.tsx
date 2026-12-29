@@ -1,3 +1,4 @@
+import { tr, localizeLabels } from '../lib/language.ts';
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search } from "lucide-react";
@@ -18,7 +19,7 @@ type Entry = {
   run: () => void;
   match?: string;
 };
-const modules = [
+const modules = localizeLabels([
   ["对话", "/chat"],
   ["模型", "/model-hub"],
   ["测评", "/model-lab"],
@@ -26,7 +27,7 @@ const modules = [
   ["记忆", "/nebula"],
   ["系统", "/devops"],
   ["设置", "/settings"],
-];
+]);
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -70,8 +71,8 @@ export function CommandPalette() {
       <button
         type="button"
         className="ns-rail-button"
-        aria-label="快捷命令"
-        title="快捷命令 · Ctrl / ⌘ + K"
+        aria-label={tr("快捷命令")}
+        title={tr("快捷命令 · Ctrl / ⌘ + K")}
         onClick={() => setOpen(true)}
       >
         <Search aria-hidden="true" />
@@ -105,13 +106,13 @@ function Commands({
       run: () => navigate(path),
     })),
     ...(ready && chatReady
-      ? [{ key: "new", label: "新建对话", group: "操作", run: newChat }]
+      ? [{ key: "new", label: tr("新建对话"), group: "操作", run: newChat }]
       : []),
     ...(ready
       ? [
           {
             key: "project",
-            label: "切换项目",
+            label: tr("切换项目"),
             group: "工作区",
             run: () => useUiStore.getState().setProjectPickerOpen(true),
           },
@@ -156,18 +157,18 @@ function Commands({
   }, [active]);
   return (
     <DialogContent className="ns-command-dialog">
-      <DialogTitle>快捷命令</DialogTitle>
+      <DialogTitle>{tr("快捷命令")}</DialogTitle>
       <DialogDescription>
-        切换模块、查找当前项目的历史会话或执行操作。
+        {tr("切换模块、查找当前项目的历史会话或执行操作。")}
       </DialogDescription>
       <input
-        aria-label="搜索命令和会话"
+        aria-label={tr("搜索命令和会话")}
         role="combobox"
         aria-autocomplete="list"
         aria-controls="ns-commands"
         aria-expanded="true"
         aria-activedescendant={active >= 0 ? "cmd-" + active : undefined}
-        placeholder="输入模块、会话或操作…"
+        placeholder={tr("输入模块、会话或操作…")}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -190,7 +191,7 @@ function Commands({
           }
         }}
       />
-      <div role="listbox" id="ns-commands" aria-label="命令结果">
+      <div role="listbox" id="ns-commands" aria-label={tr("命令结果")}>
         {entries.map((item, i) => (
           <button
             role="option"
@@ -205,7 +206,7 @@ function Commands({
           </button>
         ))}
       </div>
-      {!entries.length && <p role="status">没有匹配的命令或会话</p>}
+      {!entries.length && <p role="status">{tr("没有匹配的命令或会话")}</p>}
     </DialogContent>
   );
 }

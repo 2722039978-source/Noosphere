@@ -163,6 +163,7 @@ func inactive(m Memory, ws workspaces.Workspace) string {
 	}
 	return ""
 }
+
 // projectCount matches the archive badge, which includes inactive memories.
 // Only the full list needs to re-read source files and verify their hashes.
 func (s *Service) projectCount(wsID string) (map[string]any, error) {
@@ -370,6 +371,16 @@ func (s *Service) publish(ctx context.Context, ws workspaces.Workspace, items ma
 }
 
 func (s *Service) Context(ctx context.Context, wsID, query string, topK int) (ContextResult, error) {
+	return s.retrieve(ctx, wsID, query, topK, false, true, true)
+}
+
+// LocalContext is for explicit collaboration scopes. An embedding service is
+// a separate recipient, even when all selected chat models are local.
+func (s *Service) LocalContext(ctx context.Context, wsID, query string, topK int, memory, index bool) (ContextResult, error) {
+	return s.retrieve(ctx, wsID, query, topK, true, memory, index)
+}
+
+func (s *Service) retrieve(ctx context.Context, wsID, query string, topK int, local, memory, index bool) (ContextResult, error) {
 	result := ContextResult{WorkspaceID: wsID, Mode: "lexical", Citations: []Citation{}, Warnings: []string{}}
 	if s.eng == nil {
 		return result, fmt.Errorf("记忆引擎不可用")
@@ -379,7 +390,11 @@ func (s *Service) Context(ctx context.Context, wsID, query string, topK int) (Co
 		return result, err
 	}
 	result.ProjectID = ws.ProjectID
-	if _, ok := s.eng.Embedder().(*embed.MockEmbedder); !ok {
+	search := s.eng.SearchScopedContext
+	if local {
+		search = s.eng.SearchLexical
+	}
+	if _, ok := s.eng.Embedder().(*embed.MockEmbedder); !local && !ok {
 		result.Mode = "semantic"
 	}
 	if len(query) > 16000 {
@@ -419,36 +434,38 @@ func (s *Service) Context(ctx context.Context, wsID, query string, topK int) (Co
 		}
 	}
 	// Curated knowledge gets a small reserved share; inactive facts never become context.
-	hits, err := s.eng.SearchScopedContext(ctx, query, 60, prefix(wsID))
-	if err != nil {
-		return result, err
-	}
-	s.mu.Lock()
-	for _, hit := range hits {
-		raw, err := s.eng.Get(hit.Key)
+	if memory {
+		hits, err := search(ctx, query, 60, prefix(wsID))
 		if err != nil {
-			continue
+			return result, err
 		}
-		var m Memory
-		if json.Unmarshal(raw, &m) != nil || m.WorkspaceID != wsID {
-			continue
-		}
-		reason := inactive(m, ws)
-		if reason != "" {
-			if m.Status == "confirmed" {
-				warn("部分长期记忆已过期或来源变化，已排除。")
+		s.mu.Lock()
+		for _, hit := range hits {
+			raw, err := s.eng.Get(hit.Key)
+			if err != nil {
+				continue
 			}
-			continue
+			var m Memory
+			if json.Unmarshal(raw, &m) != nil || m.WorkspaceID != wsID {
+				continue
+			}
+			reason := inactive(m, ws)
+			if reason != "" {
+				if m.Status == "confirmed" {
+					warn("部分长期记忆已过期或来源变化，已排除。")
+				}
+				continue
+			}
+			add(Citation{Kind: "memory", Title: m.Category, Excerpt: m.Content, MemoryID: m.ID, Revision: m.Revision, File: m.Source.File, StartLine: m.Source.StartLine, EndLine: m.Source.EndLine, SourceHash: m.Source.SourceHash})
+			if len(result.Citations) >= min(3, topK) {
+				break
+			}
 		}
-		add(Citation{Kind: "memory", Title: m.Category, Excerpt: m.Content, MemoryID: m.ID, Revision: m.Revision, File: m.Source.File, StartLine: m.Source.StartLine, EndLine: m.Source.EndLine, SourceHash: m.Source.SourceHash})
-		if len(result.Citations) >= min(3, topK) {
-			break
-		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
-	if ws.ProjectID != "" {
+	if index && ws.ProjectID != "" {
 		s.addSourceTrace(ctx, ws, query, min(3, topK-len(result.Citations)), add, warn)
-		hits, err = s.eng.SearchScopedContext(ctx, query, 60, ws.ProjectID+":")
+		hits, err := search(ctx, query, 60, ws.ProjectID+":")
 		if err != nil {
 			return result, err
 		}

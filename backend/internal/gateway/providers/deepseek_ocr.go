@@ -72,6 +72,9 @@ func requestDeepSeekOCR(ctx context.Context, client *http.Client, endpoint, apiK
 
 	resp, err := sendChatRequest(client, req)
 	if err != nil {
+		if denied, ok := err.(*sendCheckError); ok {
+			return nil, denied
+		}
 		if cause := ctx.Err(); cause != nil {
 			return nil, fmt.Errorf("DeepSeek OCR 已取消或超时: %w", cause)
 		}

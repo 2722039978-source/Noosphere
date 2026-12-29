@@ -39,6 +39,8 @@ type CommandResult struct {
 	LogTruncated bool   `json:"log_truncated,omitempty"`
 }
 type Options struct {
+	Review                                                                  func(context.Context, ReviewSnapshot) (ReviewDecision, error)
+	SharedUsage                                                             func(toolMillis int64) (calls, tokens int, active int64)
 	OutputTokens                                                            int
 	InitialImageURLs                                                        []string
 	ResetToolHistoryOnSteer                                                 bool
@@ -63,6 +65,10 @@ type artifact struct {
 	Metadata   json.RawMessage
 }
 type checkpoint struct {
+	ReviewKey, ReviewAnswer, ReviewHold                     string
+	ReviewRound                                             int
+	CheckResults                                            map[string]string
+	InstructionSeq, ToolMillis                              int64
 	PendingPreview                                          string
 	ReviewEpoch                                             int
 	Refreshing                                              bool
@@ -141,6 +147,10 @@ func Execute(ctx context.Context, goal string, model ModelCall, draft contract.W
 		e.OriginalGoal = goal
 	}
 	e.goal = e.OriginalGoal
+	if e.o.Review != nil {
+		// Collaboration rebuilds the authorized versioned handoff on resume.
+		e.goal, e.OriginalGoal = goal, goal
+	}
 	// A previous process might have exited while its model or host request
 	// was outstanding. Charge at most that individual request's reserved time.
 	if e.StartedAtMS > 0 {
@@ -206,6 +216,7 @@ func (e *engine) controls() error {
 		e.Cursor = c.Seq
 		switch c.Action {
 		case "steer":
+			e.InstructionSeq = c.Seq
 			e.clearToolApproval()
 			if strings.TrimSpace(c.Value) == "" {
 				continue
@@ -223,6 +234,27 @@ func (e *engine) controls() error {
 			e.Declined = false
 			e.Recent = nil
 			e.RefreshCount, e.MissingAttempts = 0, 0
+		case "rebind":
+			if e.o.Review == nil {
+				continue
+			}
+			e.ApprovedDigest, e.WaitingDigest, e.ReviewKey, e.ReviewAnswer, e.ReviewHold = "", "", "", "", ""
+			e.ReviewEpoch++
+			e.clearToolApproval()
+			var selected struct{ Index int }
+			if json.Unmarshal([]byte(c.Value), &selected) != nil {
+				return errors.New("角色变更无效")
+			}
+			if selected.Index != 0 {
+				// Never replay another connection's private reasoning or a
+				// pending batch on a replacement executor.
+				e.skipBatch()
+				e.summarizeHistory(e.History, 3000)
+				e.Batch, e.History, e.Next = nil, nil, 0
+				e.Answer, e.PendingPreview = "", ""
+				e.NeedsInspection = true
+				e.add(providers.ToolMessage{Role: "user", Content: "角色已重新确认。先检查现有草稿和日志，保留已完成的工作，避免重复执行。"})
+			}
 		case "mode":
 			e.clearToolApproval()
 			if c.Value == "auto" || c.Value == "review" {
@@ -379,6 +411,13 @@ func (e *engine) run() (any, error) {
 			if check := e.check(); check != nil {
 				return nil, check
 			}
+			var waiting *WaitError
+			if errors.As(err, &waiting) {
+				return nil, e.wait(waiting.Status, waiting.Reason, e.usage())
+			}
+			if errors.Is(err, ErrControlsPending) {
+				continue
+			}
 			reason := strings.ToLower(err.Error())
 			if e.ContextBackoff < 2 && (strings.Contains(reason, "context_length_exceeded") || strings.Contains(reason, "context window") || strings.Contains(reason, "context length") || strings.Contains(reason, "model request exceeds")) {
 				e.ContextBackoff++
@@ -432,11 +471,19 @@ func (e *engine) run() (any, error) {
 }
 
 func (e *engine) timeout(perCall time.Duration) time.Duration {
-	remaining := time.Duration(int64(e.o.MaxActiveSeconds)*int64(e.BudgetUnits)*1000-e.ActiveMillis) * time.Millisecond
+	active := e.ActiveMillis
+	if e.o.SharedUsage != nil {
+		_, _, active = e.o.SharedUsage(e.ToolMillis)
+	}
+	remaining := time.Duration(int64(e.o.MaxActiveSeconds)*int64(e.BudgetUnits)*1000-active) * time.Millisecond
 	return min(perCall, max(remaining, time.Millisecond))
 }
 func (e *engine) exhausted(tool bool) bool {
-	if e.ActiveMillis >= int64(e.o.MaxActiveSeconds)*int64(e.BudgetUnits)*1000 {
+	active := e.ActiveMillis
+	if e.o.SharedUsage != nil {
+		_, _, active = e.o.SharedUsage(e.ToolMillis)
+	}
+	if active >= int64(e.o.MaxActiveSeconds)*int64(e.BudgetUnits)*1000 {
 		return true
 	}
 	if tool {
@@ -445,6 +492,10 @@ func (e *engine) exhausted(tool bool) bool {
 	return e.ModelCalls >= e.o.MaxModelCalls*e.BudgetUnits || e.TokensIn+e.TokensOut >= e.o.MaxTokens*e.BudgetUnits
 }
 func (e *engine) usage() map[string]any {
+	if e.o.SharedUsage != nil {
+		calls, tokens, active := e.o.SharedUsage(e.ToolMillis)
+		return map[string]any{"collaboration": true, "model_calls": calls, "tokens": tokens, "active_ms": active, "tool_calls": e.ToolCalls}
+	}
 	return map[string]any{"model_calls": e.ModelCalls, "tool_calls": e.ToolCalls, "tokens_in": e.TokensIn, "tokens_out": e.TokensOut, "active_ms": e.ActiveMillis}
 }
 
@@ -454,7 +505,12 @@ func (e *engine) tool() error {
 	protected := e.protected(call.Function.Name)
 	var scope string
 	var prepErr error
-	if protected != nil && !e.NeedsInspection {
+	var cached any
+	var reused bool
+	if protected != nil && protected.Reuse != nil && !e.NeedsInspection {
+		cached, reused = protected.Reuse(e.ctx, json.RawMessage(call.Function.Arguments))
+	}
+	if protected != nil && !e.NeedsInspection && !reused {
 		scope, prepErr = e.authorizeTool(call, protected)
 		var pending *WaitError
 		if errors.As(prepErr, &pending) {
@@ -492,7 +548,10 @@ func (e *engine) tool() error {
 	} else if e.NeedsInspection && !inspectionTool(call.Function.Name) {
 		err = errors.New("上次执行的结果未知，请先查询草稿、日志或相关服务状态")
 	} else {
-		if protected != nil {
+		if reused {
+			out = cached
+			event["reused"] = true
+		} else if protected != nil {
 			err = prepErr
 			if err == nil {
 				out, err = protected.Execute(ctx, json.RawMessage(call.Function.Arguments), scope)
@@ -509,7 +568,9 @@ func (e *engine) tool() error {
 		}
 	}
 	cancel()
-	e.ActiveMillis += time.Since(start).Milliseconds()
+	elapsed := time.Since(start).Milliseconds()
+	e.ActiveMillis += elapsed
+	e.ToolMillis += elapsed
 	e.StartedAtMS, e.StartedLimitMS = 0, 0
 	if check := e.check(); check != nil {
 		return check
@@ -548,6 +609,12 @@ func (e *engine) tool() error {
 			e.Checked = map[string]string{}
 		}
 		e.Checked[key] = safeText(call.Function.Name+" "+call.Function.Arguments, 1000)
+		if e.o.Review != nil {
+			if e.CheckResults == nil {
+				e.CheckResults = map[string]string{}
+			}
+			e.CheckResults[key] = safeText(progress, 1200)
+		}
 		delete(e.Recheck, key)
 		failure := ""
 		if err != nil {
@@ -575,6 +642,9 @@ func (e *engine) tool() error {
 	}
 	event["ok"] = event["error"] == nil
 	event["observation"] = safeText(content, 6500)
+	if e.o.Review != nil && call.Function.Name == "deepseek_ocr" {
+		event["observation"] = "识别结果保存在任务资料中"
+	}
 	finalMessage := "完成 " + call.Function.Name
 	if policy.Decision == deny {
 		finalMessage = startMessage

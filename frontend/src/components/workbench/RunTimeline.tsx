@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, Flag, ListTree, PackageCheck, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -52,8 +53,8 @@ function StepSummary({ step }: { step: RunTimelineStep }) {
   return <>
     <span className="min-w-0 flex-[1_1_10rem] wrap-anywhere text-ui">{step.label}</span>
     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-      {step.status && <Badge className="rounded-pill" variant={step.status === '失败' ? 'err'
-        : step.status === '运行中' ? 'warn' : step.status === '已完成' ? 'info' : 'outline'}>{step.status}</Badge>}
+      {step.status && <Badge className="rounded-pill" variant={step.status === tr("失败") ? 'err'
+        : step.status === tr("运行中") ? 'warn' : step.status === tr("已完成") ? 'info' : 'outline'}>{step.status}</Badge>}
       {step.duration !== undefined && <span className="shrink-0 font-mono text-meta text-text-3">{step.duration} ms</span>}
       <StepWhen value={step.time} />
     </span>
@@ -86,17 +87,22 @@ export function RunTimeline({ run, events, goal, approvals, progressAction, resu
 }) {
   const active = isRunActive(run);
   const steps = useMemo(() => runTimelineSteps(events, run.result, active), [events, run.result, active]);
-  return <section aria-label="任务时间线" className="ml-3 grid gap-5 border-l border-border-strong pl-6 sm:pl-8">
-    <TimelineSection title="目标" icon={Flag} tone="info">
-      {goal ? <p className="text-answer whitespace-pre-wrap wrap-anywhere">{goal}</p> : <p className="text-ui text-text-3">这条任务未保存目标。</p>}
+  const collaborative = !!(run.collaboration_mode || run.collaboration);
+  const resultSection = <TimelineSection title={tr("结果")} icon={PackageCheck} tone={active ? 'outline' : runTone(run.status)}>{result}</TimelineSection>;
+  const process = <>
+    {steps.length ? <ol aria-label={tr("执行步骤")} className="ns-well min-w-0 divide-y divide-border-soft rounded-control border border-border-seam">
+      {steps.map(step => <li key={step.key}><StepRow step={step} /></li>)}
+    </ol> : <p className="text-ui text-text-3">{active ? tr("等待执行步骤。") : tr("这条任务未保存执行步骤。")}</p>}
+    {progressAction}
+  </>;
+  return <section aria-label={tr("任务时间线")} className="ml-3 grid gap-5 border-l border-border-strong pl-6 sm:pl-8">
+    <TimelineSection title={tr("目标")} icon={Flag} tone="info">
+      {goal ? <p className="text-answer whitespace-pre-wrap wrap-anywhere">{goal}</p> : <p className="text-ui text-text-3">{tr("这条任务未保存目标。")}</p>}
     </TimelineSection>
-    <TimelineSection title="步骤" icon={ListTree} tone={runTone(run.status)}>
-      {steps.length ? <ol aria-label="执行步骤" className="ns-well min-w-0 divide-y divide-border-soft rounded-control border border-border-seam">
-        {steps.map(step => <li key={step.key}><StepRow step={step} /></li>)}
-      </ol> : <p className="text-ui text-text-3">{active ? '等待执行步骤。' : '这条任务未保存执行步骤。'}</p>}
-      {progressAction}
-    </TimelineSection>
-    {approvals && <TimelineSection title="执行控制" icon={ShieldCheck} tone={run.status === 'waiting_approval' ? 'err' : 'outline'}>{approvals}</TimelineSection>}
-    <TimelineSection title="结果" icon={PackageCheck} tone={active ? 'outline' : runTone(run.status)}>{result}</TimelineSection>
+    {collaborative && !active && resultSection}
+    {!collaborative && <TimelineSection title={tr("步骤")} icon={ListTree} tone={runTone(run.status)}>{process}</TimelineSection>}
+    {approvals && <TimelineSection title={tr("执行控制")} icon={ShieldCheck} tone={run.status === 'waiting_approval' ? 'err' : 'outline'}>{approvals}</TimelineSection>}
+    {collaborative && <details className="text-label text-text-2"><summary className="cursor-pointer">{tr("查看全部事件 ·")} {events.length}</summary>{process}</details>}
+    {(!collaborative || active) && resultSection}
   </section>;
 }

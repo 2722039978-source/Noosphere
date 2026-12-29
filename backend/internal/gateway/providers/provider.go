@@ -53,12 +53,17 @@ type ChatResponse struct {
 	Model              string
 	TokensIn           int
 	TokensOut          int
+	UsageKnown         bool
 	TemperatureOmitted bool
 }
 
 // StreamChunk carries a delta, or one terminal result. Content on Done is the
 // complete authoritative answer. A closed channel without Done is an interruption.
 type StreamChunk struct {
+	Model              string
+	TokensIn           int
+	TokensOut          int
+	UsageKnown         bool
 	ReasoningContent   string
 	Token              string
 	Done               bool

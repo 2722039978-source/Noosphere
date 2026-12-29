@@ -12,15 +12,15 @@ const phone = { width: 390, height: 844 };
 const canvasSelector = '[data-project-wall] [data-loaded="true"] canvas';
 
 function addFixture(context, options = {}) {
-  return context.addInitScript(async ({ empty, blockWebGL, graphics, preserveCanvas, summary }) => {
+  return context.addInitScript(async ({ empty, blockWebGL, graphics, preserveCanvas, summary, benchmark }) => {
     if (!/^https?:$/.test(location.protocol)) return;
     if (!window.qa || !window.__TAURI_INTERNALS__) {
       await new Promise(resolve => window.addEventListener('noosphere-qa-fixture-ready', resolve, { once: true }));
     }
     // Headless SwiftShader can idle its compositor without delivering another display RAF.
     // Keep frame requests asynchronous while letting the fixture observe the real renderer.
-    window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
-    window.cancelAnimationFrame = clearTimeout;
+    if (!benchmark) window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
+    if (!benchmark) window.cancelAnimationFrame = clearTimeout;
     const createdAt = '2026-12-09T18:00:00Z';
     const first = { id: 'local', name: '文档索引', project_path: 'D:/团队项目/文档索引',
       project_id: 'archive-codelens', default_model_id: '', created_at: createdAt, updated_at: createdAt };
@@ -67,6 +67,12 @@ function addFixture(context, options = {}) {
           return { ...payload.selection, bound: true, model_id: model.id };
         case 'list_workspace_runs':
           window.qaArchive.approvalCalls.push([command, payload.workspaceId]);
+          if (benchmark) {
+            const ws = window.qa.workspaces.find(item => item.id === payload.workspaceId);
+            const runs = Array.from({ length: 40 }, (_, i) => ({ ...pendingRun, id: ws.id + '-' + i,
+              workspace_id: ws.id, project: { path: ws.project_path } }));
+            return { runs, pending_approvals: { [runs[0].id]: { [ws.project_path]: 1 } } };
+          }
           if (summary) {
             const runs = payload.workspaceId === first.id ? [
               pendingRun, { ...pendingRun, id: 'v2', status: 'waiting_approval' },
@@ -153,6 +159,9 @@ function addFixture(context, options = {}) {
         const draw = prototype[method];
         prototype[method] = function (...args) {
           const qa = window.qaArchive;
+          if (qa.frames && performance.now() - qa.lastDraw > 25) {
+            qa.frames.push([Math.round(performance.now() - qa.measureStart), document.querySelector('[data-loaded="true"]')?.dataset.static]);
+          }
           qa.draws++;
           qa.lastDraw = performance.now();
           return draw.apply(this, args);
@@ -335,7 +344,7 @@ async function check(browser, name, run, options = {}) {
   const context = await createContext(browser, viewport, true, reducedMotion, 'windows');
   try {
     await addFixture(context, fixture);
-    if (!lightweightRenderer && !fixture.blockWebGL && !fixture.preserveCanvas && process.env.QA_ARCHIVE_GPU !== 'native') {
+    if (!fixture.benchmark && !lightweightRenderer && !fixture.blockWebGL && !fixture.preserveCanvas && process.env.QA_ARCHIVE_GPU !== 'native') {
       // Keep the actual CSS layout and scene while reducing software framebuffer work.
       await context.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { value: 0.4 }));
     }
@@ -355,6 +364,37 @@ async function check(browser, name, run, options = {}) {
     args: process.env.QA_ARCHIVE_GPU === 'native' ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
   try {
+    if (process.env.QA_ARCHIVE_BENCHMARK) {
+      const samples = [];
+      for (let round = 0; round < 3; round++) {
+        await check(browser, 'archive idle 3 × 40, wake and enter', async page => {
+          await home(page);
+          await waitForRealCanvas(page);
+          await page.waitForFunction(() => document.querySelectorAll('[data-project-row][data-project-signal="approval"]').length === 3);
+          await page.waitForFunction(() => document.querySelector('[data-project-wall][data-state="ready"]'));
+          await page.mouse.move(1050, 410);
+          await page.evaluate(() => { qaArchive.measureStart = performance.now(); qaArchive.frames = []; });
+          await page.waitForTimeout(4200);
+          const idle = await page.evaluate(() => qaArchive.draws);
+          await page.waitForTimeout(4000);
+          const result = await page.evaluate(n => ({
+            draws: qaArchive.draws - n, frames: qaArchive.frames, calls: qaArchive.approvalCalls,
+            approvals: document.querySelectorAll('[data-project-row][data-project-signal="approval"]').length,
+          }), idle);
+          console.log(JSON.stringify(result));
+          samples.push(result.draws);
+          assert.equal(result.approvals, 3);
+          assert.equal(result.calls.some(([cmd]) => cmd === 'list_agent_actions'), false);
+          await page.mouse.move(1100, 420);
+          await page.waitForFunction(n => qaArchive.draws > n, idle, { polling: 50 });
+          await project(page, 'local').press('ArrowDown');
+          await project(page, 'catalog').press('Enter');
+          await page.waitForURL(base + '#/chat');
+        }, { graphics: 'auto', benchmark: true, summary: true });
+      }
+      assert.deepEqual(samples, [0, 0, 0]);
+      return;
+    }
     await check(browser, 'keyboard can enter a project while the lazy canvas request is held', async page => {
       await page.clock.install();
       let unblock;

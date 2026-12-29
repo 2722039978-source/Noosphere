@@ -1,10 +1,11 @@
+import { tr, localizeLabels } from '../lib/language.ts';
 import type { RunEvent } from '@/lib/api';
 
-const policyStyles = {
+const policyStyles = localizeLabels({
   allow: { label: '允许', color: 'text-ok' },
   ask: { label: '需审批', color: 'text-warn' },
   deny: { label: '拒绝', color: 'text-err' },
-};
+});
 
 function policyFor(data: unknown) {
   if (!data || typeof data !== 'object' || !('policy' in data)) return;
@@ -19,7 +20,7 @@ function policyFor(data: unknown) {
 export function AgentRunTimeline({ events }: { events: RunEvent[] }) {
   const timestamps = events.map(e => Date.parse(e.created_at)).filter(Number.isFinite);
   const span = timestamps.length > 1 ? Math.max(0, timestamps[timestamps.length - 1] - timestamps[0]) / 1000 : null;
-  return <details className="ns-chat-fold" open><summary>执行时间线{span !== null && <small>{span.toFixed(1)} 秒</small>}</summary><ol aria-label="执行时间线" className="grid gap-1 py-2 text-xs text-text-2">
+  return <details className="ns-chat-fold" open><summary>{tr("执行时间线")}{span !== null && <small>{span.toFixed(1)} {tr("秒")}</small>}</summary><ol aria-label={tr("执行时间线")} className="grid gap-1 py-2 text-xs text-text-2">
     {events.filter(event => event.message).map(event => {
       const policy = policyFor(event.data);
       return <li key={event.seq}>

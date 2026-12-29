@@ -1,3 +1,4 @@
+import { tr } from '../../../lib/language.ts';
 import * as THREE from 'three';
 import { atoms, bonds, ring } from './instrument.json';
 import { ARCHIVE_VISIBLE_PROJECTS, middleElide, type ProjectArchiveCard } from './project-archive';
@@ -106,7 +107,7 @@ export class ProjectLabel {
       return;
     }
     const counts = [card.threadCount, card.taskCount, card.memoryCount];
-    ['对话', '任务', '记忆'].forEach((name, i) => {
+    [tr("对话"), tr("任务"), tr("记忆")].forEach((name, i) => {
       const x = i * 268 + 52;
       reverse.font = '500 42px MiSans, sans-serif';
       reverse.fillText(name, x, 1023);

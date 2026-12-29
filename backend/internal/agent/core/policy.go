@@ -105,6 +105,9 @@ func (e *engine) publicationPolicy(changes []contract.Change) policyResult {
 // Prepare describes the specific effect, including any live precondition. Execute receives the
 // exact approved description and must recheck that precondition at the point of use.
 type ProtectedTool struct {
+	// Reuse resolves an already authorized, version-bound result locally.
+	// It must never perform the protected operation itself.
+	Reuse      func(context.Context, json.RawMessage) (any, bool)
 	Definition providers.ToolDefinition
 	Prepare    func(context.Context, json.RawMessage) (string, error)
 	Execute    func(context.Context, json.RawMessage, string) (any, error)

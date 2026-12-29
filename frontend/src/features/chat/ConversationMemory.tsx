@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -79,7 +80,7 @@ function MemoryCandidate({ workspaceId, projectPath, sessionId, messageId, candi
   const save = async () => {
     if (savingRef.current) return;
     if (!currentScope({ workspaceId, projectPath, sessionId })) {
-      setError('当前工作区或对话已变化，请重新确认。');
+      setError(tr("当前工作区或对话已变化，请重新确认。"));
       return;
     }
     savingRef.current = true;
@@ -95,10 +96,10 @@ function MemoryCandidate({ workspaceId, projectPath, sessionId, messageId, candi
       });
       if (saved.workspace_id !== workspaceId || (saved.source.project_path ?? '') !== projectPath
         || saved.source.session_id !== sessionId || saved.source.message_id !== messageId) {
-        throw new Error('保存响应与工作区不匹配，请在记忆中查看。');
+        throw new Error(tr("保存响应与工作区不匹配，请在记忆中查看。"));
       }
       setNotice(saved.status === 'confirmed' && saved.content === candidate.content
-        ? '已保存到工作区记忆。' : '这条来源已有记忆，可在记忆区查看。');
+        ? tr("已保存到工作区记忆。") : tr("这条来源已有记忆，可在记忆区查看。"));
     } catch (error) {
       setError(errMessage(error));
     } finally {
@@ -160,7 +161,7 @@ function MemoryRevision({ workspaceId, projectPath, sessionId, modelId, request,
   async function rewrite() {
     if (inFlight.current || !target || !instruction.trim()) return;
     if (!currentScope({ workspaceId, projectPath, sessionId })) {
-      setError('当前工作区或对话已变化，请重新打开改写。');
+      setError(tr("当前工作区或对话已变化，请重新打开改写。"));
       return;
     }
     const currentVersion = version.current;
@@ -176,7 +177,7 @@ function MemoryRevision({ workspaceId, projectPath, sessionId, modelId, request,
       if (version.current !== currentVersion) return;
       if (result.before.workspace_id !== workspaceId || result.before.id !== target.id
         || result.before.revision !== target.revision || (result.before.source.project_path ?? '') !== projectPath
-        || !result.after?.trim()) throw new Error('记忆版本已变化，请重新读取。');
+        || !result.after?.trim()) throw new Error(tr("记忆版本已变化，请重新读取。"));
       setProposal(result);
     } catch (error) {
       if (version.current === currentVersion) setError(errMessage(error));
@@ -189,7 +190,7 @@ function MemoryRevision({ workspaceId, projectPath, sessionId, modelId, request,
   async function confirm() {
     if (inFlight.current || !proposal || proposal.before.content === proposal.after) return;
     if (!currentScope({ workspaceId, projectPath, sessionId })) {
-      setError('当前工作区或对话已变化，请重新打开改写。');
+      setError(tr("当前工作区或对话已变化，请重新打开改写。"));
       return;
     }
     const currentVersion = version.current;
@@ -212,42 +213,42 @@ function MemoryRevision({ workspaceId, projectPath, sessionId, modelId, request,
   }
 
   const change = proposal && memoryChange(proposal.before.content, proposal.after);
-  return <article ref={editor} tabIndex={-1} className="ns-conversation-memory" aria-label="改写工作区记忆" aria-busy={loading || !!busy}>
+  return <article ref={editor} tabIndex={-1} className="ns-conversation-memory" aria-label={tr("改写工作区记忆")} aria-busy={loading || !!busy}>
     <header className="ns-conversation-memory-heading">
-      <h3>改写记忆</h3>
-      {onClose && <Button variant="ghost" size="icon-sm" aria-label="关闭记忆改写" className="ml-auto" onClick={onClose} disabled={busy === 'save'}><X aria-hidden="true" /></Button>}
+      <h3>{tr("改写记忆")}</h3>
+      {onClose && <Button variant="ghost" size="icon-sm" aria-label={tr("关闭记忆改写")} className="ml-auto" onClick={onClose} disabled={busy === 'save'}><X aria-hidden="true" /></Button>}
     </header>
-    {saved ? <p role="status" className="ns-conversation-memory-hint">记忆已更新。</p> : <>
-      {loading && <p role="status" className="ns-conversation-memory-hint">正在读取记忆…</p>}
-      {!loading && !error && items.length === 0 && <p className="ns-conversation-memory-hint">当前工作区还没有可改写的记忆。<Link to="/chat/memory" className="underline underline-offset-4">查看记忆</Link></p>}
+    {saved ? <p role="status" className="ns-conversation-memory-hint">{tr("记忆已更新。")}</p> : <>
+      {loading && <p role="status" className="ns-conversation-memory-hint">{tr("正在读取记忆…")}</p>}
+      {!loading && !error && items.length === 0 && <p className="ns-conversation-memory-hint">{tr("当前工作区还没有可改写的记忆。")}<Link to="/chat/memory" className="underline underline-offset-4">{tr("查看记忆")}</Link></p>}
       {items.length > 0 && <>
-        <label className="ns-memory-revision-field">要改写的记忆
+        <label className="ns-memory-revision-field">{tr("要改写的记忆")}
           <select value={target?.id ?? ''} disabled={!!busy || loading} onChange={event => { setTargetId(event.target.value); setProposal(null); setError(''); }}>
-            {!target && <option value="" disabled>选择一条记忆</option>}
+            {!target && <option value="" disabled>{tr("选择一条记忆")}</option>}
             {items.map(item => <option key={item.id} value={item.id}>{item.content.replace(/\s+/g, ' ').slice(0, 96)}</option>)}
           </select>
         </label>
-        <label className="ns-memory-revision-field">修改要求
+        <label className="ns-memory-revision-field">{tr("修改要求")}
           <textarea rows={2} maxLength={1000} value={instruction} disabled={!!busy || loading}
-            placeholder="例如把时区约定改为北京时间"
+            placeholder={tr("例如把时区约定改为北京时间")}
             onChange={event => { setInstruction(event.target.value); setProposal(null); setError(''); }} />
         </label>
-        {change && <div className="ns-memory-diff" aria-label="记忆改写对比">
-          <div><h4>现在的记忆</h4><p>{change.prefix}{change.before && <del>{change.before}</del>}{change.suffix}</p></div>
-          <div><h4>模型建议</h4><p>{change.prefix}{change.after && <ins>{change.after}</ins>}{change.suffix}</p></div>
+        {change && <div className="ns-memory-diff" aria-label={tr("记忆改写对比")}>
+          <div><h4>{tr("现在的记忆")}</h4><p>{change.prefix}{change.before && <del>{change.before}</del>}{change.suffix}</p></div>
+          <div><h4>{tr("模型建议")}</h4><p>{change.prefix}{change.after && <ins>{change.after}</ins>}{change.suffix}</p></div>
         </div>}
-        {proposal && proposal.before.content === proposal.after && <p role="status" className="ns-conversation-memory-hint">建议与原文一致。</p>}
-        {!proposal && <p className="ns-conversation-memory-hint">当前模型会收到选中的记忆和修改要求。</p>}
+        {proposal && proposal.before.content === proposal.after && <p role="status" className="ns-conversation-memory-hint">{tr("建议与原文一致。")}</p>}
+        {!proposal && <p className="ns-conversation-memory-hint">{tr("当前模型会收到选中的记忆和修改要求。")}</p>}
         <div className="ns-conversation-memory-actions">
           {change && (change.before || change.after)
-            ? <Button size="sm" onClick={() => void confirm()} disabled={!!busy}>{busy === 'save' ? '保存中…' : '确认更新'}</Button>
-            : <Button size="sm" onClick={() => void rewrite()} disabled={!!busy || loading || !target || !instruction.trim()}>{busy === 'rewrite' ? '正在改写…' : '让模型提出改写'}</Button>}
-          {proposal && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setProposal(null)}>放弃建议</Button>}
+            ? <Button size="sm" onClick={() => void confirm()} disabled={!!busy}>{busy === 'save' ? tr("保存中…") : tr("确认更新")}</Button>
+            : <Button size="sm" onClick={() => void rewrite()} disabled={!!busy || loading || !target || !instruction.trim()}>{busy === 'rewrite' ? tr("正在改写…") : tr("让模型提出改写")}</Button>}
+          {proposal && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setProposal(null)}>{tr("放弃建议")}</Button>}
         </div>
       </>}
       {error && <div className="ns-conversation-memory-actions">
         <p role="alert" className="ns-conversation-memory-error">{error}</p>
-        <Button size="sm" variant="ghost" disabled={!!busy || loading} onClick={() => void load()}>重新读取记忆</Button>
+        <Button size="sm" variant="ghost" disabled={!!busy || loading} onClick={() => void load()}>{tr("重新读取记忆")}</Button>
       </div>}
     </>}
   </article>;

@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { tr } from '../../lib/language.ts';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, FolderOpen, Paperclip, Plus, Square, X } from 'lucide-react';
+import { ArrowUp, FolderOpen, Paperclip, Plus, Square, Users, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,13 +22,18 @@ import { useUiStore } from '@/stores/ui-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { useChatAttachments } from './chat-attachments';
 import { attachmentMaxMiB } from './chat-backup';
-import { useChatStore } from './chat-store';
+import { selectSessionList, useChatStore } from './chat-store';
 import { findComposerToken, projectFileCandidate, readRememberCommand, replaceComposerToken, type ComposerToken } from './composer-tokens';
 import { workspaceRunQuery } from './workspace-run-query';
+import { CollaborationComposer } from './collaboration/CollaborationComposer';
+import { buildPlan, initialTeam, saveableTeam, type Draft, type PlanScope, type Team } from './collaboration/plan';
+import { collaborationHistory, recipientScope, sameRecipient, type MessageScope } from './collaboration/history';
+import type { RewriteTarget } from './collaboration/writing';
 
 interface Props {
   modelChoices: LocalModelChoice[];
   selectedModel?: ModelConfig;
+  configuredModels: ModelConfig[];
   deepSeekOCRAvailable: boolean;
   modelReadiness?: ModelReadiness;
   modelTelemetry?: ModelTelemetry;
@@ -38,6 +44,7 @@ interface Props {
   modelOpenRequest?: string;
   onModelRequestHandled?: () => void;
   initialAgentMode?: boolean;
+  initialCollaboration?: Team;
   taskContext?: string;
   taskModeRequest?: string;
   onTaskModeRequestHandled?: () => void;
@@ -53,6 +60,8 @@ interface Props {
 }
 
 export interface ChatSubmitOptions {
+  recipient?: MessageScope;
+  rewrite?: RewriteTarget;
   agentMode: boolean;
   reviewedActions?: boolean;
   authorization?: AgentAuthorization;
@@ -68,15 +77,16 @@ interface DraftSource {
   projectPath: string | undefined;
 }
 
-type Command = 'task' | 'remember' | 'index' | 'model';
+type Command = 'task' | 'collaboration' | 'remember' | 'index' | 'model';
 
 export function ChatInput({
-  modelChoices, selectedModel, deepSeekOCRAvailable, modelReadiness, modelTelemetry, attachmentSessionId = '', onModelChange,
+  modelChoices, selectedModel, configuredModels, deepSeekOCRAvailable, modelReadiness, modelTelemetry, attachmentSessionId = '', onModelChange,
   onConfigureModel, modelBusy, modelOpenRequest, onModelRequestHandled, initialAgentMode = false, taskContext, taskModeRequest, onTaskModeRequestHandled,
-  initialText = '', draftRequest, lifecycleState = 'idle', lifecycleLabel = '', streaming, busy, blocked, onSend, onStop,
+  initialText = '', initialCollaboration, draftRequest, lifecycleState = 'idle', lifecycleLabel = '', streaming, busy, blocked, onSend, onStop,
 }: Props) {
   const [text, setText] = useState(initialText);
   const [agentMode, setAgentMode] = useState(initialAgentMode);
+  const [team, setTeam] = useState<Draft | undefined>(() => initialCollaboration ? saveableTeam(initialCollaboration) : undefined);
   const [reviewedActions, setReviewedActions] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [remembering, setRemembering] = useState(false);
@@ -99,24 +109,31 @@ export function ChatInput({
   const indexScope = useRef<AbortController>();
   const queryClient = useQueryClient();
   const workspaceId = useWorkspaceStore(state => state.activeId);
-  const grant = useAgentWorkspaceGrant(workspaceId, agentMode, reviewedActions);
+  const grant = useAgentWorkspaceGrant(workspaceId, agentMode, reviewedActions, !!team);
   const needsGrant = agentMode && !!grant.binding && !grant.authorization;
   const workspace = useWorkspaceStore(state => state.workspaces.find(item => item.id === state.activeId));
   const workspaceReady = useWorkspaceStore(state => state.hydrated);
   const projectPath = workspace?.project_path;
+  const teamScope = useRef({ workspaceId, projectPath });
   const hasProject = workspaceReady && Boolean(projectPath?.trim());
   const artifact = useEvidenceDraft(state => state.artifact?.citation.workspace_id === workspaceId && state.artifact.projectPath === projectPath ? state.artifact : null);
   const attachmentDraft = useChatAttachments(workspaceId, attachmentSessionId, projectPath ?? '');
   const [reuseMessageId, setReuseMessageId] = useState<string>();
   const [ocrApprovedSelection, setOCRApprovedSelection] = useState('');
-  const previousFiles = useChatStore(state => {
-    const messages = state.sessions.find(session => session.id === attachmentSessionId && (session.workspaceId ?? 'local') === workspaceId)?.messages;
+  const messages = useChatStore(state => selectSessionList(state).find(session => session.id === attachmentSessionId && (session.workspaceId ?? 'local') === workspaceId)?.messages);
+  const previousFiles = useMemo(() => {
     if (!messages) return undefined;
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i];
-      if (message.role === 'user' && message.attachments?.length && message.sourceProjectPath === (projectPath ?? '')) return message;
+      if (message.role === 'user' && !message.evidenceSnapshotOnly && message.attachments?.length &&
+        sameRecipient(message.shareScope, recipientScope(selectedModel)) &&
+        !(message.shareScope?.localOnly && team && !team.localOnly) && message.sourceProjectPath === (projectPath ?? '')) return message;
     }
-  });
+  }, [messages, projectPath, selectedModel, team?.localOnly]);
+  const history = useMemo(() => team && messages ? collaborationHistory(messages, selectedModel, projectPath ?? '', team.localOnly) : '',
+    [messages, selectedModel, !!team, team?.localOnly, projectPath]);
+  const omittedHistory = useMemo(() => messages?.some(m => !sameRecipient(m.shareScope, recipientScope(selectedModel))),
+    [messages, selectedModel]);
   const reuse = previousFiles && previousFiles.id === reuseMessageId && !attachmentDraft.files.length;
   const agentSupport = agentCapability(selectedModel);
   const attachments = reuse ? previousFiles.attachments ?? [] : attachmentDraft.attachments;
@@ -125,34 +142,47 @@ export function ChatInput({
   const liveChoice = hasImages && selectedModel ? modelChoices.find(item => item.config?.id === selectedModel.id) : undefined;
   const ocrMaxBytes = 100 * 1024 * 1024;
   const ocrEligible = attachments.some(file => /\.(png|jpe?g|pdf|docx|pptx)$/i.test(file.name) && file.size <= ocrMaxBytes);
-  const ocrModeAvailable = !agentMode || !!grant.binding;
-  const ocrSelection = JSON.stringify([agentMode, grant.binding, attachments.map(file => file.id)]);
+  const ocrModeAvailable = team ? team.mode === 'code' && !team.localOnly && !!grant.binding : !agentMode || !!grant.binding;
+  const ocrSelection = JSON.stringify([agentMode, team?.mode, team?.localOnly, grant.binding, attachments.map(file => file.id)]);
   const ocrEnabled = ocrEligible && ocrModeAvailable && deepSeekOCRAvailable && ocrApprovedSelection === ocrSelection;
   const requiresOCR = attachments.some(file => file.ocr_required);
   const ocrWarning = attachments.some(file => file.ocr_required && file.size > ocrMaxBytes)
-    ? '需要 OCR 的附件每份最多 100 MiB。'
+    ? tr("需要 OCR 的附件每份最多 100 MiB。")
     : requiresOCR && !ocrEnabled
-      ? !ocrModeAvailable ? '识别这些文件需切回普通对话，或绑定并授权项目后再使用 Agent。'
-        : deepSeekOCRAvailable ? '所选文件需要 OCR，请勾选 DeepSeek 高清 OCR。' : '所选文件需要 OCR，请先配置官方 DeepSeek API 密钥。'
+      ? !ocrModeAvailable ? tr("识别这些文件需切回普通对话，或绑定并授权项目后再使用 Agent。")
+        : deepSeekOCRAvailable ? tr("所选文件需要 OCR，请勾选 DeepSeek 高清 OCR。") : tr("所选文件需要 OCR，请先配置官方 DeepSeek API 密钥。")
       : '';
-  const visionWarning = hasImages && !ocrEnabled ? imageInputBlocker(selectedModel, agentMode) ||
-    (liveChoice?.engine?.id === 'custom_llama' && liveChoice.model?.vision !== true ? '当前运行时尚未加载可用的视觉投影器。' : '') : '';
+  const visionWarning = !team && hasImages && !ocrEnabled ? imageInputBlocker(selectedModel, agentMode) ||
+    (liveChoice?.engine?.id === 'custom_llama' && liveChoice.model?.vision !== true ? tr("当前运行时尚未加载可用的视觉投影器。") : '') : '';
   const capabilityBlocked = chatCapabilityBlocker(selectedModel, agentMode) || ocrWarning || visionWarning;
   const capabilityReason = capabilityBlocked || (agentMode ? agentSupport.reason : '');
   const taskModeBlocked = streaming || !agentMode && (agentSupport.blocked || !selectedModel || selectedModel.enabled === false);
   const canAttach = !!attachmentSessionId && !streaming && !busy && !remembering;
   const remoteModel = selectedModel && !isLocalModel(selectedModel);
+  const sources = draftSources.filter(item => item.projectPath === projectPath && text.includes(item.marker)).map(item => item.location);
+  const scope: PlanScope = {
+    models: configuredModels, controller: selectedModel, text, files: attachments, sources, workspaceId,
+    projectBinding: workspace?.project_binding_id, indexId: workspace?.project_id, history, ocr: ocrEnabled, grant: grant.authorization,
+  };
+  const plan = team && buildPlan(scope, team);
+  const problem = !plan ? '' : grant.pending ? tr("正在核对协作服务…")
+    : grant.grantFailed ? tr("协作服务暂不可用。") : !grant.collaborationSupported ? tr("当前后端不支持多模型协作，请更新桌面服务。")
+    : artifact ? tr("此 REA 记录仅用于普通对话。请移除记录或关闭协作。") : plan.blocker;
 
   // Each approval belongs to this attachment selection and this send mode.
   useEffect(() => { setOCRApprovedSelection(''); }, [ocrSelection, deepSeekOCRAvailable]);
 
   useEffect(() => {
     setAgentMode(initialAgentMode);
-    setReviewedActions(false);
+    setReviewedActions(!!initialCollaboration);
   }, [initialAgentMode]);
 
   useEffect(() => {
     setDraftSources([]);
+    if (teamScope.current.workspaceId !== workspaceId || teamScope.current.projectPath !== projectPath) {
+      setTeam(undefined);
+      teamScope.current = { workspaceId, projectPath };
+    }
     setRemembering(false);
     setDismissed(true);
     setNotice('');
@@ -193,7 +223,7 @@ export function ChatInput({
     usedTaskRequest.current = taskModeRequest;
     onTaskModeRequestHandled?.();
     if (taskModeBlocked) {
-      setNotice(agentSupport.reason || '先选择可用于任务的模型。');
+      setNotice(agentSupport.reason || tr("先选择可用于任务的模型。"));
       return;
     }
     activateTask(text);
@@ -206,7 +236,7 @@ export function ChatInput({
 
   const saveMemory = useMutation({
     mutationFn: async (content: string) => {
-      if (!hasProject || !sameProject()) throw new Error('项目已切换，请重新选择记忆。');
+      if (!hasProject || !sameProject()) throw new Error(tr("项目已切换，请重新选择记忆。"));
       return api.saveKnowledge(workspaceId, {
         content, category: 'convention', status: 'confirmed',
         source: { kind: 'note', project_path: projectPath }, expected_project_path: projectPath,
@@ -220,21 +250,21 @@ export function ChatInput({
       setText('');
       setDraftSources([]);
       setRemembering(false);
-      setNotice('已记到项目记忆。');
+      setNotice(tr("已记到项目记忆。"));
       requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }));
     },
   });
   const indexProject = useMutation({
     mutationFn: async ({ signal, id, path, name }: { signal: AbortSignal; id: string; path: string; name: string }) => {
-      if (signal.aborted || !sameProject(id, path)) throw new Error('项目已切换，请重新选择索引目录。');
-      return api.submitWorkspaceRun(id, 'index', '索引 · ' + name, {});
+      if (signal.aborted || !sameProject(id, path)) throw new Error(tr("项目已切换，请重新选择索引目录。"));
+      return api.submitWorkspaceRun(id, 'index', (tr("索引 ·") + " ") + name, {});
     },
     onSuccess: (run, { signal, id, path }) => {
       void queryClient.invalidateQueries({ queryKey: workspaceRunQuery(id).queryKey });
       if (signal.aborted || run.workspace_id !== id) return;
       void waitForWorkspaceRun(run.id, async runId => {
         const current = await api.getWorkspaceRun(runId);
-        if (current.workspace_id !== id) throw new Error('索引任务不属于当前工作区。');
+        if (current.workspace_id !== id) throw new Error(tr("索引任务不属于当前工作区。"));
         return current;
       }, { signal }).then(async () => {
         if (!signal.aborted && sameProject(id, path)) {
@@ -274,13 +304,14 @@ export function ChatInput({
     ...(Array.isArray(sourceQuery.data?.results) ? sourceQuery.data.results : []),
   ], 8) : [];
   const commands: (ComposerOption & { key: Command })[] = [
-    { key: 'task', label: '转为任务', disabled: taskModeBlocked, detail: taskModeBlocked ? agentSupport.reason || '先选择可用于任务的模型。' : undefined },
-    { key: 'remember', label: '记住', disabled: !hasProject, detail: !hasProject ? '先打开项目目录。' : undefined },
-    { key: 'index', label: '索引', disabled: !hasProject || indexProject.isPending, detail: !hasProject ? '先打开项目目录。' : indexProject.isPending ? '正在提交索引任务。' : undefined },
-    { key: 'model', label: '切换模型', disabled: !!modelBusy, detail: modelBusy ? '当前暂时无法切换模型。' : undefined },
+    { key: 'task', label: tr("转为任务"), disabled: taskModeBlocked, detail: taskModeBlocked ? agentSupport.reason || tr("先选择可用于任务的模型。") : undefined },
+    { key: 'collaboration', label: tr("协作"), detail: tr("分配角色，共同研究、写作或编程") },
+    { key: 'remember', label: tr("记住"), disabled: !hasProject, detail: !hasProject ? tr("先打开项目目录。") : undefined },
+    { key: 'index', label: tr("索引"), disabled: !hasProject || indexProject.isPending, detail: !hasProject ? tr("先打开项目目录。") : indexProject.isPending ? tr("正在提交索引任务。") : undefined },
+    { key: 'model', label: tr("切换模型"), disabled: !!modelBusy, detail: modelBusy ? tr("当前暂时无法切换模型。") : undefined },
   ];
   const commandResults = token?.kind === 'command'
-    ? commands.filter(command => command.label.includes(token.query)) : [];
+    ? commands.filter(command => command.label.toLowerCase().includes(token.query.toLowerCase()) || command.key.startsWith(token.query.toLowerCase())) : [];
   const options: ComposerOption[] = token?.kind === 'mention'
     ? mentionResults.map(source => {
         const location = source.file + ':' + source.start_line;
@@ -299,14 +330,14 @@ export function ChatInput({
 
   let menuStatus = '';
   if (token?.kind === 'mention') {
-    if (!hasProject) menuStatus = '先打开项目目录。';
-    else if (!mentionQuery) menuStatus = '输入文件名或符号。';
-    else if (!mentionResults.length && (mentionQuery !== debouncedQuery || sourceQuery.isFetching || fileQuery.isFetching || traceQuery.isFetching)) menuStatus = '正在搜索项目资料…';
+    if (!hasProject) menuStatus = tr("先打开项目目录。");
+    else if (!mentionQuery) menuStatus = tr("输入文件名或符号。");
+    else if (!mentionResults.length && (mentionQuery !== debouncedQuery || sourceQuery.isFetching || fileQuery.isFetching || traceQuery.isFetching)) menuStatus = tr("正在搜索项目资料…");
     else if (!mentionResults.length && sourceQuery.isError) menuStatus = errMessage(sourceQuery.error);
-    else if (!mentionResults.length) menuStatus = '未找到项目资料。';
-    else if (sourceQuery.data?.partial) menuStatus = '部分项目文件未纳入搜索。';
+    else if (!mentionResults.length) menuStatus = tr("未找到项目资料。");
+    else if (sourceQuery.data?.partial) menuStatus = tr("部分项目文件未纳入搜索。");
   } else if (token?.kind === 'command' && !commandResults.length) {
-    menuStatus = '没有匹配的命令。';
+    menuStatus = tr("没有匹配的命令。");
   }
 
   function updateText(value: string, selectionStart: number, selectionEnd = selectionStart) {
@@ -326,7 +357,7 @@ export function ChatInput({
 
   function startMemory(content: string) {
     if (!hasProject || !sameProject()) {
-      setNotice('先打开项目目录。');
+      setNotice(tr("先打开项目目录。"));
       return;
     }
     saveMemory.reset();
@@ -335,9 +366,11 @@ export function ChatInput({
     setDismissed(true);
     setNotice('');
     setRemembering(true);
+    setTeam(undefined);
   }
 
   function activateTask(goal: string) {
+    setTeam(undefined);
     if (!agentMode) setReviewedActions(false);
     setAgentMode(true);
     setRemembering(false);
@@ -352,6 +385,16 @@ export function ChatInput({
     setDismissed(true);
   }
 
+  function toggleTeam(open: boolean) {
+    setAgentMode(false);
+    setRemembering(false);
+    setReviewedActions(open);
+    setTeam(open ? initialTeam(configuredModels, selectedModel) : undefined);
+    setNotice('');
+    setDismissed(true);
+    textarea.current?.focus({ preventScroll: true });
+  }
+
   function executeCommand(command: Command, current: ComposerToken) {
     if (commands.find(option => option.key === command)?.disabled) return;
     if (command === 'remember') {
@@ -364,6 +407,7 @@ export function ChatInput({
     }
     replaceToken(current, '');
     setNotice('');
+    if (command === 'collaboration') { toggleTeam(true); return; }
     if (command === 'index') {
       const signal = indexScope.current?.signal;
       if (signal && projectPath) indexProject.mutate({ signal, id: workspaceId, path: projectPath, name: workspace?.name ?? '' });
@@ -398,25 +442,31 @@ export function ChatInput({
       startMemory(note);
       return;
     }
-    const explicit = commands.find(command => t === '/' + command.label);
+    const explicit = commands.find(command => t.toLowerCase() === '/' + command.label.toLowerCase() || t.toLowerCase() === '/' + command.key);
     if (explicit) {
       executeCommand(explicit.key, { kind: 'command', start: text.indexOf('/'), end: text.length, query: explicit.label });
       return;
     }
-    if (needsGrant || busy || blocked || capabilityBlocked || attachmentDraft.blocked) return;
-    if (!sameProject() || (artifact && useEvidenceDraft.getState().artifact !== artifact)) {
-      attachmentDraft.show('项目或附件已变化，请确认后重新发送。');
+    if (/^\/(?:协作|collaborate|collaboration)\s/iu.test(t)) {
+      updateText(t.replace(/^\/(?:协作|collaborate|collaboration)\s+/iu, ''), t.length);
+      toggleTeam(true);
       return;
     }
-    const sources = draftSources.filter(item => item.projectPath === projectPath && text.includes(item.marker)).map(item => item.location);
+    if (needsGrant || busy || blocked || capabilityBlocked || attachmentDraft.blocked || problem || plan && !plan.authorization) return;
+    if (!sameProject() || (artifact && useEvidenceDraft.getState().artifact !== artifact)) {
+      attachmentDraft.show(tr("项目或附件已变化，请确认后重新发送。"));
+      return;
+    }
     if (onSend(t, {
-      agentMode, reviewedActions: agentMode && reviewedActions, authorization: agentMode ? grant.authorization : undefined,
+      agentMode: agentMode || !!plan, reviewedActions: (agentMode || plan?.mode === 'code') && reviewedActions,
+      authorization: plan ? plan.authorization : agentMode ? grant.authorization : undefined,
       ocrPurpose: ocrEnabled ? "rich_layout_recognition" : undefined,
       attachments: reuse ? previousFiles.attachments ?? [] : attachmentDraft.attachments,
       artifact: artifact?.citation, ...(sources.length ? { sources } : {}),
     })) {
       if (artifact) useEvidenceDraft.getState().remove(artifact);
       setText('');
+      if (team) toggleTeam(false);
       setDraftSources([]);
       setDismissed(true);
       setNotice('');
@@ -463,7 +513,7 @@ export function ChatInput({
 
   const canSend = (!!text.trim() || attachments.length > 0 || !!artifact) && !streaming && (
     readRememberCommand(text) !== undefined ? hasProject :
-      !needsGrant && !capabilityBlocked && !busy && !blocked && !attachmentDraft.blocked
+      !needsGrant && !capabilityBlocked && !busy && !blocked && !attachmentDraft.blocked && !problem
   );
 
   return <Composer
@@ -486,12 +536,16 @@ export function ChatInput({
     }}
   >
     {(streaming || lifecycleState === 'settled') && lifecycleLabel && <p role="status" className="px-2 text-label text-text-3">{lifecycleLabel}</p>}
-    {dragging && <p className="px-2 text-label text-text-2">拖放到此处添加附件</p>}
+    {dragging && <p className="px-2 text-label text-text-2">{tr("拖放到此处添加附件")}</p>}
     {attachmentDraft.error && <p role="alert" className="px-2 text-label text-signal">{attachmentDraft.error}</p>}
+    {omittedHistory && !team && <p role="status" className="px-2 text-label text-text-3">{tr("已隔离其他连接的协作记录。切回原会话模型可继续引用。")}</p>}
+    {team && plan && <CollaborationComposer scope={scope} plan={plan} draft={team} grant={grant} update={setTeam}
+      close={() => toggleTeam(false)} review={reviewedActions} onReview={setReviewedActions} problem={problem}
+      disabled={!!(streaming || busy)} />}
     {previousFiles && !attachmentDraft.files.length && !streaming && <div className="flex flex-wrap items-center gap-x-2 px-2 text-label text-text-3">
       <button type="button" className="rounded-control underline underline-offset-4 hover:text-text-1" aria-pressed={!!reuse}
-        onClick={() => setReuseMessageId(reuse ? undefined : previousFiles.id)}>{reuse ? '移除上次附件' : '使用上次附件'}</button>
-      {reuse && <span className="max-w-full truncate">{previousFiles.attachments?.map(file => file.name).join('、')} · 本次发送会引用所选附件</span>}
+        onClick={() => setReuseMessageId(reuse ? undefined : previousFiles.id)}>{reuse ? tr("移除上次附件") : tr("使用上次附件")}</button>
+      {reuse && <span className="max-w-full truncate">{previousFiles.attachments?.map(file => file.name).join('、')} {tr("· 本次发送会引用所选附件")}</span>}
     </div>}
     {selectedModel && (capabilityBlocked || agentMode && !agentSupport.known) && (
       <p role="status" className="px-2 text-label text-text-2" data-testid="chat-capability-note">{capabilityReason}</p>
@@ -500,56 +554,56 @@ export function ChatInput({
       <div className="flex flex-wrap gap-2 border-b border-border-soft px-2 pb-2" data-testid="chat-attachments">
         {artifact && <Badge variant="outline">
           <span className="max-w-48 truncate">REA · {artifact.citation.title}</span>
-          <Button type="button" variant="ghost" size="icon-sm" className="size-6" aria-label="移除 REA 记录"
+          <Button type="button" variant="ghost" size="icon-sm" className="size-6" aria-label={tr("移除 REA 记录")}
             onClick={() => useEvidenceDraft.getState().remove(artifact)}><X aria-hidden="true" /></Button>
         </Badge>}
         {attachmentDraft.files.map(({ file, id, state }) => {
           const processing = state.phase === 'reading' || state.phase === 'processing';
           return <Badge key={id} variant="outline" className="max-w-full flex-wrap" data-phase={state.phase}>
             <span className="max-w-40 truncate" title={file.name}>{file.name}</span>
-            {state.phase === 'reading' && <progress className="h-2 w-10" aria-label={`读取 ${file.name}`} value={state.progress} max={100} />}
-            {state.phase === 'processing' && <span role="status" className="text-text-3">正在处理附件…</span>}
-            {state.phase === 'ready' && <span role="status" className="text-ok">可以发送</span>}
+            {state.phase === 'reading' && <progress className="h-2 w-10" aria-label={tr("读取 {0}", file.name)} value={state.progress} max={100} />}
+            {state.phase === 'processing' && <span role="status" className="text-text-3">{tr("正在处理附件…")}</span>}
+            {state.phase === 'ready' && <span role="status" className="text-ok">{tr("可以发送")}</span>}
             {state.phase === 'failed' && <>
               <span role="alert" className="whitespace-normal text-signal">{state.message}</span>
               {state.retry && <button type="button" onClick={() => attachmentDraft.retry(id)} className="rounded-control underline underline-offset-4"
-                aria-label={`重试附件 ${file.name}`}>重试</button>}
+                aria-label={tr("重试附件 {0}", file.name)}>{tr("重试")}</button>}
             </>}
             <Button type="button" variant="ghost" size="icon-sm" className="size-6"
-              aria-label={`${processing ? '取消' : '移除'}附件 ${file.name}`}
+              aria-label={tr("{0}附件 {1}", processing ? tr('取消') : tr('移除'), file.name)}
               onClick={() => attachmentDraft.remove(id)}><X aria-hidden="true" /></Button>
           </Badge>;
         })}
-        {attachmentDraft.attachments.length > 0 && !remoteModel && <p className="w-full text-meta text-text-3">{hasImages ? '图像会随消息发送给所选模型。' : '相关文字节选会随消息发送给所选模型。'}</p>}
+        {attachmentDraft.attachments.length > 0 && !remoteModel && !team && <p className="w-full text-meta text-text-3">{hasImages ? tr("图像会随消息发送给所选模型。") : tr("相关文字节选会随消息发送给所选模型。")}</p>}
       </div>
     )}
     {notice && <p role="status" className="px-2 text-label text-text-2">{notice}</p>}
     {showIndexRun && indexProject.isError && <p role="alert" className="px-2 text-label text-signal">{errMessage(indexProject.error)}</p>}
-    {showIndexRun && indexProject.isPending && <p role="status" className="px-2 text-label text-text-3">正在提交索引任务…</p>}
+    {showIndexRun && indexProject.isPending && <p role="status" className="px-2 text-label text-text-3">{tr("正在提交索引任务…")}</p>}
     {showIndexRun && indexProject.isSuccess && indexProject.data.workspace_id === workspaceId && (
-      <p role="status" className="px-2 text-label text-text-2">已提交索引任务。{' '}
-        <Link className="rounded-control underline underline-offset-4" to={'/chat/tasks?task=' + encodeURIComponent(indexProject.data.id)}>查看任务</Link>
+      <p role="status" className="px-2 text-label text-text-2">{tr("已提交索引任务。")}{' '}
+        <Link className="rounded-control underline underline-offset-4" to={'/chat/tasks?task=' + encodeURIComponent(indexProject.data.id)}>{tr("查看任务")}</Link>
       </p>
     )}
     <div className="relative">
-      {token && <ComposerMenu id={menuId} label={token.kind === 'mention' ? '项目资料候选' : '输入命令候选'}
+      {token && <ComposerMenu id={menuId} label={token.kind === 'mention' ? tr("项目资料候选") : tr("输入命令候选")}
         options={options} activeIndex={chosenIndex} status={menuStatus} onChoose={chooseOption} />}
-            {ocrEligible && !streaming && (
+            {ocrEligible && !streaming && (!team || ocrModeAvailable) && (
             <label className="flex items-start gap-2 px-4 pt-2.5 text-xs text-text-2">
               <input type="checkbox" className="mt-0.5 accent-brand" checked={ocrEnabled}
                 disabled={!ocrModeAvailable || !deepSeekOCRAvailable || busy || attachmentDraft.blocked}
                 onChange={event => setOCRApprovedSelection(event.target.checked ? ocrSelection : '')} />
-              <span>DeepSeek 高清 OCR <span className="block pt-0.5 text-text-3">
-                {!ocrModeAvailable ? '切回普通对话，或绑定并授权项目后使用 Agent OCR。' : deepSeekOCRAvailable
-                  ? '所选的 PNG、JPEG 和 100 MiB 内的 PDF、DOCX、PPTX 原件将发送至 DeepSeek 官方 API，可能产生费用。'
-                  : '请先在模型配置中保存官方 DeepSeek API 密钥。'}
-                {agentMode && grant.binding && deepSeekOCRAvailable ? ' Agent 会在上传前请求批准。' : ''}
+              <span>{tr("DeepSeek 高清 OCR")} <span className="block pt-0.5 text-text-3">
+                {!ocrModeAvailable ? tr("切回普通对话，或绑定并授权项目后使用 Agent OCR。") : deepSeekOCRAvailable
+                  ? tr("所选的 PNG、JPEG 和 100 MiB 内的 PDF、DOCX、PPTX 原件将发送至 DeepSeek 官方 API，可能产生费用。")
+                  : tr("请先在模型配置中保存官方 DeepSeek API 密钥。")}
+                {(agentMode || plan?.mode === 'code') && grant.binding && deepSeekOCRAvailable ? (" " + tr("Agent 会在上传前请求批准。")) : ''}
               </span></span>
             </label>
           )}
           {agentMode && <AgentGrantPrompt grant={grant} />}
     <textarea
-        aria-label="输入问题"
+        data-chat-input="" aria-label={tr("输入问题")}
         aria-autocomplete={token ? 'list' : undefined}
         aria-controls={token ? menuId : undefined}
         aria-activedescendant={token ? activeOption : undefined}
@@ -557,7 +611,7 @@ export function ChatInput({
         value={text}
         readOnly={saveMemory.isPending}
         rows={1}
-        placeholder={remembering ? '写下要记住的项目约定…' : agentMode ? '描述你希望完成的任务…' : '输入问题，@ 引用资料，/ 查看命令'}
+        placeholder={remembering ? tr("写下要记住的项目约定…") : team ? tr("描述协作目标、限制和期望的成果…") : agentMode ? tr("描述你希望完成的任务…") : tr("输入问题，@ 引用资料，/ 查看命令")}
         className="block min-h-12 w-full resize-none rounded-control bg-transparent px-2.5 py-2 text-answer text-text-1 placeholder:text-text-3"
         onChange={event => updateText(event.target.value, event.target.selectionStart, event.target.selectionEnd)}
         onSelect={event => {
@@ -577,23 +631,23 @@ export function ChatInput({
     </div>
     {remembering && <div className="flex flex-wrap items-center justify-end gap-2 px-2">
       {saveMemory.isError && <p role="alert" className="mr-auto text-label text-signal">{errMessage(saveMemory.error)}</p>}
-      <Button type="button" variant="ghost" size="sm" disabled={saveMemory.isPending} onClick={() => { setRemembering(false); saveMemory.reset(); textarea.current?.focus(); }}>取消</Button>
+      <Button type="button" variant="ghost" size="sm" disabled={saveMemory.isPending} onClick={() => { setRemembering(false); saveMemory.reset(); textarea.current?.focus(); }}>{tr("取消")}</Button>
       <Button type="button" size="sm" disabled={saveMemory.isPending || !text.trim()} onClick={() => {
         if (savingNote.current || !text.trim()) return;
         savingNote.current = true;
         saveMemory.mutate(text.trim());
       }}>
-        {saveMemory.isPending ? '正在记下…' : '记住'}
+        {saveMemory.isPending ? tr("正在记下…") : tr("记住")}
       </Button>
     </div>}
-    {remoteModel && !remembering && (!!text.trim() || !!attachmentDraft.attachments.length || reuse || artifact) && (
-      <p className="px-2 text-label text-text-3">{ocrEnabled ? '对话、检索到的项目依据和附件文字节选会随请求发送到当前 API。' : '对话、检索到的项目依据和所选附件内容会随请求发送到当前 API。'}</p>
+    {remoteModel && !team && !remembering && (!!text.trim() || !!attachmentDraft.attachments.length || reuse || artifact) && (
+      <p className="px-2 text-label text-text-3">{ocrEnabled ? tr("对话、检索到的项目依据和附件文字节选会随请求发送到当前 API。") : tr("对话、检索到的项目依据和所选附件内容会随请求发送到当前 API。")}</p>
     )}
     <input
       ref={fileRef}
       type="file"
       accept=".txt,.log,.md,.markdown,.rst,.adoc,.json,.jsonl,.yaml,.yml,.toml,.ini,.cfg,.conf,.properties,.xml,.html,.htm,.css,.scss,.csv,.tsv,.go,.mod,.sum,.py,.pyw,.rs,.js,.jsx,.mjs,.cjs,.ts,.tsx,.vue,.svelte,.astro,.java,.kt,.kts,.cs,.fs,.vb,.c,.h,.cpp,.hpp,.cc,.swift,.rb,.php,.sh,.bash,.zsh,.ps1,.psm1,.bat,.cmd,.sql,.lua,.r,.dart,.gd,.tf,.gitignore,.editorconfig,.gitattributes,.docx,.pptx,.pdf,.png,.jpg,.jpeg"
-      aria-label="对话附件"
+      aria-label={tr("对话附件")}
       multiple
       className="sr-only"
       tabIndex={-1}
@@ -605,42 +659,45 @@ export function ChatInput({
     <div className="flex min-w-0 flex-wrap items-end justify-between gap-2 border-t border-border-hairline pt-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label="对话功能" title="对话功能"><Plus aria-hidden="true" /></Button></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label={tr("对话功能")} title={tr("对话功能")}><Plus aria-hidden="true" /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="top">
             <DropdownMenuItem disabled={taskModeBlocked} onSelect={() => {
               if (agentMode) {
                 setAgentMode(false);
                 setReviewedActions(false);
               } else activateTask(text);
-            }}>{agentMode ? '切回普通对话' : '转为任务'}</DropdownMenuItem>
-            {agentMode && <DropdownMenuCheckboxItem checked={reviewedActions} disabled={streaming} onCheckedChange={setReviewedActions}>{grant.binding ? "审阅模式" : "操作提案"}</DropdownMenuCheckboxItem>}
+            }}>{agentMode ? tr("切回普通对话") : tr("转为任务")}</DropdownMenuItem>
+            {agentMode && <DropdownMenuCheckboxItem checked={reviewedActions} disabled={streaming} onCheckedChange={setReviewedActions}>{grant.binding ? tr("审阅模式") : tr("操作提案")}</DropdownMenuCheckboxItem>}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="选择附件"
-          title={`文本、代码、PDF（最多 ${attachmentMaxMiB} MB），DOCX、PPTX（需 OCR，最多 100 MiB），或 JPEG、PNG（最多 8 MB）`}
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("选择附件")}
+          title={tr("文本、代码、PDF（最多 {0} MB），DOCX、PPTX（需 OCR，最多 100 MiB），或 JPEG、PNG（最多 8 MB）", attachmentMaxMiB)}
           disabled={!canAttach} onClick={() => fileRef.current?.click()}><Kbd aria-hidden="true" className="size-6 px-0"><Paperclip className="size-3.5" /></Kbd></Button>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="引用项目资料" title="@ 引用项目资料"
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("引用项目资料")} title={tr("@ 引用项目资料")}
           disabled={streaming || remembering} onClick={() => insertTrigger('@')}><Kbd aria-hidden="true" className="size-6 px-0">@</Kbd></Button>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="查看输入命令" title="/ 查看输入命令"
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("查看输入命令")} title={tr("/ 查看输入命令")}
           disabled={streaming || remembering || !!text.trim()} onClick={() => insertTrigger('/')}><Kbd aria-hidden="true" className="size-6 px-0">/</Kbd></Button>
-        <Button type="button" variant="ghost" size="sm" aria-label="对话项目" title={workspace?.name} className="max-w-36"
+        <Button type="button" variant="ghost" size="sm" aria-label={tr("对话项目")} title={workspace?.name} className="max-w-36"
           disabled={!workspaceReady || streaming} onClick={() => useUiStore.getState().setProjectPickerOpen(true)}>
-          <FolderOpen aria-hidden="true" /><span className="truncate">{projectPath ? workspace?.name : '项目'}</span>
+          <FolderOpen aria-hidden="true" /><span className="truncate">{projectPath ? workspace?.name : tr("项目")}</span>
         </Button>
-        {agentMode && <span className="text-meta text-text-3" role="status">{grant.binding ? (reviewedActions ? '任务 · 审阅' : '任务 · 自主执行') : (reviewedActions ? '任务 · 操作待审批' : '任务 · 只读')}</span>}
+        <Button type="button" variant={team ? 'secondary' : 'ghost'} size="sm" aria-label={tr("协作")} aria-pressed={!!team}
+          title={tr("协作 · 为本轮研究、写作或编程选择分工")} disabled={streaming || remembering || !workspaceReady}
+          onClick={() => toggleTeam(!team)}><Users aria-hidden="true" />{tr("协作")}</Button>
+        {agentMode && <span className="text-meta text-text-3" role="status">{grant.binding ? (reviewedActions ? tr("任务 · 审阅") : tr("任务 · 自主执行")) : (reviewedActions ? tr("任务 · 操作待审批") : tr("任务 · 只读"))}</span>}
       </div>
       <div className="ml-auto flex min-w-0 items-end gap-2">
         <ModelStatus model={selectedModel} readiness={modelReadiness ?? (lifecycleState === 'starting' || lifecycleState === 'offline' ? lifecycleState : undefined)} telemetry={modelTelemetry}
           control={<LocalModelPicker openRequest={composerModelRequest ?? modelOpenRequest} onOpenRequestHandled={() => {
             if (composerModelRequest) setComposerModelRequest(undefined);
             else onModelRequestHandled?.();
-          }} choices={modelChoices} current={selectedModel} disabled={streaming || modelBusy} label="选择对话模型"
+          }} choices={modelChoices} current={selectedModel} disabled={streaming || modelBusy} label={tr("选择对话模型")}
             className="h-8 min-w-0 max-w-44" onSelect={onModelChange} onBrowse={onConfigureModel} />}
         />
         {streaming ? (
-          <Button type="button" size="icon-sm" variant="secondary" onClick={onStop} aria-label="停止生成"><Square aria-hidden="true" /></Button>
+          <Button type="button" size="icon-sm" variant="secondary" onClick={onStop} aria-label={tr("停止生成")}><Square aria-hidden="true" /></Button>
         ) : (
-          <Button type="button" size="icon-sm" onClick={submit} disabled={!canSend || remembering} className="ns-send-button" aria-label="发送"><ArrowUp aria-hidden="true" /></Button>
+          <Button type="button" size="icon-sm" onClick={submit} disabled={!canSend || remembering} className="ns-send-button" aria-label={tr("发送")}><ArrowUp aria-hidden="true" /></Button>
         )}
       </div>
     </div>

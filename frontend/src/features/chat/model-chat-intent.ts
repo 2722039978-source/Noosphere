@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import type { ModelConfig } from '@/hooks/useBackend';
 import type { ChatSession } from './chat-store';
 
@@ -20,15 +21,15 @@ export function resolveModelChatIntent(intent: ModelChatIntent | null, context: 
   if (!intent) return { status: 'none' };
   const history = context.historyState && typeof context.historyState === 'object' ? context.historyState as { modelChatIntent?: ConsumedIntent } : null;
   if (history?.modelChatIntent?.modelId === intent.modelId && history.modelChatIntent.sessionId) return { status: 'consumed' };
-  if (intent.workspaceId !== context.workspaceId) return { status: 'workspace-changed', message: '工作区已切换，未将刚才的模型选择应用到其他工作区。请选择本工作区要使用的模型。' };
-  if (!context.persistenceReady || !context.workspaceReady) return { status: 'loading', message: '正在恢复本机工作区与会话…' };
-  if (!intent.modelId) return { status: 'invalid', message: '链接中没有有效的模型配置，请选择一个可用模型。' };
+  if (intent.workspaceId !== context.workspaceId) return { status: 'workspace-changed', message: tr("工作区已切换，未将刚才的模型选择应用到其他工作区。请选择本工作区要使用的模型。") };
+  if (!context.persistenceReady || !context.workspaceReady) return { status: 'loading', message: tr("正在恢复本机工作区与会话…") };
+  if (!intent.modelId) return { status: 'invalid', message: tr("链接中没有有效的模型配置，请选择一个可用模型。") };
   if (!context.modelsReady) return context.modelsError
-    ? { status: 'unavailable', message: `暂时无法读取模型配置：${context.modelsError}。恢复连接后可重试。` }
-    : { status: 'loading', message: '正在读取所选模型配置…' };
+    ? { status: 'unavailable', message: tr("暂时无法读取模型配置：{0}。恢复连接后可重试。", context.modelsError) }
+    : { status: 'loading', message: tr("正在读取所选模型配置…") };
   const model = context.models.find(item => item.id === intent.modelId);
-  if (!model) return { status: 'invalid', message: `模型配置「${intent.modelId}」不存在或已被删除，请选择一个可用模型。` };
-  if (model.enabled === false) return { status: 'disabled', message: `模型「${model.name || model.model_name || model.id}」已停用，请选择一个可用模型，或前往 Gateway 启用。` };
+  if (!model) return { status: 'invalid', message: tr("模型配置「{0}」不存在或已被删除，请选择一个可用模型。", intent.modelId) };
+  if (model.enabled === false) return { status: 'disabled', message: tr("模型「{0}」已停用，请选择一个可用模型，或前往 Gateway 启用。", model.name || model.model_name || model.id) };
   return { status: 'ready', model };
 }
 

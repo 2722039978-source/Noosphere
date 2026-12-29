@@ -1,11 +1,13 @@
+import { tr } from './language.ts';
 /**
  * 类型安全的 Tauri IPC 客户端
  * 类型与 src-tauri/src/commands/types.rs 一一对齐 (Rust serde 直接返回结构化对象)
  */
 import { invoke as desktopInvoke, type Channel, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import type { CollaborationMode, CollaborationRecord, CollaborationRequest } from './collaboration';
 
 export function invoke<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
-  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return Promise.reject(new Error('当前为浏览器预览，请在 Noosphere 桌面应用中连接本地服务。'));
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return Promise.reject(new Error(tr("当前为浏览器预览，请在 Noosphere 桌面应用中连接本地服务。")));
   return desktopInvoke<T>(command, args, options);
 }
 
@@ -86,6 +88,8 @@ export interface Capability {
 }
 export interface ModelCapabilities {
   schema_version: number; source: string;
+  local_endpoint?: boolean;
+  fingerprint?: string;
   chat: Capability; agent_tools: Capability; native_evaluation: Capability;
 }
 
@@ -349,15 +353,23 @@ export interface PreparedContext {
   citations: ContextCitation[]; warnings: string[]; mode: 'lexical' | 'semantic';
 }
 export type AgentMode = 'auto' | 'review';
-export interface AgentAuthorization { engine_version: 2; mode: AgentMode; authorized_binding_id: string; budget?: { model_calls: number; tool_calls: number; active_seconds: number } }
+export interface AgentAuthorization {
+  engine_version: 2;
+  mode: AgentMode;
+  authorized_binding_id: string;
+  budget?: { model_calls: number; tool_calls: number; active_seconds: number };
+  collaboration?: CollaborationRequest;
+}
 export interface AgentArtifact { id: string; name: string; path: string; mime: string; size: number; sha256: string; checks?: string[]; preview?: boolean }
 export interface AgentChange { path: string; kind: string; before_hash?: string; after_hash?: string; diff?: string }
 export interface AgentServiceEffect { id: string; name: string; before: string; after: string; status: string; digest: string }
 export interface AgentFileConflict { path: string; before_hash?: string; proposal_hash?: string; current_hash?: string; diff?: string }
 export interface AgentDelivery { conflicts?: AgentFileConflict[]; effects?: AgentServiceEffect[]; can_restore_services?: boolean; changes: AgentChange[]; change_offset?: number; change_total?: number; next_change_offset?: number | null; digest: string; artifacts: AgentArtifact[]; published: boolean; undone: boolean; undo_receipt_pending?: boolean; history?: boolean; publication_state?: 'draft' | 'publishing' | 'published' | 'undoing' | 'undoing_partial' | 'undone'; can_undo?: boolean; approval?: string }
-export interface AgentControl { action: 'steer' | 'pause' | 'resume' | 'approve' | 'reject' | 'mode' | 'extend' | 'undo' | 'restore_service'; value?: string; request_id: string; expected?: string }
+export interface AgentControl { action: 'steer' | 'pause' | 'resume' | 'approve' | 'reject' | 'mode' | 'extend' | 'undo' | 'restore_service' | 'rebind'; value?: string; request_id: string; expected?: string }
 export interface WorkspaceRun {
   engine_version?: number;
+  collaboration_mode?: CollaborationMode;
+  collaboration?: CollaborationRecord;
   id: string;
   workspace_id: string;
   session_id: string;
@@ -374,6 +386,14 @@ export interface WorkspaceRun {
   created_at: string;
   updated_at: string;
   result: unknown;
+}
+export interface WorkspaceRunList {
+  runs: WorkspaceRun[];
+  pending_approvals?: Record<string, Record<string, number>>;
+}
+export interface WorkspaceRunPage extends WorkspaceRunList {
+  next_cursor?: string;
+  activity?: WorkspaceRunList;
 }
 export interface AgentAction {
  id:string;workspace_id:string;run_id:string;project_path:string;kind:'file'|'test'|'service';status:string;reason:string;path?:string;before?:string;after?:string;existed:boolean;before_hash?:string;after_hash?:string;runner?:string;command?:string;service?:string;target?:string;previous?:string;output?:string;error?:string;
@@ -393,10 +413,21 @@ export interface RunEvent {
 
 // ============ IPC 封装 (零 JSON.parse) ============
 
+// The task card and full record can both be visible. Coalesce simultaneous
+// stop clicks while allowing a failed request to be retried explicitly.
+const stoppingRuns = new Map<string, Promise<WorkspaceRun>>();
+function cancelWorkspaceRun(id: string) {
+  const pending = stoppingRuns.get(id);
+  if (pending) return pending;
+  const request = invoke<WorkspaceRun>('cancel_workspace_run', { id }).finally(() => stoppingRuns.delete(id));
+  stoppingRuns.set(id, request);
+  return request;
+}
+
 export const api = {
   agentRenderPacks: (kind?: 'html' | 'office') => invoke<{ packs: { kind: 'html' | 'office'; name: string; description: string; installed: boolean; available: boolean; size_bytes: number; version: string }[] }>('agent_render_packs', { kind }),
   agentToolpack: (install = false) => invoke<{ installed: boolean; available: boolean; version: string; size_bytes: number; description: string; formats?: string[]; renderer?: string }>('agent_toolpack', { install }),
-  agentGrant: (workspaceId: string, bindingId?: string) => invoke<{ binding_id: string }>('agent_grant', { workspaceId, bindingId }),
+  agentGrant: (workspaceId: string, bindingId?: string) => invoke<{ binding_id: string; collaboration_version?: number }>('agent_grant', { workspaceId, bindingId }),
   agentDelivery: (workspaceId: string, runId: string, changeOffset = 0) => invoke<AgentDelivery>('agent_delivery', { workspaceId, runId, changeOffset }),
   agentControl: (workspaceId: string, runId: string, control: AgentControl) => invoke('agent_control', { workspaceId, runId, control }),
   agentPreview: (workspaceId: string, runId: string, artifactId: string) => invoke<ArrayBuffer>('agent_preview', { workspaceId, runId, artifactId }),
@@ -418,11 +449,12 @@ export const api = {
   revealProjectFolder: (path: string) => invoke<void>('reveal_project_folder', { path }),
   openProjectWorkspace: (path: string) => invoke<Workspace>('open_project_workspace', { path }),
   saveWorkspace: (workspace: Partial<Workspace> & Pick<Workspace, 'name' | 'project_path' | 'default_model_id'>) => invoke<Workspace>('save_workspace', { workspace }),
-  listWorkspaceRuns: (workspaceId: string, tasksOnly = false) => invoke<{ runs: WorkspaceRun[]; pending_approvals?: Record<string, Record<string, number>> }>('list_workspace_runs', { workspaceId, tasksOnly }),
+  listWorkspaceRuns: (workspaceId: string, tasksOnly = false, limit?: number, cursor?: string, summary?: boolean) =>
+    invoke<WorkspaceRunPage>('list_workspace_runs', { workspaceId, tasksOnly, limit, cursor, summary }),
   submitWorkspaceRun: (workspaceId: string, kind: WorkspaceRun['kind'], title: string, input: unknown) => invoke<WorkspaceRun>('submit_workspace_run', { workspaceId, kind, title, input }),
   getWorkspaceRun: (id: string) => invoke<WorkspaceRun>('get_workspace_run', { id }),
   getRunEvents: (id: string, after = 0) => invoke<{ events: RunEvent[] }>('get_run_events', { id, after }),
-  cancelWorkspaceRun: (id: string) => invoke<WorkspaceRun>('cancel_workspace_run', { id }),
+  cancelWorkspaceRun,
   // services
   checkHealth: () => invoke<HealthResponse>("check_health"),
   getBackendStatus: () => invoke<BackendStatus>("get_backend_status"),

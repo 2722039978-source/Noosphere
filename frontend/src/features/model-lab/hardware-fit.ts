@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import type { ModelRevision } from '@/lib/model-engineering-types';
 
 export const GIB = 1024 ** 3;
@@ -31,17 +32,17 @@ export function estimateModelFit(input: {
 export function engineAdvice(model: ModelRevision, adapter: string, target: 'gpu' | 'cpu'): string {
   if (model.format === 'openvino_ir') {
     return target === 'gpu' && !/intel|arc|iris/i.test(adapter)
-      ? '请先验证 OpenVINO GPU 设备，或从 CPU 开始。'
-      : `使用 OpenVINO GenAI ${target.toUpperCase()}，并核对服务实际设备。`;
+      ? tr("请先验证 OpenVINO GPU 设备，或从 CPU 开始。")
+      : tr("使用 OpenVINO GenAI {0}，并核对服务实际设备。", target.toUpperCase());
   }
   if (model.provider === 'ollama') {
-    return `保留此版本的 Ollama 配置，检查实际 ${target === 'gpu' ? '显卡卸载比例' : 'CPU 运行状态'}。`;
+    return tr("保留此版本的 Ollama 配置，检查实际 {0}。", target === 'gpu' ? tr('显卡卸载比例') : tr('CPU 运行状态'));
   }
   if (model.format === 'gguf') {
-    if (target === 'cpu') return '使用支持此量化格式的 llama.cpp CPU 构建。';
-    if (/intel|arc|iris/i.test(adapter)) return '优先验证匹配该量化的 llama.cpp SYCL 或 Vulkan 构建。';
-    if (/nvidia|geforce/i.test(adapter)) return '优先验证匹配该量化的 llama.cpp CUDA 构建。';
-    if (/amd|radeon/i.test(adapter)) return '优先验证匹配该量化的 llama.cpp Vulkan 或 ROCm 构建。';
+    if (target === 'cpu') return tr("使用支持此量化格式的 llama.cpp CPU 构建。");
+    if (/intel|arc|iris/i.test(adapter)) return tr("优先验证匹配该量化的 llama.cpp SYCL 或 Vulkan 构建。");
+    if (/nvidia|geforce/i.test(adapter)) return tr("优先验证匹配该量化的 llama.cpp CUDA 构建。");
+    if (/amd|radeon/i.test(adapter)) return tr("优先验证匹配该量化的 llama.cpp Vulkan 或 ROCm 构建。");
   }
-  return '先核对模型格式、引擎和设备的兼容性。';
+  return tr("先核对模型格式、引擎和设备的兼容性。");
 }

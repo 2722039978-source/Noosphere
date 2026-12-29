@@ -288,12 +288,11 @@
 .ns-startup-curtain {
   background-image: radial-gradient(circle, #463e351e .7px, transparent .9px);
   background-size: 20px 20px;
-  transition: opacity 420ms var(--motion-ease), transform 420ms var(--motion-ease);
+  transition: opacity 220ms var(--motion-ease);
 }
 
 .ns-startup-curtain[data-state='revealing'] {
   opacity: 0;
-  transform: scale(1.015);
   pointer-events: none;
 }
 
@@ -344,7 +343,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion='off']) .ns-view-enter[data-page='content'] {
-    animation: ns-view-in 260ms var(--motion-ease) backwards;
+    animation: ns-view-in 200ms var(--motion-ease) backwards;
   }
 
   .ns-view-enter[data-navigation='POP'] { --route-shift: -8px; }
@@ -373,8 +372,8 @@
   animation: ns-rule-draw 400ms var(--motion-ease) backwards;
 }
 
-[data-slot='tabs-content'][data-state='active'] {
-  animation: ns-view-in 220ms var(--motion-ease) backwards;
+:not(.ns-view-enter[data-page='content'] *)[data-slot='tabs-content'][data-state='active'] {
+  animation: ns-view-in 160ms var(--motion-ease) backwards;
 }
 
 /* Subtle Rhine Lab dark hexagonal optical grid accent (for hero/brief cards) */
@@ -455,6 +454,7 @@
   --signal-tint-ink: #ffac97;
 }
 
+.ns-navigation .ns-navigation-link[aria-current='page']::before,
 .ns-navigation .ns-lightguide::before {
   border-radius: 0;
   inset-block: 0;
@@ -516,4 +516,26 @@
 
 @media (max-width: 40rem) {
   .ns-wordmark { padding-inline: 3px; font-size: 17px; gap: 6px; }
+}
+
+/* Keep the portal's positioning and the drawer's translation independent. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='off']) :is([data-slot='dialog-overlay'], [data-slot='dialog-content']:not(.ns-inspector-enter), [data-slot='dropdown-menu-content'])[data-state='open'] {
+    animation: ns-layer-enter 150ms var(--motion-ease) backwards;
+  }
+  :root:not([data-motion='off']) :is([data-slot='dialog-overlay'], [data-slot='dialog-content'])[data-state='closed'] {
+    animation: ns-layer-leave 110ms ease-out forwards;
+  }
+}
+
+@keyframes ns-layer-enter { from { opacity: .35; } }
+@keyframes ns-layer-leave { to { opacity: 0; } }
+
+[data-slot='dialog-content'], [data-slot='dropdown-menu-content'] {
+  overscroll-behavior: contain;
+}
+
+:root[data-minimized] .ns-stage-glow::before,
+:root[data-minimized] .ns-beam-pulse {
+  animation-play-state: paused;
 }

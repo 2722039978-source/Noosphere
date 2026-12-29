@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import type { RunEvent } from '@/lib/api';
 
 export interface RunTimelineStep {
@@ -19,9 +20,9 @@ function nonempty(value: unknown) {
 
 function toolStatus(data: Record<string, unknown> | undefined) {
   const success = record(data?.result)?.success;
-  if (success === true) return '已完成';
-  if (success === false) return '失败';
-  return '已记录';
+  if (success === true) return tr("已完成");
+  if (success === false) return tr("失败");
+  return tr("已记录");
 }
 
 function duration(data: Record<string, unknown> | undefined) {
@@ -47,7 +48,7 @@ export function runTimelineSteps(events: readonly RunEvent[], result: unknown, a
     const compatibleNumber = !callId || !previousCallId || callId === previousCallId ? previousByNumber : undefined;
     const previousIndex = (callKey ? toolRows.get(callKey) : undefined) ?? compatibleNumber;
     const previous = previousIndex === undefined ? undefined : rows[previousIndex];
-    const status = options.started ? active ? '运行中' : '未记录结果' : toolStatus(data);
+    const status = options.started ? active ? tr("运行中") : tr("未记录结果") : toolStatus(data);
 
     // Keep a completed event's actual timestamp and data when the same step is also saved in the result.
     if (options.saved && previous && record(record(previous.payload)?.result)) return;

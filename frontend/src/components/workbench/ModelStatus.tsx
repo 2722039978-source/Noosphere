@@ -1,3 +1,4 @@
+import { tr, localizeLabels } from '../../lib/language.ts';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { isLocalModel, modelIsOnline, type LocalModelChoice } from '@/features/gateway/local-model-match';
@@ -13,13 +14,13 @@ export interface ModelTelemetry {
   vram?: { usedBytes: number; totalBytes: number };
 }
 
-export const readinessLabels: Record<ModelReadiness, string> = {
+export const readinessLabels: Record<ModelReadiness, string> = localizeLabels({
   loading: '读取中',
   starting: '启动中',
   ready: '已就绪',
   offline: '不可用',
   unknown: '状态未确认',
-};
+});
 
 export function chatModelReadiness({ model, choice, modelsReady, scanning, starting, health }: {
   model?: ModelConfig;
@@ -55,9 +56,9 @@ export function ModelStatus({ model, readiness, telemetry, control, className, s
   const highVram = measuredVram && vram.usedBytes / vram.totalBytes > 0.9;
   const name = model?.name?.trim() || model?.model_name?.trim();
 
-  return <div className={cn('flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-meta text-text-3', className)} aria-label="模型状态">
-    {control ?? <span className="min-w-0 truncate font-medium text-text-1">{name || '未选择模型'}</span>}
-    {model && <span>{local ? '本地' : 'API'}</span>}
+  return <div className={cn('flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-meta text-text-3', className)} aria-label={tr("模型状态")}>
+    {control ?? <span className="min-w-0 truncate font-medium text-text-1">{name || tr("未选择模型")}</span>}
+    {model && <span>{local ? tr("本地") : 'API'}</span>}
     {readiness && (model || readiness === 'loading') && (
       <span className={cn('inline-flex shrink-0 items-center gap-1.5', readiness === 'offline' && 'text-signal')}>
         <StatusDot status={readiness === 'ready' ? 'ok' : readiness === 'offline' ? 'err' : readiness === 'starting' ? 'warn' : 'idle'} className="size-1.5" />
@@ -67,10 +68,10 @@ export function ModelStatus({ model, readiness, telemetry, control, className, s
     {validRate && <span className="whitespace-nowrap font-mono">{rate.toFixed(1)} tok/s</span>}
     {showVram && measuredVram && (
       <Link to="/models/status" className={cn('whitespace-nowrap rounded-control font-mono underline underline-offset-4', highVram ? 'text-signal' : 'text-text-3')}
-        aria-label={`显存 ${(vram.usedBytes / 1e9).toFixed(1)} / ${(vram.totalBytes / 1e9).toFixed(1)} GB，${highVram ? '使用率超过 90%，' : ''}查看运行状态`}>
-        显存 {(vram.usedBytes / 1e9).toFixed(1)}/{(vram.totalBytes / 1e9).toFixed(1)} GB
+        aria-label={tr("显存 {0} / {1} GB，{2}查看运行状态", (vram.usedBytes / 1e9).toFixed(1), (vram.totalBytes / 1e9).toFixed(1), highVram ? tr('使用率超过 90%，') : '')}>
+        {tr("显存")} {(vram.usedBytes / 1e9).toFixed(1)}/{(vram.totalBytes / 1e9).toFixed(1)} GB
       </Link>
     )}
-    {showVram && local && readiness === 'ready' && !measuredVram && <Link to="/models/status" className="shrink-0 rounded-control text-text-3 underline underline-offset-4">显存未采样</Link>}
+    {showVram && local && readiness === 'ready' && !measuredVram && <Link to="/models/status" className="shrink-0 rounded-control text-text-3 underline underline-offset-4">{tr("显存未采样")}</Link>}
   </div>;
 }

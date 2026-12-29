@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useId, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { asModelEngineeringError } from '@/lib/model-engineering-client';
@@ -27,7 +28,7 @@ export function ReleaseSection({ title, label, actions, children, className }: {
   </section>;
 }
 
-export function ReleaseEvidence({ value, title = '查看原始证据' }: { value: unknown; title?: string }) {
+export function ReleaseEvidence({ value, title = tr("查看原始证据") }: { value: unknown; title?: string }) {
   return <details className={releaseDetail}>
     <summary className={releaseSummary}>{title}</summary>
     <pre tabIndex={0} aria-label={title} className="ns-well mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-control border border-border-seam p-3 font-mono text-meta">
@@ -40,11 +41,11 @@ export function ReleaseError({ error, onRetry }: { error?: unknown; onRetry?: ()
   if (!error) return null;
   const problem = asModelEngineeringError(error);
   return <div role="alert" className="grid min-w-0 justify-items-start gap-1 rounded-panel border border-signal/30 bg-signal-tint p-3 text-label text-signal-tint-ink">
-    <strong className="font-medium">{problem.code ? <code>{problem.code}</code> : '连接或操作失败'}</strong>
+    <strong className="font-medium">{problem.code ? <code>{problem.code}</code> : tr("连接或操作失败")}</strong>
     <p className="break-words">{problem.message}</p>
-    {problem.details?.current_revision !== undefined && <p>当前服务端版本 <code>{problem.details.current_revision}</code>，请刷新后重新决定。</p>}
-    {typeof problem.details?.validation === 'string' && <p className="break-words">校验原因 {problem.details.validation}</p>}
+    {problem.details?.current_revision !== undefined && <p>{tr("当前服务端版本")} <code>{problem.details.current_revision}</code>{tr("，请刷新后重新决定。")}</p>}
+    {typeof problem.details?.validation === 'string' && <p className="break-words">{tr("校验原因")} {problem.details.validation}</p>}
     {problem.details?.gates?.map((gate, index) => <p key={index} className="break-words"><code>{gate.id}</code> · {gate.status} · {gate.reason}</p>)}
-    {onRetry && <Button type="button" size="sm" variant="outline" onClick={onRetry}>重试同一请求</Button>}
+    {onRetry && <Button type="button" size="sm" variant="outline" onClick={onRetry}>{tr("重试同一请求")}</Button>}
   </div>;
 }

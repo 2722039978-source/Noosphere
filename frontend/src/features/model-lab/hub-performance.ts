@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { modelEngineering } from '@/lib/model-engineering-client';
 import type { Evaluation, Metric, ModelEngineeringResponses, ModelRevision } from '@/lib/model-engineering-types';
 import { readComparison } from './presentation';
@@ -122,11 +123,11 @@ export function readHubPerformance(
     generation,
     generationSamples: samples.length,
     ttft: ttft ?? null,
-    ttftMissingReason: ttft === undefined ? '此样本未采集首 Token 延迟。' : '',
+    ttftMissingReason: ttft === undefined ? tr("此样本未采集首 Token 延迟。") : '',
     contextTokens: evaluation.manifest.profile.requested.num_ctx,
     workingSetPeak: maximum('peak_working_set_bytes'),
     dedicatedPeak: maximum('peak_dedicated_gpu_bytes'),
-    note: `真实离线测评 · 正式推理单样本（任务 ${generation.caseID}）；报告中此版本有 ${samples.length} 个生成速度样本。`,
+    note: tr("真实离线测评 · 正式推理单样本（任务 {0}）；报告中此版本有 {1} 个生成速度样本。", generation.caseID, samples.length),
   };
 }
 
@@ -156,7 +157,7 @@ export async function loadHubPerformance(
       && evaluation.status === 'completed' && evaluation.manifest.source === 'offline_real'
       && matchingArm(evaluation, revision)));
     cursor = page.next_cursor;
-    if (cursor && cursors.has(cursor)) throw new Error('测评历史分页游标重复，请重试。');
+    if (cursor && cursors.has(cursor)) throw new Error(tr("测评历史分页游标重复，请重试。"));
     if (cursor) cursors.add(cursor);
   } while (cursor);
   candidates.sort((a, b) => (Date.parse(b.finished_at) || 0) - (Date.parse(a.finished_at) || 0)
@@ -175,5 +176,5 @@ export async function loadHubPerformance(
 }
 
 export function hubGenerationText(performance: HubPerformance | null): string {
-  return performance ? `${Number(performance.generation.value.toFixed(1))} tok/s` : '暂无测评数据';
+  return performance ? `${Number(performance.generation.value.toFixed(1))} tok/s` : tr("暂无测评数据");
 }

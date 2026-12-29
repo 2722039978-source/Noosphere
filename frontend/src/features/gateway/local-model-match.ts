@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import type { DiscoveredModel, LocalEngine, ModelConfig } from '@/lib/api';
 
 export type ModelTarget = Pick<ModelConfig, 'provider' | 'base_url' | 'model_name'>;
@@ -81,6 +82,33 @@ export function localModelChoices(configs: ModelConfig[], engines: LocalEngine[]
   } : choice);
 }
 
+export function chatModelChoices(models: ModelConfig[], engines: LocalEngine[], preferredId?: string) {
+  const choices = localModelChoices(models, engines, preferredId);
+  const effectiveModel = models.find(model => model.id === preferredId);
+  const candidates = effectiveModel ? [effectiveModel, ...models] : models;
+  // Runtime discovery is endpoint-based. Model selection is by stable connection
+  // ID, including aliases that share one endpoint but have different settings.
+  const seen = new Set(choices.map(choice => choice.config?.id));
+  const endpoints = new Map(choices.map(choice => [choice.key, choice]));
+  for (const config of candidates) {
+    if (seen.has(config.id)) continue;
+    const endpoint = modelConnectionKey(config);
+    const match = endpoints.get(endpoint);
+    // Keep one picker entry per managed engine/weight. An explicit binding is
+    // still selected by localModelChoices' preferred-ID ranking above.
+    if (isLocalModel(config) && (!match || match.engine)) continue;
+    const key = match ? JSON.stringify(['connection', config.id]) : endpoint;
+    const item = { ...match, key, name: config.name || config.model_name, config, target: config };
+    seen.add(config.id);
+    if (!match) endpoints.set(endpoint, item);
+    choices.push(item);
+  }
+  const counts = new Map<string, number>();
+  for (const { name } of choices) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return choices.map(choice => choice.config && (counts.get(choice.name) ?? 0) > 1
+    ? { ...choice, name: choice.name + ' · ' + choice.config.id } : choice);
+}
+
 const managedGguf = new Set(['bonsai', 'deepseek_local', 'custom_llama']);
 
 export function portableConflict(engines: LocalEngine[], engine?: LocalEngine) {
@@ -98,14 +126,14 @@ export function needsModelSetup(choice: LocalModelChoice) {
 }
 
 export function modelChoiceStatus(choice: LocalModelChoice) {
-  if (choice.config?.enabled === false) return '已停用';
-  if (choice.model?.needs_restart) return '需重启';
+  if (choice.config?.enabled === false) return tr("已停用");
+  if (choice.model?.needs_restart) return tr("需重启");
   switch (choice.engine?.state) {
-    case 'starting': return '启动中';
-    case 'stopped': return '未启动';
-    case 'missing': return '未找到引擎';
-    case 'unavailable': return '暂不可用';
-    case 'online': return choice.engine.id === 'custom_llama' && !modelIsOnline(choice) ? '未启动' : choice.model?.loaded ? '已加载' : choice.model ? '可加载' : '待验证';
-    default: return '已配置';
+    case 'starting': return tr("启动中");
+    case 'stopped': return tr("未启动");
+    case 'missing': return tr("未找到引擎");
+    case 'unavailable': return tr("暂不可用");
+    case 'online': return choice.engine.id === 'custom_llama' && !modelIsOnline(choice) ? tr("未启动") : choice.model?.loaded ? tr("已加载") : choice.model ? tr("可加载") : tr("待验证");
+    default: return tr("已配置");
   }
 }

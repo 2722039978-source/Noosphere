@@ -332,8 +332,36 @@ func problem(stage, code, message string) probeProblem {
 	return probeProblem{stage: stage, code: code, message: message}
 }
 
+// Match an explicit protocol rejection on a separate word. The substring
+// "stream" inside an unrelated "upstream" error must not trigger another POST.
+func streamHint(status int, detail string) string {
+	if status != 400 && status != 422 {
+		return ""
+	}
+	words := strings.FieldsFunc(strings.ToLower(detail), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+	})
+	text := " " + strings.Join(words, " ") + " "
+	has := func(phrases ...string) bool {
+		for _, s := range phrases {
+			if strings.Contains(text, " "+s+" ") {
+				return true
+			}
+		}
+		return false
+	}
+	if has("stream must be true", "stream must be set to true", "stream should be true", "set stream to true", "set stream true", "requires stream true", "requires streaming", "streaming required", "streaming is required", "only supports streaming", "must use streaming") {
+		return "stream"
+	}
+	if has("stream must be false", "stream must be set to false", "stream not supported", "streaming not supported", "streaming is not supported", "does not support streaming", "unsupported parameter stream", "unsupported streaming", "disable streaming") {
+		return "nonstream"
+	}
+	return ""
+}
+
 func connectionProblem(err error, listMissing bool) probeProblem {
 	var upstream *providers.UpstreamHTTPError
+	var incomplete *providers.IncompleteError
 	var network net.Error
 	var dns *net.DNSError
 	status := 0
@@ -358,6 +386,11 @@ func connectionProblem(err error, listMissing bool) probeProblem {
 		out = problem("authentication", "PAYMENT_REQUIRED", "服务拒绝请求，需检查账号余额或付费权限。")
 	case status == 429:
 		out = problem("inference", "RATE_LIMITED", "服务达到请求或额度限制，稍后重试或核对账号额度。")
+	case errors.As(err, &incomplete):
+		out = problem("inference", "INCOMPLETE_ANSWER", incomplete.Error())
+		if incomplete.Reason == "empty" {
+			out = problem("inference", "EMPTY_ANSWER", incomplete.Error())
+		}
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &network) && network.Timeout()):
 		out = problem("inference", "REQUEST_TIMEOUT", "服务未在限时内响应。首次加载较慢时可等待模型就绪后再验证。")
 	case errors.As(err, &dns):
@@ -380,8 +413,10 @@ func connectionProblem(err error, listMissing bool) probeProblem {
 		out = problem("inference", "PROTOCOL_MISMATCH", "该地址返回的接口或内容不符合所选协议。请核对服务类型和 API 路径。")
 	case strings.Contains(detail, "no answer content") || strings.Contains(detail, "no final answer"):
 		out = problem("inference", "EMPTY_ANSWER", "服务已处理请求，模型没有生成正文。可检查推理设置后重试。")
-	case (status == 400 || status == 422) && strings.Contains(detail, "stream") && strings.Contains(detail, "true"):
+	case streamHint(status, detail) == "stream":
 		out = problem("inference", "STREAM_REQUIRED", "此接口要求流式推理。")
+	case streamHint(status, detail) == "nonstream":
+		out = problem("inference", "STREAM_UNSUPPORTED", "此接口只支持非流式推理，请关闭该连接的流式选项。")
 	case status == 400 || status == 422:
 		out = problem("inference", "REQUEST_UNSUPPORTED", "服务拒绝了推理请求格式、参数或提示词。请检查服务协议及模型输入能力。")
 	case status >= 500:
@@ -702,13 +737,18 @@ func (g *Gateway) probeInference(ctx context.Context, model *ModelConfig, local,
 		maxTokens = max(32, model.ContextLength/2)
 	}
 	opts := model.chatOptions(0, maxTokens, "")
+	ctx, attempts := providers.WithAttempts(ctx)
 	messages := []providers.Message{{Role: "user", Content: "What is 2 + 2? Please answer briefly."}}
+	if model.ProtocolOptions.Streaming != nil && *model.ProtocolOptions.Streaming {
+		defer g.countInference(false)()
+		return readStreamingAnswer(ctx, provider, model.ModelName, messages, opts)
+	}
 	finish := g.countInference(false)
 	response, err := provider.Chat(ctx, model.ModelName, messages, opts)
 	finish()
-	if err != nil && (model.ProtocolOptions.Streaming == nil || *model.ProtocolOptions.Streaming) && connectionProblem(err, false).code == "STREAM_REQUIRED" {
+	if ctx.Err() == nil && response == nil && err != nil && attempts.Count() < providers.MaxRequestAttempts && (model.ProtocolOptions.Streaming == nil || *model.ProtocolOptions.Streaming) && connectionProblem(err, false).code == "STREAM_REQUIRED" {
 		defer g.countInference(false)()
-		return probeStreamingInference(ctx, provider, model.ModelName, messages, opts)
+		return readStreamingAnswer(ctx, provider, model.ModelName, messages, opts)
 	}
 	if err == nil && (response == nil || strings.TrimSpace(response.Content) == "") {
 		err = errors.New("upstream returned no answer content")
@@ -716,7 +756,7 @@ func (g *Gateway) probeInference(ctx context.Context, model *ModelConfig, local,
 	return response, err
 }
 
-func probeStreamingInference(ctx context.Context, provider providers.LLMProvider, model string, messages []providers.Message, opts providers.ChatOptions) (*providers.ChatResponse, error) {
+func readStreamingAnswer(ctx context.Context, provider providers.LLMProvider, model string, messages []providers.Message, opts providers.ChatOptions) (*providers.ChatResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := provider.ChatStream(ctx, model, messages, opts)
@@ -728,18 +768,32 @@ func probeStreamingInference(ctx context.Context, provider providers.LLMProvider
 		for range stream {
 		}
 	}()
+	var text strings.Builder
 	for chunk := range stream {
+		text.WriteString(chunk.Token)
+		if text.Len() > 4<<20 || len(chunk.Content) > 4<<20 {
+			return nil, errors.New("模型回复过长，已中断")
+		}
+		if !chunk.Done && chunk.Error == nil {
+			continue
+		}
+		content := chunk.Content
+		if content == "" {
+			content = text.String()
+		}
+		answer := &providers.ChatResponse{Content: content, Model: chunk.Model, TemperatureOmitted: chunk.TemperatureOmitted, TokensIn: chunk.TokensIn, TokensOut: chunk.TokensOut, UsageKnown: chunk.UsageKnown}
 		if chunk.Error != nil {
-			return nil, chunk.Error
+			return answer, chunk.Error
 		}
-		if chunk.Done && strings.TrimSpace(chunk.Content) != "" {
-			return &providers.ChatResponse{Content: chunk.Content, TemperatureOmitted: chunk.TemperatureOmitted}, nil
+		if strings.TrimSpace(content) == "" {
+			return answer, &providers.IncompleteError{Reason: "empty", Partial: *answer}
 		}
+		return answer, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return &providers.ChatResponse{Content: text.String()}, err
 	}
-	return nil, errors.New("upstream returned no answer content")
+	return &providers.ChatResponse{Content: text.String()}, io.ErrUnexpectedEOF
 }
 
 func reuseModelCredential(previous *ModelConfig, next *ModelConfig, legacyLocalEdit bool) bool {

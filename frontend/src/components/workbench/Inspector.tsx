@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ExternalLink, PanelRight, PanelRightClose } from 'lucide-react';
 import { isTauri } from '@tauri-apps/api/core';
@@ -26,8 +27,7 @@ export function useInspector() {
   return controller;
 }
 
-const title = '检查器';
-const description = '打开出处或任务详情后，可在这里查看。';
+
 
 function RevealProjectDirectory({ path }: { path: string }) {
   const [busy, setBusy] = useState(false);
@@ -43,7 +43,7 @@ function RevealProjectDirectory({ path }: { path: string }) {
   }
   if (!isTauri()) return null;
   return <>
-    <Button type="button" size="icon-sm" variant="ghost" aria-label="在文件管理器中显示项目" title="在文件管理器中显示项目"
+    <Button type="button" size="icon-sm" variant="ghost" aria-label={tr("在文件管理器中显示项目")} title={tr("在文件管理器中显示项目")}
       disabled={busy} onClick={() => void reveal()}><ExternalLink aria-hidden="true" /></Button>
     {error && <p role="alert" className="ns-card absolute top-12 right-2 left-2 z-10 rounded-control border border-signal-edge px-3 py-2 text-label text-signal">{error}</p>}
   </>;
@@ -56,6 +56,8 @@ export function Inspector({ open, inspection, focusRequest, onClose, restoreFocu
   onClose: () => void;
   restoreFocus: () => void;
 }) {
+  const title = tr('检查器');
+  const description = tr('打开出处或任务详情后，可在这里查看。');
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1280px)').matches);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -81,7 +83,7 @@ export function Inspector({ open, inspection, focusRequest, onClose, restoreFocu
   const titleClass = 'ns-well min-w-0 flex-1 truncate rounded-control border border-border-hairline px-2.5 py-1.5 font-mono text-label font-medium text-text-1';
 
   if (!wide) return <Dialog open={open} onOpenChange={value => { if (!value) onClose(); }}>
-    {open && <DialogContent data-inspector-dialog="" className="ns-inspector-enter inset-y-0 right-0 left-auto top-0 max-h-none w-full max-w-[360px] translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] gap-0 rounded-none border-y-0 border-r-0 p-0"
+    <DialogContent data-inspector-dialog="" className="ns-inspector-enter inset-y-0 right-0 left-auto top-0 max-h-none w-full max-w-[360px] translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] gap-0 rounded-none border-y-0 border-r-0 p-0"
       onOpenAutoFocus={event => { if (heading.current) { event.preventDefault(); heading.current.focus(); } }}
       onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }}>
       <header className="ns-shell flex min-h-12 items-center gap-2 border-b border-border-seam px-3 pr-11">
@@ -93,7 +95,7 @@ export function Inspector({ open, inspection, focusRequest, onClose, restoreFocu
         <DialogDescription className={inspection && !inspection.description ? 'sr-only' : 'text-label text-text-3'}>{inspection?.description ?? description}</DialogDescription>
         {inspection?.content}
       </div>
-    </DialogContent>}
+    </DialogContent>
   </Dialog>;
 
   if (!open) return null;
@@ -108,7 +110,7 @@ export function Inspector({ open, inspection, focusRequest, onClose, restoreFocu
       <PanelRight aria-hidden="true" className="size-4 shrink-0 text-optics-ink" />
       <h2 ref={heading} tabIndex={-1} data-inspector-heading="" className={titleClass} title={inspection?.title}>{inspection?.title ?? title}</h2>
       {reveal}
-      <Button variant="ghost" size="icon-sm" type="button" aria-label="关闭检查器" onClick={onClose}><PanelRightClose aria-hidden="true" /></Button>
+      <Button variant="ghost" size="icon-sm" type="button" aria-label={tr("关闭检查器")} onClick={onClose}><PanelRightClose aria-hidden="true" /></Button>
     </header>
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 text-ui">
       {inspection ? <>{inspection.description && <p className="text-text-3">{inspection.description}</p>}{inspection.content}</> : <p className="text-text-3">{description}</p>}

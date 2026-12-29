@@ -22,7 +22,7 @@ func TestProviderSwitchUsesOwnCredential(t *testing.T) {
 	g.encKey = bytes.Repeat([]byte{42}, 32)
 	for _, credential := range []string{"fixture-a", "fixture-b", "fixture-rotated"} {
 		m := &ModelConfig{ID: "one", Provider: "openai_compatible", BaseURL: upstream.URL, APIKey: credential, ModelName: "test"}
-		if _, _, _, err := g.callLLMOnce(context.Background(), m, nil, "", 0, 10); err != nil {
+		if _, _, _, err := g.ChatContext(context.Background(), m, nil, "", 0, 10); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -35,6 +35,40 @@ func sendChatRequest(client *http.Client, req *http.Request) (*http.Response, er
 	// probe. Redirects could forward provider-specific headers and prompts.
 	direct := *client
 	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// A local role may use a localhost spelling. Pin the dial to loopback
+	// without changing its TLS server name or bypassing the GGUF lease.
+	if req.Context().Value(beforeSendKey{}) != nil && strings.EqualFold(req.URL.Hostname(), "localhost") {
+		transport := direct.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		t, ok := transport.(*http.Transport)
+		if !ok {
+			return nil, fmt.Errorf("无法验证本地服务连接")
+		}
+		local := t.Clone()
+		local.Proxy = nil
+		local.DisableKeepAlives = true
+		dial := local.DialContext
+		if dial == nil {
+			dial = (&net.Dialer{}).DialContext
+		}
+		local.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			_, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			conn, err := dial(ctx, network, net.JoinHostPort("127.0.0.1", port))
+			if err != nil && ctx.Err() == nil && port != "18789" {
+				return dial(ctx, network, net.JoinHostPort("::1", port))
+			}
+			return conn, err
+		}
+		direct.Transport = local
+	}
+	if err := beginAttempt(req.Context()); err != nil {
+		return nil, err
+	}
 	return direct.Do(req)
 }
 

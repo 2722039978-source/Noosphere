@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import type { Element, Root, Text } from 'hast';
 import type { ContextCitation } from '@/lib/api';
 
@@ -81,15 +82,15 @@ export function addNotebookCitations(known: ReadonlyMap<string, ContextCitation>
 
     const available = [...known.keys()].filter(id => !used.has(id));
     if (available.length) tree.children.push({
-      type: 'element', tagName: 'section', properties: { ariaLabel: '提供但未引用的资料', className: ['mt-3', 'text-label', 'text-text-3'] },
+      type: 'element', tagName: 'section', properties: { ariaLabel: tr("提供但未引用的资料"), className: ['mt-3', 'text-label', 'text-text-3'] },
       children: [
-        { type: 'element', tagName: 'p', properties: {}, children: [{ type: 'text', value: '提供但未引用的资料' }] },
+        { type: 'element', tagName: 'p', properties: {}, children: [{ type: 'text', value: tr("提供但未引用的资料") }] },
         { type: 'element', tagName: 'div', properties: { className: ['mt-1', 'flex', 'flex-wrap', 'gap-1'] }, children: available.map(citationElement) },
       ],
     });
     if (source.trim() && !used.size) tree.children.push({
       type: 'element', tagName: 'p', properties: { className: ['ns-uncited-answer', 'text-meta', 'text-text-3'] },
-      children: [{ type: 'text', value: '未引用项目资料' }],
+      children: [{ type: 'text', value: tr("未引用项目资料") }],
     });
   };
 }

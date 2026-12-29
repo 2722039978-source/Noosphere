@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -33,7 +34,7 @@ interface LoadingStateProps {
 }
 
 /** 统一加载状态 */
-export function LoadingState({ label = "正在加载…", className }: LoadingStateProps) {
+export function LoadingState({ label = tr("正在加载…"), className }: LoadingStateProps) {
   return (
     <div className={cn("flex items-center justify-center px-4 py-12 text-ui text-text-3", className)} role="status">
       {label}

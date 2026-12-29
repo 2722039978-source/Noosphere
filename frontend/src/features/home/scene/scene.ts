@@ -1,3 +1,4 @@
+import { tr } from '../../../lib/language.ts';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { archiveBuffers, renderPixelRatio, softwareRenderer } from '../render-budget';
@@ -64,7 +65,7 @@ export class ArchiveScene {
   private cursor = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
   private lighting: ReturnType<typeof createArchiveLighting>;
-  private readonly software: boolean;
+  readonly software: boolean;
   private reduced = false;
   private highQuality = true;
   private studio = false;
@@ -228,7 +229,7 @@ export class ArchiveScene {
       this.model.add(mesh);
     });
     this.scene.add(this.model);
-    if (!dial || !labelBounds || !pipe || !latch) throw new Error('档案模型缺少必要的部件');
+    if (!dial || !labelBounds || !pipe || !latch) throw new Error(tr("档案模型缺少必要的部件"));
     const rack = new ArchiveRack(this.scene, parts, dial, this.software);
     this.releaseObject(asset);
     const wall = new ProjectWall({
@@ -248,7 +249,7 @@ export class ArchiveScene {
     wall.hover(this.projectHover);
     wall.setInspecting(this.inspecting);
     wall.setTransition(this.projectTransition);
-    void document.fonts.load('600 84px MiSans', '项目档案').then(() => {
+    void document.fonts.load('600 84px MiSans', tr("项目档案")).then(() => {
       if (this.disposed) return;
       wall.updateFont();
       this.onInvalidate?.();
@@ -277,7 +278,7 @@ export class ArchiveScene {
       this.stopWarmup = () => stop();
       const poll = () => {
         if (this.disposed) return stop();
-        if (context.isContextLost()) return stop(new Error('档案墙的图形上下文已丢失。'));
+        if (context.isContextLost()) return stop(new Error(tr("档案墙的图形上下文已丢失。")));
         // Three's compileAsync reads the same program flag but has no
         // cancellation or context-loss guard for its polling timer.
         for (const material of remaining) {
@@ -285,7 +286,7 @@ export class ArchiveScene {
           if (!properties.currentProgram || properties.currentProgram.isReady()) remaining.delete(material);
         }
         if (!remaining.size) return stop();
-        if (performance.now() >= expires) return stop(new Error('档案墙的图形程序尚未就绪。'));
+        if (performance.now() >= expires) return stop(new Error(tr("档案墙的图形程序尚未就绪。")));
         timer = window.setTimeout(poll, 10);
       };
       poll();
@@ -392,7 +393,7 @@ export class ArchiveScene {
       h = this.container.clientHeight;
     if (!w || !h || this.disposed) return;
     const ratio = renderPixelRatio(w, h, devicePixelRatio, this.highQuality,
-      this.sampling === 'inspection', this.sampling === 'overview');
+      this.sampling === 'inspection', this.sampling === 'overview', this.software);
     const size = this.renderer.getSize(this.drawingSize);
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
       this.renderer.setDrawingBufferSize(w, h, ratio);

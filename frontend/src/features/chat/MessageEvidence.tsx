@@ -1,3 +1,4 @@
+import { tr, localizeLabels } from '../../lib/language.ts';
 import { useCallback, useState } from 'react';
 import { api, errMessage, type ContextCitation, type SourceLocation } from '@/lib/api';
 import { useWorkspaceStore } from '@/stores/workspace-store';
@@ -7,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { useInspector } from '@/components/workbench/Inspector';
 import { citationLabel } from './message-citations';
 
-const kindLabel = { code: '源码', attachment: '附件', memory: '项目记忆', artifact: '编译产物' };
+const kindLabel = localizeLabels({ code: '源码', attachment: '附件', memory: '项目记忆', artifact: '编译产物' });
 const sourceHash = /^[a-f0-9]{64}$/i;
 const artifactID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -23,26 +24,26 @@ function sourceLocation(citation: ContextCitation): SourceLocation | undefined {
 }
 
 function citationDescription(citation: ContextCitation) {
-  if (positive(citation.page)) return `${kindLabel[citation.kind]} · 第 ${citation.page} 页`;
+  if (positive(citation.page)) return tr("{0} · 第 {1} 页", kindLabel[citation.kind], citation.page);
   if (positive(citation.start_line)) {
     const range = positive(citation.end_line) && citation.end_line > citation.start_line
-      ? `第 ${citation.start_line} 至 ${citation.end_line} 行` : `第 ${citation.start_line} 行`;
+      ? tr("第 {0} 至 {1} 行", citation.start_line, citation.end_line) : tr("第 {0} 行", citation.start_line);
     return `${kindLabel[citation.kind]} · ${range}`;
   }
-  if (positive(citation.revision)) return `${kindLabel[citation.kind]} · 版本 ${citation.revision}`;
+  if (positive(citation.revision)) return tr("{0} · 版本 {1}", kindLabel[citation.kind], citation.revision);
   return kindLabel[citation.kind];
 }
 
 function SavedEvidence({ citation, snapshotOnly }: { citation: ContextCitation; snapshotOnly: boolean }) {
   const pdf = citation.kind === 'attachment' && (positive(citation.page) || /\.pdf$/i.test(citation.title));
   return <>
-    {snapshotOnly ? <p className="text-label text-text-3">此会话保存了历史节选。项目原件和附件需要从原目录或完整备份核对。</p>
-      : pdf ? <p className="text-label text-text-3">原页预览暂不可用。此处显示保存的文字节选。</p>
-      : <p className="text-label text-text-3">保存的节选</p>}
+    {snapshotOnly ? <p className="text-label text-text-3">{tr("此会话保存了历史节选。项目原件和附件需要从原目录或完整备份核对。")}</p>
+      : pdf ? <p className="text-label text-text-3">{tr("原页预览暂不可用。此处显示保存的文字节选。")}</p>
+      : <p className="text-label text-text-3">{tr("保存的节选")}</p>}
     {typeof citation.source_hash === 'string' && sourceHash.test(citation.source_hash) &&
-      <p className="break-all text-meta text-text-3">文件 SHA-256 <code className="font-mono">{citation.source_hash}</code></p>}
+      <p className="break-all text-meta text-text-3">{tr("文件 SHA-256")} <code className="font-mono">{citation.source_hash}</code></p>}
     {citation.excerpt ? <pre className="max-h-[65dvh] overflow-auto rounded-panel border border-border-soft bg-bg-panel p-3 font-mono text-label leading-5 text-text-2 whitespace-pre-wrap wrap-anywhere">{citation.excerpt}</pre>
-      : <p className="text-label text-text-3">此记录只含来源信息。</p>}
+      : <p className="text-label text-text-3">{tr("此记录只含来源信息。")}</p>}
   </>;
 }
 
@@ -77,12 +78,13 @@ export function useOpenMessageCitation(message: Pick<ChatMessage, 'evidenceSnaps
 export function MessageEvidence({ message, workspaceId, sessionId }: { message: ChatMessage; workspaceId?: string; sessionId?: string }) {
   const [state, setState] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   async function save() {
     if (!workspaceId || !sessionId || busy) return;
     const workspace = useWorkspaceStore.getState();
     const projectPath = workspace.workspaces.find(item => item.id === workspaceId)?.project_path ?? '';
     if (workspace.activeId !== workspaceId || (message.sourceProjectPath ?? '') !== projectPath) {
-      setState('此回复的项目来源与当前工作区不匹配。');
+      setState(tr("此回复的项目来源与当前工作区不匹配。"));
       return;
     }
     setBusy(true);
@@ -91,9 +93,10 @@ export function MessageEvidence({ message, workspaceId, sessionId }: { message: 
         content: message.content, category: 'solution', status: 'proposed', expected_project_path: projectPath,
         source: { kind: 'chat', session_id: sessionId, message_id: message.id, excerpt: message.content.slice(0, 1000) },
       });
-      setState(item.status === 'proposed' ? '已保存为待确认，可在记忆区查看。' : '已关联现有记忆。');
+      setSaved(true);
+      setState(item.status === 'proposed' ? tr("已保存为待确认，可在记忆区查看。") : tr("已关联现有记忆。"));
     }
-    catch (error) { setState(`保存失败：${errMessage(error)}`); }
+    catch (error) { setState(tr("保存失败：{0}", errMessage(error))); }
     finally { setBusy(false); }
   }
   const canSave = !message.streaming && (!message.status || message.status === 'completed') && message.content && workspaceId && sessionId;
@@ -101,7 +104,7 @@ export function MessageEvidence({ message, workspaceId, sessionId }: { message: 
   return <div className="mt-2 space-y-1 text-label leading-5 text-text-3">
     {message.contextWarnings?.map((warning, index) => <p role="status" key={index}>{warning}</p>)}
     {canSave && <Button variant="link" size="sm" type="button" className="h-auto justify-start px-0 py-1 text-label underline underline-offset-4"
-      disabled={busy || state.startsWith('已')} onClick={() => void save()}>{busy ? '正在保存…' : '整理为待确认记忆'}</Button>}
+      disabled={busy || saved} onClick={() => void save()}>{busy ? tr("正在保存…") : tr("整理为待确认记忆")}</Button>}
     {state && <p role="status">{state}</p>}
   </div>;
 }

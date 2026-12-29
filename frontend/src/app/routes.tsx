@@ -1,3 +1,4 @@
+import { tr } from '../lib/language.ts';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { AppLayout } from "./layout";
@@ -42,7 +43,7 @@ function Screen({ children, animate = true }: { children: ReactNode; animate?: b
   const navigation = useNavigationType();
   const page = pathname === NOTEBOOK_ROUTES.home ? 'archive' : 'content';
   return (
-    <Suspense fallback={<LoadingState className="h-full" label="正在打开工作区…" />}>
+    <Suspense fallback={<LoadingState className="h-full" label={tr("正在打开工作区…")} />}>
       {animate ? (
         <div key={pathname} data-page={page} data-navigation={navigation} className="ns-view-enter relative flex min-h-0 min-w-0 flex-1 flex-col">
           {children}

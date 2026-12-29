@@ -124,3 +124,15 @@ func TestDeepSeekOCRDoesNotRedirectAndObeysCancellation(t *testing.T) {
 		t.Fatalf("incorrect cancelled OCR error: %v", err)
 	}
 }
+
+func TestOCRPreflightDenialDoesNotUploadOrBecomeNetworkError(t *testing.T) {
+	denied := errors.New("attachment no longer approved")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("revoked OCR attachment forwarded") }))
+	defer upstream.Close()
+	ctx := WithBeforeSend(t.Context(), func() error { return denied })
+	ctx, attempts := WithAttempts(ctx)
+	_, err := requestDeepSeekOCR(ctx, upstream.Client(), upstream.URL, "fixture-key", "a.pdf", "text_recognition", []byte("fixture"))
+	if !errors.Is(err, denied) || attempts.Count() != 0 {
+		t.Errorf("failed preflight: calls=%d err=%v", attempts.Count(), err)
+	}
+}

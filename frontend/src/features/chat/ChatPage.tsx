@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUpRight } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -16,9 +17,10 @@ import { activeWorkspaceSession, sessionsInWorkspace, splitProjectReferences } f
 import { consumedModelChatState, modelChatSessionPlan, readModelChatIntent, resolveModelChatIntent } from './model-chat-intent';
 import { chatCapabilityBlocker, selectedChatModel } from '@/lib/model-capabilities';
 import { generationLabel } from './chat-progress';
+import { recipientScope } from './collaboration/history';
 import { api, errMessage, type ModelConfig } from '@/lib/api';
 import { engineIdentity, useEnginePreferences, useLocalEngines } from '@/features/gateway/local-engine';
-import { isLocalModel, localEngineForModel, localEngineName, localModelChoices, modelConnectionKey, modelIsOnline, needsModelSetup, portableConflict, type LocalModelChoice, type ModelTarget } from '@/features/gateway/local-model-match';
+import { isLocalModel, localEngineForModel, localEngineName, chatModelChoices, modelConnectionKey, modelIsOnline, needsModelSetup, portableConflict, type LocalModelChoice, type ModelTarget } from '@/features/gateway/local-model-match';
 import { ConversationMemory, memoryRevisionInstruction, type MemoryRevisionRequest } from './ConversationMemory';
 import { useConversationSuggestion } from './use-conversation-suggestion';
 import { ProjectBrief } from './ProjectBrief';
@@ -28,11 +30,16 @@ const MessageBubble = lazy(() => import("./MessageBubble").then((module) => ({ d
 const ModelConnectionWizard = lazy(() => import('@/features/gateway/ModelConnectionWizard').then(module => ({ default: module.ModelConnectionWizard })));
 const TaskConversation = lazy(() => import('./TaskConversation').then(module => ({ default: module.TaskConversation })));
 
+function readingSelection(scroller: HTMLElement) {
+  const selection = window.getSelection();
+  return !!selection && !selection.isCollapsed && scroller.contains(selection.anchorNode);
+}
+
 export function ChatPage() {
   const location = useLocation();
   const workspaceId = useWorkspaceStore(state => state.activeId);
   const task = new URLSearchParams(location.search).get('task');
-  if (task && task !== 'new') return <Suspense fallback={<LoadingState label="正在打开任务…" />}><TaskConversation key={`${workspaceId}:${task}`} runId={task} /></Suspense>;
+  if (task && task !== 'new') return <Suspense fallback={<LoadingState label={tr("正在打开任务…")} />}><TaskConversation key={`${workspaceId}:${task}`} runId={task} /></Suspense>;
   return <ChatConversation taskDraft={task === 'new'} />;
 }
 
@@ -90,19 +97,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const openSetup = (preferred?: ModelTarget & { id?: string }) => setSetup({ preferred, workspaceId, sessionId: session?.id, draftId: draftSessionId });
   const { engines, operate, refetch: scanEngines, isFetching: scanningEngines, isPending: readingEngines } = useLocalEngines(projectPath, workspaceReady && modelsReady);
   const effectiveModel = selectedChatModel(models, session?.modelId ?? '', workspaceModelId);
-  const modelChoices = useMemo(() => {
-    const choices = localModelChoices(models, engines, effectiveModel?.id);
-    const candidates = effectiveModel ? [effectiveModel, ...models] : models;
-    const seen = new Set(choices.map(choice => choice.key));
-    for (const config of candidates) {
-      if (isLocalModel(config)) continue;
-      const key = modelConnectionKey(config);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      choices.push({ key, name: config.name || config.model_name, config, target: config });
-    }
-    return choices;
-  }, [models, engines, effectiveModel]);
+  const modelChoices = useMemo(() => chatModelChoices(models, engines, effectiveModel?.id), [models, engines, effectiveModel]);
   const engine = localEngineForModel(engines, effectiveModel);
   const competingEngine = portableConflict(engines, engine);
   const grant = useEnginePreferences(state => effectiveModel && state.grants[effectiveModel.id]);
@@ -115,7 +110,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   const generatingMessage = streaming ? session?.messages.find(message => message.id === generation.messageId) : undefined;
   const otherGeneration = !!generation && !streaming;
   const localStarting = localOperation?.key === identity && localOperation.busy || engine?.state === 'starting';
-  const localChoice = effectiveModel && modelChoices.find(choice => choice.key === modelConnectionKey(effectiveModel));
+  const localChoice = effectiveModel && modelChoices.find(choice => choice.config?.id === effectiveModel.id);
   const localOffline = !!engine && !modelIsOnline(localChoice);
   useEffect(() => {
     if (streaming) {
@@ -142,7 +137,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
     if (engine.state !== 'stopped') return;
     setLocalOperation({ key: identity, busy: true, error: '' });
     void operate(engine, 'start', effectiveModel?.model_name).then(next => {
-      setLocalOperation({ key: identity, busy: false, error: next.state === 'online' ? '' : next.error || '本地服务未能启动。' });
+      setLocalOperation({ key: identity, busy: false, error: next.state === 'online' ? '' : next.error || tr("本地服务未能启动。") });
     }, error => setLocalOperation({ key: identity, busy: false, error: errMessage(error) }));
   }, [engine, identity, permission, setup, generation, operate, ready, workspaceReady, session?.id, restoredSession, effectiveModel?.enabled, competingEngine]);
   useEffect(()=>{
@@ -157,7 +152,15 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
     const scroller = node?.parentElement;
     if (!node || !scroller || hasSearchTarget) return;
     const follow = () => {
-      if (nearBottom.current) scroller.scrollTop = scroller.scrollHeight;
+      if (!nearBottom.current) return;
+      if (readingSelection(scroller)) {
+        if (scroller.scrollHeight > scroller.clientHeight + scroller.scrollTop + 1) {
+          nearBottom.current = false;
+          setShowLatest(true);
+        }
+        return;
+      }
+      scroller.scrollTop = scroller.scrollHeight;
     };
     follow();
     // Streamed Markdown lays out after the message store updates.
@@ -213,7 +216,8 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
     if (state.modelSelection) return;
     const selected = models.find(model => model.id === modelId && model.enabled !== false);
     if (!selected) return;
-    const local = modelChoices.find(choice => choice.key === modelConnectionKey(selected));
+    const local = modelChoices.find(choice => choice.config?.id === selected.id)
+      ?? modelChoices.find(choice => choice.key === modelConnectionKey(selected));
     if (local && needsModelSetup(local)) {
       handledIntents.current.add(intentEntry);
       setSetup({ preferred: selected, workspaceId, draftId: draftSessionId });
@@ -240,13 +244,13 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
   }, [scanningEngines, modelSelection, intent, intentEntry, intentResolution.status, intentResolution.model?.id, acceptModelIntent]);
   useEffect(() => {
     if (!ready || !workspaceReady || intentPending || hasSearchTarget) return;
-    const frame = requestAnimationFrame(() => pageRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入问题"]')?.focus({ preventScroll: true }));
+    const frame = requestAnimationFrame(() => pageRef.current?.querySelector<HTMLTextAreaElement>('textarea[data-chat-input]')?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [ready, workspaceReady, session?.id, intentPending, hasSearchTarget]);
   useEffect(() => {
     if (hasSearchTarget) return;
     if (searchTarget) setSearchTarget(null);
-    if (nearBottom.current && scrollRef.current) scrollRef.current.scrollTop = session?.messages.length ? scrollRef.current.scrollHeight : 0;
+    if (nearBottom.current && scrollRef.current && !readingSelection(scrollRef.current)) scrollRef.current.scrollTop = session?.messages.length ? scrollRef.current.scrollHeight : 0;
   }, [session?.messages, activeId, hasSearchTarget, searchTarget]);
 
   const send = useCallback((text: string, options?: Partial<ChatSubmitOptions> & { regenerateFrom?: string }) => {
@@ -263,26 +267,28 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
       return true;
     }
     const currentDefault = workspace.workspaces.find(item => item.id === workspaceId)?.default_model_id ?? '';
-    const blocker = chatCapabilityBlocker(selectedChatModel(models, current?.modelId ?? '', currentDefault), !!options?.agentMode);
+    const controller = selectedChatModel(models, current?.modelId ?? '', currentDefault);
+    const blocker = chatCapabilityBlocker(controller, !!options?.agentMode && !options.authorization?.collaboration);
     if (blocker) { setCapabilityError(blocker); return false; }
     setCapabilityError('');
     const id = current?.id ?? state.newSession(draftSessionId);
-    const started = !!id && sendChat(id, text, options);
+    const started = !!id && sendChat(id, text, { ...options, recipient: recipientScope(controller) });
+    if (!started && options?.authorization?.collaboration) setCapabilityError(tr("会话模型或项目范围已变化，请重新核对协作分工。"));
     if (started) { setSearchTarget(null); nearBottom.current = true; setShowLatest(false); }
     return started;
   }, [session, models, workspaceId, ready, workspaceReady, usableModels.length, intentPending, modelSelection, restoredSession, draftSessionId, localOffline, localStarting]);
   async function useSetupModel(model: ModelConfig) {
-    if (!pageMounted.current || !setup || setup !== setupRef.current || useWorkspaceStore.getState().activeId !== setup.workspaceId) throw new Error('工作区已切换，请重新选择模型。');
+    if (!pageMounted.current || !setup || setup !== setupRef.current || useWorkspaceStore.getState().activeId !== setup.workspaceId) throw new Error(tr("工作区已切换，请重新选择模型。"));
     const state = useChatStore.getState();
     const current = activeWorkspaceSession(state.sessions, state.activeId, workspaceId);
     let id = setup.sessionId ?? setup.draftId;
     if (intentPending && current?.messages.length) id = state.newSession(setup.draftId);
     else if (!current) id = state.newSession(id);
     else if (current.id !== id) {
-      if (!intentPending) throw new Error('会话已切换，请重新选择。');
+      if (!intentPending) throw new Error(tr("会话已切换，请重新选择。"));
       id = current.id;
     }
-    if (!id || !await useChatStore.getState().setModel(model.id)) throw new Error(useChatStore.getState().modelSelectionError || '无法切换模型');
+    if (!id || !await useChatStore.getState().setModel(model.id)) throw new Error(useChatStore.getState().modelSelectionError || tr("无法切换模型"));
     if (setup !== setupRef.current || useWorkspaceStore.getState().activeId !== workspaceId) return;
     setSetup(null);
     void scanEngines();
@@ -311,7 +317,7 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
     setShowLatest(false);
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   };
-  const title = taskDraft && !session?.messages.length ? '新建任务' : session?.messages.length ? session.title : '新对话';
+  const title = taskDraft && !session?.messages.length ? tr("新建任务") : session?.messages.length ? session.title : tr("新对话");
   const lastUser = session?.messages.slice().reverse().find(message => message.role === 'user');
   const taskContext = lastUser && (lastUser.sourceProjectPath ?? '') === projectPath
     ? splitProjectReferences(lastUser.content).filter((_, index) => index % 2 === 0).join(' ').trim() : undefined;
@@ -330,68 +336,61 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
       : 'idle';
   const lifecycleLabel =
     streaming && generation ? generationLabel(generatingMessage, generation.phase)
-      : localStarting ? '正在启动本地模型…'
-      : justSettled ? '回复已完成'
+      : localStarting ? tr("正在启动本地模型…")
+      : justSettled ? tr("回复已完成")
       : '';
-  const scrollToLatest = () => {
-    setSearchTarget(null);
-    nearBottom.current = true;
-    setShowLatest(false);
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  };
   return (
     <div ref={pageRef} className="ns-chat flex h-full min-h-0" data-chat-state={lifecycleState}>
       <div className="ns-chat-column flex min-w-0 flex-1 flex-col">
         {!briefVisible && <ViewHeader title={title} className="ns-chat-view-header" />}
-        {modelSelectionError && <div role="alert" className="ns-chat-rail ns-chat-status-strip text-signal"><span>{modelSelectionError}</span><Button variant="ghost" size="sm" onClick={() => { if (intentPending && intentResolution.status === 'ready') void acceptModelIntent(intentResolution.model.id); else setRestoreAttempt(value => value + 1); }}>重试读取或切换</Button></div>}
-        {modelSelection && <p role="status" className="ns-chat-rail ns-chat-status-strip">正在验证模型连接…</p>}
+        {modelSelectionError && <div role="alert" className="ns-chat-rail ns-chat-status-strip text-signal"><span>{modelSelectionError}</span><Button variant="ghost" size="sm" onClick={() => { if (intentPending && intentResolution.status === 'ready') void acceptModelIntent(intentResolution.model.id); else setRestoreAttempt(value => value + 1); }}>{tr("重试读取或切换")}</Button></div>}
+        {modelSelection && <p role="status" className="ns-chat-rail ns-chat-status-strip">{tr("正在验证模型连接…")}</p>}
         {(localOffline || localStarting) && <div className="ns-chat-rail ns-chat-status-strip">
-          <span role="status" className="min-w-0">{localStarting ? '正在启动模型…' : localOperation?.key === identity && localOperation.error || ((engine ? localEngineName(engine) : '模型') + (engine?.state === 'stopped' ? ' 未启动' : ' 暂不可用'))}</span>
-          {!localStarting && <Button size="sm" variant="outline" disabled={!!generation || !!modelSelection} onClick={() => openSetup(effectiveModel)}>启动模型</Button>}
+          <span role="status" className="min-w-0">{localStarting ? tr("正在启动模型…") : localOperation?.key === identity && localOperation.error || ((engine ? localEngineName(engine) : tr("模型")) + (engine?.state === 'stopped' ? (" " + tr("未启动")) : (" " + tr("暂不可用"))))}</span>
+          {!localStarting && <Button size="sm" variant="outline" disabled={!!generation || !!modelSelection} onClick={() => openSetup(effectiveModel)}>{tr("启动模型")}</Button>}
         </div>}
         {capabilityError && <p role="alert" className="ns-chat-rail ns-chat-status-strip text-signal">{capabilityError}</p>}
         {intentPending && intentResolution.message && (
           <div role={intentResolution.status === 'loading' ? 'status' : 'alert'} className="ns-chat-rail ns-chat-status-strip">
             <span className="min-w-0 flex-1">{intentResolution.message}</span>
-            {intentResolution.status === 'unavailable' && <Button variant="outline" size="sm" onClick={() => { void loadModels(); }}>重试读取模型</Button>}
+            {intentResolution.status === 'unavailable' && <Button variant="outline" size="sm" onClick={() => { void loadModels(); }}>{tr("重试读取模型")}</Button>}
           </div>
         )}
         {otherGeneration && generation && (
           <div role="status" className="ns-chat-rail ns-chat-status-strip">
-            <span className="min-w-0 flex-1 truncate">「{sessions.find((item) => item.id === generation.sessionId)?.title ?? "其他会话"}」正在生成</span>
+            <span className="min-w-0 flex-1 truncate">{tr("「{0}」正在生成", sessions.find((item) => item.id === generation.sessionId)?.title ?? tr("其他会话"))}</span>
             <Button variant="ghost" size="sm" onClick={() => {
               useWorkspaceStore.getState().select(generation.workspaceId ?? 'local');
               selectHistory(generation.sessionId);
-            }}>返回生成中的会话 <ArrowUpRight data-icon="inline-end" /></Button>
+            }}>{tr("返回生成中的会话")} <ArrowUpRight data-icon="inline-end" /></Button>
           </div>
         )}
         {hasSearchTarget && (
-          <div className="ns-chat-rail ns-chat-status-strip"><span role="status" className="min-w-0 flex-1 text-text-2">已定位到匹配消息</span><Button variant="ghost" size="sm" onClick={latest}>返回最新消息</Button></div>
+          <div className="ns-chat-rail ns-chat-status-strip"><span role="status" className="min-w-0 flex-1 text-text-2">{tr("已定位到匹配消息")}</span><Button variant="ghost" size="sm" onClick={latest}>{tr("返回最新消息")}</Button></div>
         )}
         <div className="ns-chat-stage relative flex min-h-0 flex-1 flex-col" data-fresh={briefVisible}>
-          <div key={`messages:${chatKey}`} ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto" aria-label="对话消息" onScroll={() => {
+          <div key={`messages:${chatKey}`} ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto" aria-label={tr("对话消息")} onScroll={() => {
             const element = scrollRef.current;
             if (!element) return;
-            const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
+            const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
+            const atBottom = gap <= 1 || (gap < 100 && !readingSelection(element));
             nearBottom.current = atBottom;
             setShowLatest(!briefVisible && !atBottom && !hasSearchTarget);
           }}>
             {briefVisible ? <div className="ns-chat-rail ns-chat-brief-rail">
               {ready && workspaceReady && project ? <ProjectBrief project={project} model={effectiveModel} readiness={modelReadiness} suggestion={suggestion}
                 onDraft={text => setDraftRequest({ id: crypto.randomUUID(), key: chatKey, text })} />
-                : <LoadingState label="正在读取项目…" />}
+                : <LoadingState label={tr("正在读取项目…")} />}
             </div> : !session?.messages.length && !memoryRevision ? (
               <div className="ns-chat-rail flex min-h-full items-center">
-                <EmptyState title="写下任务目标和完成条件。" />
+                <EmptyState title={tr("写下任务目标和完成条件。")} />
               </div>
             ) : (
-              <Suspense fallback={<LoadingState label="正在打开对话…" />}>
+              <Suspense fallback={<LoadingState label={tr("正在打开对话…")} />}>
                 <div className="ns-chat-rail ns-chat-messages" ref={onMessagesMount}>
                   {session?.messages.map((message) => (
                     <MessageBubble key={message.id} message={message} workspaceId={session.workspaceId ?? 'local'} sessionId={session.id} highlightRequest={hasSearchTarget && searchTarget?.messageId === message.id ? searchTarget.request : undefined} scrollContainer={scrollRef}
-                      onRegenerate={message.id === lastAsstId && !generation && models.length ? () => send("", { regenerateFrom: message.id, agentMode: message.agentMode, reviewedActions: message.reviewedActions }) : undefined} />
+                      onRegenerate={message.id === lastAsstId && !message.collaborationMode && message.agentEngine !== 2 && !generation && models.length ? () => send("", { regenerateFrom: message.id, agentMode: message.agentMode, reviewedActions: message.reviewedActions }) : undefined} />
                   ))}
                   <ConversationMemory key={chatKey} workspaceId={workspaceId} projectPath={projectPath} sessionId={session?.id} modelId={effectiveModel?.id} userMessage={candidateSeed} revisionRequest={memoryRevision} onCloseRevision={() => setMemoryRevision(undefined)} />
                 </div>
@@ -400,13 +399,13 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
           </div>
           {showLatest && !briefVisible && (
             <div className="ns-scroll-latest-wrap">
-              <Button size="sm" variant="outline" className="ns-scroll-latest" onClick={scrollToLatest}>
-                <ArrowDown data-icon="inline-start" aria-hidden="true" />返回最新消息
+              <Button size="sm" variant="outline" className="ns-scroll-latest" onClick={latest}>
+                <ArrowDown data-icon="inline-start" aria-hidden="true" />{tr("返回最新消息")}
               </Button>
             </div>
           )}
         </div>
-        <ChatInput key={`composer:${chatKey}`} attachmentSessionId={composerSessionId} modelChoices={modelChoices} deepSeekOCRAvailable={deepSeekOCRAvailable} selectedModel={effectiveModel}
+        <ChatInput key={`composer:${chatKey}`} attachmentSessionId={composerSessionId} configuredModels={models} modelChoices={modelChoices} deepSeekOCRAvailable={deepSeekOCRAvailable} selectedModel={effectiveModel}
           modelOpenRequest={location.state?.openModelPicker === true ? location.key : undefined}
           onModelRequestHandled={() => {
             if (location.state?.openModelPicker !== true) return;
@@ -422,15 +421,16 @@ function ChatConversation({ taskDraft }: { taskDraft: boolean }) {
             delete state.prepareTask;
             navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state });
           }}
-          onConfigureModel={() => openSetup(effectiveModel && isLocalModel(effectiveModel) ? effectiveModel : undefined)} initialAgentMode={taskDraft}
+          onConfigureModel={() => openSetup(effectiveModel && isLocalModel(effectiveModel) ? effectiveModel : undefined)} initialAgentMode={taskDraft && !location.state?.collaborationTeam}
+          initialCollaboration={taskDraft && location.state?.taskSessionId === session?.id && !session?.messages.length ? location.state?.collaborationTeam : undefined}
           initialText={taskDraft && location.state?.taskSessionId === session?.id && typeof location.state?.taskGoal === 'string' ? location.state.taskGoal : ''}
           lifecycleState={lifecycleState} lifecycleLabel={lifecycleLabel} modelReadiness={modelReadiness}
           draftRequest={draftRequest?.key === chatKey ? draftRequest : undefined}
           onModelChange={chooseModel} streaming={streaming} modelBusy={otherGeneration || !ready || !workspaceReady || !modelsReady || !!modelSelection || localStarting}
           busy={otherGeneration || !ready || !workspaceReady || intentPending || !!modelSelection || localStarting || (!!session && restoredSession !== session.id)} blocked={localOffline} onSend={send} onStop={() => { void cancelGeneration(); }} />
         <Dialog open={!!setup} onOpenChange={open => { if (!open) dismissSetup(); }}>
-          {setup && <DialogContent className="ns-model-connection-dialog"><DialogTitle>选择模型</DialogTitle><DialogDescription className="sr-only">选择当前对话使用的本地模型。</DialogDescription>
-            <Suspense fallback={<LoadingState label="正在读取本机模型…" />}><ModelConnectionWizard preferred={setup.preferred} onUse={useSetupModel} /></Suspense>
+          {setup && <DialogContent className="ns-model-connection-dialog"><DialogTitle>{tr("选择模型")}</DialogTitle><DialogDescription className="sr-only">{tr("选择当前对话使用的本地模型。")}</DialogDescription>
+            <Suspense fallback={<LoadingState label={tr("正在读取本机模型…")} />}><ModelConnectionWizard preferred={setup.preferred} onUse={useSetupModel} /></Suspense>
           </DialogContent>}
         </Dialog>
       </div>

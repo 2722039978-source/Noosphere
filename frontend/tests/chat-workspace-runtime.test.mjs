@@ -124,6 +124,10 @@ test('foreign workspace backups create isolated selectable workspaces and repeat
   globalThis.__workspaceChatApi.listWorkspaces=async()=>({workspaces:runtime.useWorkspaceStore.getState().workspaces});
   globalThis.__workspaceChatApi.saveWorkspace=async(input)=>({...workspace(`restored-${++count}`,''),...input,project_id:''});
   const incoming={sessions:['one','two'].map(id=>({id:`foreign-${id}`,workspaceId:'foreign-origin',title:id,modelId:'remote-model',messages:[],createdAt:1,updatedAt:1})),activeId:'foreign-one'};
+  incoming.sessions[0].messages.push(
+    { id: 'registration', role: 'assistant', createdAt: 1, content: '', agentRunId: 'pending', agentEngine: 2, status: 'registered' },
+    { id: 'delivered', role: 'assistant', createdAt: 2, content: '原来的答复', agentRunId: 'done', agentEngine: 2, status: 'completed' },
+  );
   const backup=JSON.stringify({format:'noosphere-chat-backup',version:1,state:incoming});
   await runtime.importChatBackup(backup);
   const restored=runtime.useWorkspaceStore.getState().workspaces.find(w=>w.id==='restored-1');
@@ -131,6 +135,13 @@ test('foreign workspace backups create isolated selectable workspaces and repeat
   assert.equal(restored.project_path,'');assert.equal(restored.project_id,'');
   const sessions=runtime.useChatStore.getState().sessions.filter(s=>s.id.startsWith('foreign-'));
   assert.equal(sessions.length,2);assert.ok(sessions.every(s=>s.workspaceId===restored.id&&s.modelId===''));
+  const [pending, delivered] = sessions.find(session => session.id === 'foreign-one').messages;
+  assert.equal(pending.agentRunId, undefined);
+  assert.equal(pending.status, 'interrupted');
+  assert.match(pending.error, /原工作区/);
+  assert.equal(delivered.agentRunId, undefined);
+  assert.equal(delivered.content, '原来的答复');
+  assert.equal(delivered.status, 'completed');
   await runtime.importChatBackup(backup);assert.equal(count,1);
 });
 
@@ -271,6 +282,14 @@ test('Agent retains complete recent UTF-8 turns within the 48 KiB goal budget', 
   assert.ok(!goal.includes('old question') && !goal.includes('old answer'));
   assert.ok(Buffer.byteLength(goal) > 32000 && Buffer.byteLength(goal) <= 48 * 1024);
   await new Promise(resolve => setTimeout(resolve, 0));
+  const registered = runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.at(-1);
+  assert.equal(registered.status, 'registered');
+  assert.equal(registered.streaming, false);
+  assert.equal(registered.content, '');
+  assert.equal(runtime.chatRunner.active, null);
+  await runtime.flushChatPersistence();
+  await runtime.useChatStore.persist.rehydrate();
+  assert.equal(runtime.useChatStore.getState().sessions.find(s => s.id === id).messages.at(-1).status, 'registered');
 });
 
 test('manual session names are trimmed, validated, saved, and present in exported backups', async () => {
@@ -339,7 +358,12 @@ test('rehydration only writes interrupted sessions, and an unchanged model bindi
   const store = runtime.useChatStore.getState();
   const id = store.newSession();
   await store.setModel('current');
-  for (const [key, extras] of [['partial', {}], ['registered', { agentEngine: 2, agentRunId: 'registered' }]]) {
+  for (const [key, extras] of [
+    ['partial', {}],
+    ['finished', { agentEngine: 2, agentRunId: 'finished', content: 'persisted worker answer' }],
+    ['registered', { agentEngine: 2, agentRunId: 'registered' }],
+    ['legacy', { agentRunId: 'legacy' }],
+  ]) {
     store.appendMessage(id, { id: key, role: 'assistant', content: '', streaming: true, createdAt: 1, ...extras });
   }
   await runtime.flushChatPersistence();
@@ -353,7 +377,12 @@ test('rehydration only writes interrupted sessions, and an unchanged model bindi
     await runtime.useChatStore.persist.rehydrate();
     assert.equal(await runtime.flushChatPersistence(), true);
     const session = runtime.useChatStore.getState().sessions.find(s => s.id === id);
-    assert.deepEqual(session.messages.map(m => [m.streaming, m.status]), [[false, 'interrupted'], [false, 'completed']]);
+    assert.deepEqual(session.messages.map(m => [m.streaming, m.status]), [
+      [false, 'interrupted'], [false, 'completed'], [false, 'registered'], [false, 'disconnected'],
+    ]);
+    assert.equal(session.messages[1].content, 'persisted worker answer');
+    assert.equal(session.messages[2].content, '');
+    assert.match(session.messages[3].error, /重连/);
   };
   await restore();
   assert.deepEqual(puts, [id]);
@@ -433,4 +462,68 @@ test('token batches update the live bubble without invalidating the conversation
   assert.equal(final.find(s => s.id === id).messages.at(-1).content, 'x'.repeat(100));
   assert.equal(final.find(s => s.id === id).messages.at(-1).streaming, false);
   await runtime.flushChatPersistence();
+});
+
+test('one collaborative v2 request omits unrelated history and protects derived follow-ups on model change', async () => {
+  runtime.useWorkspaceStore.getState().select('alpha');
+  const store = runtime.useChatStore.getState();
+  const id = store.newSession();
+  const recipient = { controller: 'lead', origin: 'http://localhost', model: 'lead', localOnly: true, fingerprint: 'f1' };
+  const authorization = { engine_version: 2, mode: 'review', authorized_binding_id: '', collaboration: {
+    version: 1, mode: 'research', local_only: true, roles: [
+      { model_id: 'lead', duty: '主控', materials: ['attachments'], expected_fingerprint: 'f1' },
+      { model_id: 'participant #/%', duty: '核对', materials: [] },
+    ],
+  } };
+  store.appendMessage(id, { id: 'prior-u', role: 'user', content: 'UNSHARED', createdAt: 1 });
+  store.appendMessage(id, { id: 'prior-a', role: 'assistant', content: 'ANSWER', reasoningContent: 'PRIVATE', createdAt: 1 });
+  const before = { requests: requests.length, searches: searches.length };
+  const submissions = [];
+  const api = globalThis.__workspaceChatApi;
+  const original = api.submitWorkspaceRun;
+  try {
+    api.submitWorkspaceRun = async (ws, kind, title, input) => {
+      submissions.push({ ws, kind, input });
+      return { workspace_id: ws, session_id: id, kind, id: 'joined', engine_version: 2, collaboration_mode: 'research' };
+    };
+    const options = { agentMode: true, authorization, recipient, attachments: [{ name: '夹具.md', id: 'f1', size: 9, source_hash: 'f'.repeat(64) }] };
+    assert.equal(runtime.sendChat(id, '换连接', { ...options, recipient: { ...recipient, fingerprint: 'wrong' } }), false);
+    assert.equal(runtime.sendChat(id, '换模式', { ...options, agentMode: false }), false);
+    assert.equal(runtime.sendChat(id, '本机目标', options), true);
+    await tick();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(submissions.length, 1);
+    const { input, kind, ws } = submissions[0];
+    assert.equal(ws, 'alpha');
+    assert.equal(kind, 'agent');
+    assert.equal(input.goal, '本机目标');
+    assert.equal(input.model_id, 'lead');
+    assert.deepEqual(input.collaboration, authorization.collaboration);
+    assert.deepEqual(input.attachment_turn.ids, ['f1']);
+    assert.ok(input.request_id);
+    assert.doesNotMatch(JSON.stringify(input), /UNSHARED|ANSWER|PRIVATE/);
+    assert.equal(requests.length, before.requests);
+    assert.equal(searches.length, before.searches);
+    const messages = () => runtime.useChatStore.getState().sessions.find(s => s.id === id).messages;
+    assert.equal(messages().at(-1).status, 'registered');
+    assert.equal(messages().at(-1).agentRunId, 'joined');
+    assert.equal(messages().at(-1).content, '');
+    store.updateMessage(id, messages().at(-1).id, { content: '受限成果', status: 'completed' });
+    assert.equal(runtime.sendChat(id, '继续', { recipient }), true);
+    resolveSearch({ workspace_id: 'alpha', project_id: 'project-alpha', context: '', citations: [], warnings: [], mode: 'lexical' });
+    await tick();
+    assert.match(JSON.stringify(requests.at(-1)[1]), /受限成果/);
+    requests.at(-1)[2].onmessage({ done: true, content: '延续受限信息' });
+    await store.setModel('other');
+    assert.equal(runtime.sendChat(id, '新问题', { recipient: { ...recipient, controller: 'other', localOnly: false } }), true);
+    resolveSearch({ workspace_id: 'alpha', project_id: 'project-alpha', context: '', citations: [], warnings: [], mode: 'lexical' });
+    await tick();
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)[1]), /受限|本机目标/);
+    assert.equal(requests.length, before.requests + 2);
+    requests.at(-1)[2].onmessage({ done: true, content: '新回答' });
+    assert.equal(submissions.length, 1);
+  } finally {
+    api.submitWorkspaceRun = original;
+    await runtime.cancelGeneration();
+  }
 });

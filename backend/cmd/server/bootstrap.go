@@ -120,7 +120,7 @@ func bootstrapWithParent(cfg *config.AppConfig, parent context.Context) *App {
 			manager.RegisterRoutes(mux)
 		} else {
 			app.Actions = actions
-			manager.RegisterRoutesWithApprovals(mux, actions.PendingCounts)
+			manager.RegisterRoutesWithApprovals(mux, actions.PendingCounts, actions.PendingRunIDs)
 			actions.RegisterRoutes(mux)
 			lc.SetState("agent_actions", core.StateRunning)
 		}

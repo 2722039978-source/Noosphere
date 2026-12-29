@@ -60,9 +60,12 @@ type ToolMessage struct {
 	responsesOutput []json.RawMessage
 }
 type ToolResponse struct {
-	Message   ToolMessage
-	TokensIn  int
-	TokensOut int
+	Message    ToolMessage
+	Model      string
+	Attempts   int
+	UsageKnown bool
+	TokensIn   int
+	TokensOut  int
 }
 
 // Optional capability: existing text-only providers are not coerced into tools.
@@ -71,6 +74,7 @@ type ToolProvider interface {
 }
 
 func (p *OpenAIProvider) ChatTools(ctx context.Context, model string, messages []ToolMessage, tools []ToolDefinition, opts ChatOptions) (*ToolResponse, error) {
+	ctx, attempts := WithAttempts(ctx)
 	if opts.SystemPrompt != "" {
 		messages = append([]ToolMessage{{Role: "system", Content: opts.SystemPrompt}}, messages...)
 	}
@@ -99,7 +103,7 @@ func (p *OpenAIProvider) ChatTools(ctx context.Context, model string, messages [
 		var upstream *UpstreamHTTPError
 		if errors.As(err, &upstream) {
 			// The upstream may only serve function tools over the Responses API.
-			if opts.ToolTransport == "" && upstream.Status == 400 && prefersResponses(upstream.Detail) {
+			if opts.ToolTransport == "" && upstream.Status == 400 && prefersResponses(upstream.Detail) && attempts.Count() < MaxRequestAttempts {
 				return p.chatToolsResponses(ctx, model, messages, tools, opts)
 			}
 		}
@@ -111,44 +115,45 @@ func (p *OpenAIProvider) ChatTools(ctx context.Context, model string, messages [
 		return nil, err
 	}
 	var result struct {
+		Model   string `json:"model"`
 		Choices []struct {
 			Message      completionToolMessage `json:"message"`
 			FinishReason string                `json:"finish_reason"`
 		} `json:"choices"`
-		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-		} `json:"usage"`
+		Usage completionUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("invalid structured model response")
 	}
+	reply := &ToolResponse{Model: result.Model, Attempts: attempts.Count()}
+	reply.TokensIn, reply.TokensOut, reply.UsageKnown = reportedUsage(result.Usage.Input, result.Usage.Output)
 	if len(result.Choices) != 1 {
-		return nil, fmt.Errorf("expected one model choice")
+		return reply.checked("invalid_tool")
 	}
 	choice := result.Choices[0]
-	switch choice.FinishReason {
-	case "", "stop", "tool_calls":
-	case "length", "content_filter", "insufficient_system_resource", "aborted":
-		return nil, fmt.Errorf("model response incomplete (%s)", choice.FinishReason)
-	default:
-		return nil, fmt.Errorf("model response incomplete")
+	reply.Message = choice.Message.ToolMessage
+	reply.Message.Role = "assistant"
+	if choice.Message.Refusal != "" {
+		return reply.checked("filtered")
 	}
-	message := choice.Message.ToolMessage
-	message.Role = "assistant"
+	if choice.FinishReason != "" && choice.FinishReason != "stop" && !(choice.FinishReason == "tool_calls" && len(reply.Message.ToolCalls) > 0) {
+		reason := finishProblem(choice.FinishReason)
+		if reason == "" {
+			reason = "incomplete"
+		}
+		return reply.checked(reason)
+	}
 	if p.deepSeekProtocol && choice.Message.Reasoning != nil {
-		message.ReasoningContent = *choice.Message.Reasoning
-		message.reasoningPresent = true
+		reply.Message.ReasoningContent = *choice.Message.Reasoning
+		reply.Message.reasoningPresent = true
 	}
-	if err := validateToolMessage(message); err != nil {
-		return nil, err
-	}
-	return &ToolResponse{Message: message, TokensIn: result.Usage.PromptTokens, TokensOut: result.Usage.CompletionTokens}, nil
+	return reply.checked("")
 }
 
 // completionToolMessage exposes provider reasoning only on the model request.
 type completionToolMessage struct {
 	ToolMessage
+	Refusal   string  `json:"refusal,omitempty"`
 	Reasoning *string `json:"reasoning_content,omitempty"`
 }
 
@@ -183,6 +188,16 @@ func toolRequestLimit(needsVision bool) int {
 }
 
 func (p *OpenAIProvider) toolRequestError(err error) error {
+	var denied *sendCheckError
+	if errors.As(err, &denied) {
+		return denied
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
 	var upstream *UpstreamHTTPError
 	if !errors.As(err, &upstream) {
 		return fmt.Errorf("tool request: %s", p.redact(err.Error()))
@@ -190,7 +205,7 @@ func (p *OpenAIProvider) toolRequestError(err error) error {
 	// An upstream error can echo the request, including attached pixels or
 	// private reasoning. Preserve only the HTTP status and context signal.
 	detail := strings.ToLower(upstream.Detail)
-	if strings.Contains(detail, "context_length_exceeded") || strings.Contains(detail, "context window") || strings.Contains(detail, "context length") {
+	if (upstream.Status == 400 || upstream.Status == 413 || upstream.Status == 422) && (strings.Contains(detail, "context_length_exceeded") || strings.Contains(detail, "context window") || strings.Contains(detail, "context length")) {
 		return fmt.Errorf("structured tool request failed (HTTP %d) because the model context length was exceeded", upstream.Status)
 	}
 	return fmt.Errorf("structured tool request failed (HTTP %d). Check model tool support and configuration", upstream.Status)

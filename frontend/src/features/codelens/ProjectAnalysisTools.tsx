@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -56,26 +57,26 @@ function FileAnalysis({ scope, selection }: { scope: SourceScope; selection?: Fi
   const analyzed = result.data?.file;
 
   return <details ref={disclosure} id="file-analysis" className="ns-shell min-w-0 rounded-panel border border-border-seam px-4 py-1">
-    <summary className="w-fit cursor-pointer rounded-control py-2 text-ui font-medium">文件结构</summary>
+    <summary className="w-fit cursor-pointer rounded-control py-2 text-ui font-medium">{tr("文件结构")}</summary>
     <div className="space-y-3 py-2">
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (validPath && !result.isPending) result.mutate(file.trim()); }}>
         <div className="grid min-w-0 flex-1 gap-1">
-          <label htmlFor="analysis-path" className="text-label text-text-2">分析文件路径</label>
+          <label htmlFor="analysis-path" className="text-label text-text-2">{tr("分析文件路径")}</label>
           <Input id="analysis-path" ref={input} value={file} onChange={event => setFile(event.target.value)}
-            placeholder="输入项目内的相对路径" maxLength={1024} />
+            placeholder={tr("输入项目内的相对路径")} maxLength={1024} />
         </div>
-        <Button type="submit" variant="secondary" disabled={!validPath || result.isPending}>{result.isPending ? '分析中…' : '分析'}</Button>
+        <Button type="submit" variant="secondary" disabled={!validPath || result.isPending}>{result.isPending ? tr("分析中…") : tr("分析")}</Button>
       </form>
-      {file.trim() && !validPath && <p className="text-label text-text-3">请输入当前项目内的相对路径。</p>}
+      {file.trim() && !validPath && <p className="text-label text-text-3">{tr("请输入当前项目内的相对路径。")}</p>}
       {result.error && <p role="alert" className="break-words text-label text-err">{errMessage(result.error)}</p>}
-      {analyzed && !entities.length && <p role="status" className="text-label text-text-3">此文件没有返回可展示的函数或类型。</p>}
-      {analyzed && entities.length > 0 && <ul aria-label="文件结构" className="divide-y divide-border-soft">
+      {analyzed && !entities.length && <p role="status" className="text-label text-text-3">{tr("此文件没有返回可展示的函数或类型。")}</p>}
+      {analyzed && entities.length > 0 && <ul aria-label={tr("文件结构")} className="divide-y divide-border-soft">
         {entities.map((entity, index) => <li key={index} className="flex flex-wrap items-center gap-2 py-2 text-label">
           <strong className="break-all font-medium">{entity.name}</strong>
           <span className="text-text-3">{entity.type}</span>
           {Number.isSafeInteger(entity.line) && entity.line > 0 && <Button type="button" size="sm" variant="ghost" className="font-mono"
             onClick={event => onOpen({ file: analyzed, start_line: entity.line, end_line: entity.line, symbol: entity.name }, event.currentTarget)}>
-            第 {entity.line} 行
+            {tr("第 {0} 行", entity.line)}
           </Button>}
         </li>)}
       </ul>}
@@ -101,7 +102,7 @@ function ArtifactAnalysis({ scope }: { scope: SourceScope }) {
     if (!sourceScopeCurrent(scope, false)) return;
     openInspection({
       title: record.path,
-      description: record.tool === 'inspect-pe-imports' ? 'PE 导入表' : 'Go 构建信息',
+      description: record.tool === 'inspect-pe-imports' ? tr("PE 导入表") : tr("Go 构建信息"),
       content: <ArtifactEvidence key={record.id} workspaceId={scope.workspaceId} id={record.id} initial={record} />,
     }, trigger);
   }
@@ -113,34 +114,34 @@ function ArtifactAnalysis({ scope }: { scope: SourceScope }) {
   }
 
   return <details className="ns-shell min-w-0 rounded-panel border border-border-seam px-4 py-1">
-    <summary className="w-fit cursor-pointer rounded-control py-2 text-ui font-medium">产物分析</summary>
+    <summary className="w-fit cursor-pointer rounded-control py-2 text-ui font-medium">{tr("产物分析")}</summary>
     <div className="space-y-3 py-2">
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (validPath && !result.isPending) result.mutate(); }}>
         <div className="grid min-w-0 flex-1 gap-1">
-          <label htmlFor="artifact-source-path" className="text-label text-text-2">产物相对路径</label>
+          <label htmlFor="artifact-source-path" className="text-label text-text-2">{tr("产物相对路径")}</label>
           <Input id="artifact-source-path" value={path} onChange={event => setPath(event.target.value)}
-            placeholder="输入项目内的可执行文件路径" maxLength={1024} />
+            placeholder={tr("输入项目内的可执行文件路径")} maxLength={1024} />
         </div>
         <div className="grid gap-1">
-          <label htmlFor="artifact-source-tool" className="text-label text-text-2">产物分析类型</label>
+          <label htmlFor="artifact-source-tool" className="text-label text-text-2">{tr("产物分析类型")}</label>
           <Select value={tool} onValueChange={value => setTool(value as ArtifactTool)}>
             <SelectTrigger id="artifact-source-tool"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="inspect-pe-imports">PE 导入表</SelectItem>
-              <SelectItem value="inspect-go-binary">Go 构建信息</SelectItem>
+              <SelectItem value="inspect-pe-imports">{tr("PE 导入表")}</SelectItem>
+              <SelectItem value="inspect-go-binary">{tr("Go 构建信息")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
-        <Button type="submit" variant="secondary" disabled={!validPath || result.isPending}>{result.isPending ? '分析中…' : '分析产物'}</Button>
+        <Button type="submit" variant="secondary" disabled={!validPath || result.isPending}>{result.isPending ? tr("分析中…") : tr("分析产物")}</Button>
       </form>
-      {path.trim() && !validPath && <p className="text-label text-text-3">请输入当前项目内的相对路径。</p>}
+      {path.trim() && !validPath && <p className="text-label text-text-3">{tr("请输入当前项目内的相对路径。")}</p>}
       {result.error && <p role="alert" className="break-words text-label text-err">{errMessage(result.error)}</p>}
-      {result.data && <div className="space-y-2 text-label" aria-label="产物分析结果">
-        <p role="status" className="break-all">已保存 <code>{result.data.path}</code></p>
+      {result.data && <div className="space-y-2 text-label" aria-label={tr("产物分析结果")}>
+        <p role="status" className="break-all">{tr("已保存")} <code>{result.data.path}</code></p>
         <p className="break-all text-text-3">SHA-256 <code>{result.data.source_hash}</code></p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={event => inspect(result.data!, event.currentTarget)}>打开 REA 记录</Button>
-          <Button type="button" variant="secondary" size="sm" onClick={() => attach(result.data!)}>带入对话</Button>
+          <Button type="button" variant="outline" size="sm" onClick={event => inspect(result.data!, event.currentTarget)}>{tr("打开 REA 记录")}</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={() => attach(result.data!)}>{tr("带入对话")}</Button>
         </div>
       </div>}
     </div>

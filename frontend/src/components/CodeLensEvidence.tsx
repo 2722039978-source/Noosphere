@@ -1,3 +1,4 @@
+import { tr } from '../lib/language.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, errMessage, type ArtifactRecord, type SourceExcerpt, type SourceLocation } from '@/lib/api';
 import { sourcePreviewLines, sourcePreviewWindow } from '@/components/workbench/source-preview';
@@ -24,12 +25,12 @@ function EvidenceDrawer({ label, title, description, children }: {
 
 export function SourceEvidenceButton({ workspaceId, location, label }: { workspaceId: string; location: SourceLocation; label?: string }) {
   const endLine = Math.min(location.end_line, location.start_line + 199);
-  return <EvidenceDrawer label={label ?? `${location.file}:${location.start_line}`} title={location.file} description={`源码 · 第 ${location.start_line} 至 ${location.end_line} 行`}>
+  return <EvidenceDrawer label={label ?? `${location.file}:${location.start_line}`} title={location.file} description={tr("源码 · 第 {0} 至 {1} 行", location.start_line, location.end_line)}>
     <SourceEvidence key={`${workspaceId}:${location.file}:${location.start_line}:${endLine}:${location.source_hash}`} workspaceId={workspaceId} location={{ ...location, end_line: endLine }} />
   </EvidenceDrawer>;
 }
 
-export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel = '回答时保存的节选', focusCited = false }: {
+export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel = tr("回答时保存的节选"), focusCited = false }: {
   workspaceId: string; location: SourceLocation; snapshot?: string; snapshotLabel?: string; focusCited?: boolean;
 }) {
   const { file, start_line, end_line, source_hash } = location;
@@ -55,7 +56,7 @@ export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel 
       if (!active) return;
       if (!value || value.file !== file || value.start_line !== request.start_line ||
         !Number.isSafeInteger(value.end_line) || value.end_line < request.start_line || value.end_line > request.end_line) {
-        setError('源码响应与请求位置不一致。');
+        setError(tr("源码响应与请求位置不一致。"));
         return;
       }
       setResult(value);
@@ -73,33 +74,33 @@ export function SourceEvidence({ workspaceId, location, snapshot, snapshotLabel 
     if (focusCited && document.activeElement?.hasAttribute('data-inspector-heading')) row.focus({ preventScroll: true });
   }, [excerpt, focusCited]);
 
-  if (!result && !error) return <p role="status">正在核对源码版本…</p>;
+  if (!result && !error) return <p role="status">{tr("正在核对源码版本…")}</p>;
   return <div className="grid min-w-0 gap-3">
-    {source_hash && <p className="break-all text-meta text-text-3">引用版本 <code>{source_hash}</code></p>}
-    {versionChanged && <p role="status" className="text-label text-text-2">文件内容已变化。可以更新索引并重新追踪。</p>}
+    {source_hash && <p className="break-all text-meta text-text-3">{tr("引用版本")} <code>{source_hash}</code></p>}
+    {versionChanged && <p role="status" className="text-label text-text-2">{tr("文件内容已变化。可以更新索引并重新追踪。")}</p>}
     {error && <p role="alert" className="text-label text-signal">{error}</p>}
     {excerpt !== undefined && result ? <>
-      <pre aria-label="带行号的源码" className="ns-well max-h-[66vh] overflow-auto rounded-panel border border-border-seam py-2 font-mono text-label leading-5">
+      <pre aria-label={tr("带行号的源码")} className="ns-well max-h-[66vh] overflow-auto rounded-panel border border-border-seam py-2 font-mono text-label leading-5">
         <code className="block min-w-max">{sourcePreviewLines(excerpt, result.start_line, result.end_line).map(row => {
           const cited = row.line >= start_line && row.line <= end_line;
           const focusTarget = focusCited && row.line === start_line;
           return <span key={row.line} data-line={row.line} data-cited={cited} data-inspector-focus-target={focusTarget ? '' : undefined}
             tabIndex={focusTarget ? -1 : undefined} ref={row.line === start_line ? firstCited : undefined} className="ns-source-line flex gap-3 px-3">
-            <span className="min-w-8 shrink-0 select-none text-right text-text-3" aria-label={'第 ' + row.line + ' 行'}>{row.line}</span>
+            <span className="min-w-8 shrink-0 select-none text-right text-text-3" aria-label={tr("第 {0} 行", row.line)}>{row.line}</span>
             <span>{row.text || '\u00a0'}</span>
           </span>;
         })}</code>
       </pre>
-      {excerpt.endsWith('\n[truncated]') && <p className="text-meta text-text-3">源码节选已截断。</p>}
+      {excerpt.endsWith('\n[truncated]') && <p className="text-meta text-text-3">{tr("源码节选已截断。")}</p>}
     </> : snapshot ? <div className="grid gap-2">
       <p className="text-label font-medium">{snapshotLabel}</p>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-border-soft bg-bg-app p-3 text-label">{snapshot}</pre>
-    </div> : !error && !versionChanged && <p role="status" className="text-text-3">此位置暂时没有可显示的源码。</p>}
+    </div> : !error && !versionChanged && <p role="status" className="text-text-3">{tr("此位置暂时没有可显示的源码。")}</p>}
   </div>;
 }
 
 export function ArtifactEvidenceButton({ workspaceId, id, path, record }: { workspaceId: string; id: string; path: string; record?: ArtifactRecord }) {
-  return <EvidenceDrawer label="打开 REA 记录" title={path} description="REA 编译产物分析">
+  return <EvidenceDrawer label={tr("打开 REA 记录")} title={path} description={tr("REA 编译产物分析")}>
     <ArtifactEvidence key={`${workspaceId}:${id}`} workspaceId={workspaceId} id={id} initial={record} />
   </EvidenceDrawer>;
 }
@@ -115,14 +116,14 @@ export function ArtifactEvidence({ workspaceId, id, initial }: { workspaceId: st
     return () => { active = false; };
   }, [workspaceId, id, initial]);
   if (error) return <p role="alert" className="text-err">{error}</p>;
-  if (!result) return <p role="status">正在读取 REA 记录…</p>;
+  if (!result) return <p role="status">{tr("正在读取 REA 记录…")}</p>;
   return <>
     <dl className="space-y-2 break-all text-xs text-text-2">
-      <div><dt className="font-semibold">工具</dt><dd>{result.tool}</dd></div>
-      <div><dt className="font-semibold">文件 SHA-256</dt><dd>{result.source_hash}</dd></div>
-      <div><dt className="font-semibold">分析时间</dt><dd>{new Date(result.observed_at).toLocaleString()}</dd></div>
+      <div><dt className="font-semibold">{tr("工具")}</dt><dd>{result.tool}</dd></div>
+      <div><dt className="font-semibold">{tr("文件 SHA-256")}</dt><dd>{result.source_hash}</dd></div>
+      <div><dt className="font-semibold">{tr("分析时间")}</dt><dd>{new Date(result.observed_at).toLocaleString()}</dd></div>
     </dl>
-    <Button variant="outline" size="sm" type="button" onClick={() => setShowRaw(value => !value)}>{showRaw ? '返回分析结果' : '查看原始 JSON'}</Button>
+    <Button variant="outline" size="sm" type="button" onClick={() => setShowRaw(value => !value)}>{showRaw ? tr("返回分析结果") : tr("查看原始 JSON")}</Button>
     <pre className="max-h-[66vh] overflow-auto whitespace-pre-wrap break-words border border-border-soft p-3 text-xs">{JSON.stringify(showRaw ? result.evidence : result.evidence.normalized_result, null, 2)}</pre>
   </>;
 }

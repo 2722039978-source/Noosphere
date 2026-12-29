@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { modelEngineering, waitForModelEngineeringRun, asModelEngineeringError } from '@/lib/model-engineering-client';
@@ -34,61 +35,61 @@ export function ReleaseDetailPage(){
  const mutate=async(request:ModelEngineeringRequest)=>{if(locked.current)return;locked.current=true;setBusy(true);setError(undefined);setFailed(null);const e=epoch.current;try{const r=await modelEngineering(request);if(epoch.current!==e)return;setPreview(null);if(request.operation==='simulate_release'&&'run_id'in r)setJob(r.run_id);await refreshRef.current();}catch(err){if(epoch.current===e){setError(err);if(asModelEngineeringError(err).code!=='REVISION_CONFLICT')setFailed(request);setPreview(null);await refreshRef.current();}}finally{if(epoch.current===e){locked.current=false;setBusy(false);}}};
  const sim=readSimulation(release?.simulation),counts=release?allocation(release,sim):null,comparison=readComparison(report?.report.analysis);
  const choices=release?commandsFor(release):[];
- return <ModelSpacePage title="模拟发布" actions={
+ return <ModelSpacePage title={tr("模拟发布")} actions={
   <>
-    <Link className={releaseLink} to={NOTEBOOK_ROUTES.releases}>返回发布记录</Link>
-    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refreshRef.current()}>刷新发布状态</Button>
+    <Link className={releaseLink} to={NOTEBOOK_ROUTES.releases}>{tr("返回发布记录")}</Link>
+    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refreshRef.current()}>{tr("刷新发布状态")}</Button>
   </>
  }>
   <ReleaseError error={readError} />
   <ReleaseError error={error} onRetry={failed ? () => void mutate(failed) : undefined} />
-  {failed && <ReleaseEvidence value={failed} title="核对待重试的请求与幂等键" />}
-  {!release ? <LoadingState className="py-8" label="正在读取发布状态…" /> : <>
-    <ReleaseSection title="发布状态" actions={<Badge variant="outline">{releaseStateLabel(release.state)}</Badge>}>
+  {failed && <ReleaseEvidence value={failed} title={tr("核对待重试的请求与幂等键")} />}
+  {!release ? <LoadingState className="py-8" label={tr("正在读取发布状态…")} /> : <>
+    <ReleaseSection title={tr("发布状态")} actions={<Badge variant="outline">{releaseStateLabel(release.state)}</Badge>}>
       <dl className="grid gap-1 break-all text-label text-text-2 sm:grid-cols-2">
-        <div><dt className="inline mr-2">工作流</dt><dd className="inline font-mono">{release.workflow_id}</dd></div>
-        <div><dt className="inline mr-2">发布 ID</dt><dd className="inline font-mono">{release.id}</dd></div>
-        <div className="sm:col-span-2"><dt className="inline mr-2">任务过滤</dt><dd className="inline font-mono">{release.filter_hash}</dd></div>
-        <div><dt className="inline mr-2">版本与路由代次</dt><dd className="inline font-mono">{release.revision} / {release.route_epoch}</dd></div>
+        <div><dt className="inline mr-2">{tr("工作流")}</dt><dd className="inline font-mono">{release.workflow_id}</dd></div>
+        <div><dt className="inline mr-2">{tr("发布 ID")}</dt><dd className="inline font-mono">{release.id}</dd></div>
+        <div className="sm:col-span-2"><dt className="inline mr-2">{tr("任务过滤")}</dt><dd className="inline font-mono">{release.filter_hash}</dd></div>
+        <div><dt className="inline mr-2">{tr("版本与路由代次")}</dt><dd className="inline font-mono">{release.revision} / {release.route_epoch}</dd></div>
       </dl>
       <StageTimeline release={release} />
       <dl className="grid gap-3 rounded-panel border border-border-soft bg-bg-panel p-3 text-label text-text-2 sm:grid-cols-3">
         <div className="min-w-0">
-          <dt>冻结的稳定版本</dt>
+          <dt>{tr("冻结的稳定版本")}</dt>
           <dd className="break-words text-ui font-medium text-text-1">{evaluation?.manifest.stable.model_name || release.stable_revision_id}</dd>
           <dd className="break-all font-mono text-meta">{release.stable_revision_id}</dd>
         </div>
         <div className="min-w-0">
-          <dt>冻结的候选版本</dt>
+          <dt>{tr("冻结的候选版本")}</dt>
           <dd className="break-words text-ui font-medium text-text-1">{evaluation?.manifest.candidate.model_name || release.candidate_revision_id}</dd>
           <dd className="break-all font-mono text-meta">{release.candidate_revision_id}</dd>
         </div>
         <div className="min-w-0">
-          <dt>当前模拟服务版本</dt>
-          <dd className="break-all font-mono text-ui font-medium text-text-1">{release.serving_revision_id || '未报告'}</dd>
-          <dd>原稳定基线 <code className="break-all">{release.previous_stable || '未报告'}</code></dd>
+          <dt>{tr("当前模拟服务版本")}</dt>
+          <dd className="break-all font-mono text-ui font-medium text-text-1">{release.serving_revision_id || tr("未报告")}</dd>
+          <dd>{tr("原稳定基线")} <code className="break-all">{release.previous_stable || tr("未报告")}</code></dd>
         </div>
       </dl>
-      <p className="text-ui">目标候选比例 <code>{release.target_bps / 100}%</code> · 模拟会话准入 {release.admission_enabled ? '开启' : '已关闭'}</p>
+      <p className="text-ui">{tr("目标候选比例")} <code>{release.target_bps / 100}%</code> {tr("· 模拟会话准入")} {release.admission_enabled ? tr("开启") : tr("已关闭")}</p>
       {counts
-        ? <p className="break-words text-label text-text-2">有效模拟分配中候选占 <code>{counts.candidate}/{counts.active}</code>。最近批次分配 <code>{counts.allocated}</code> 项、撤销 <code>{counts.revoked}</code> 项。会话批次 <code>{counts.stage.cohort_id}</code> · 代次 <code>{counts.stage.admission_epoch}</code></p>
-        : <p className="text-label text-text-3">当前代次没有可核对的模拟分配记录。</p>}
-      <p className="text-label text-text-3">晋级依据离线独立案例、分类门槛和观察窗口。模拟会话与重复回放只记录分配和过程。</p>
+        ? <p className="break-words text-label text-text-2">{tr("有效模拟分配中候选占")} <code>{counts.candidate}/{counts.active}</code>{tr("。最近批次分配")} <code>{counts.allocated}</code> {tr("项、撤销")} <code>{counts.revoked}</code> {tr("项。会话批次")} <code>{counts.stage.cohort_id}</code> {tr("· 代次")} <code>{counts.stage.admission_epoch}</code></p>
+        : <p className="text-label text-text-3">{tr("当前代次没有可核对的模拟分配记录。")}</p>}
+      <p className="text-label text-text-3">{tr("晋级依据离线独立案例、分类门槛和观察窗口。模拟会话与重复回放只记录分配和过程。")}</p>
       {sim ? <>
-        <p className="text-label text-text-2">离线来源 {evidenceLabel(sim.offline_source || '未知')} · 场景来源 {sim.source || '未报告'} · 虚拟时间 <code>{sim.clock_seconds}</code> 秒
-          {counts && <> · 本窗口 <code>{Math.max(0, sim.clock_seconds - counts.stage.window_start_seconds)}</code> 秒</>}</p>
-        {sim.alerts.length > 0 && <p role="status" className="text-label text-text-2">模拟告警 {sim.alerts.join('；')}</p>}
-        <ReleaseEvidence value={sim.stages} title="查看会话分配、撤销、独立案例及推理计数" />
-      </> : <p className="text-label text-text-3">模拟分配与观察窗口明细不可用。可查看原始记录。</p>}
-      {release.rollback_until && <p className="text-label text-text-2">按真实时间保留回滚能力，截止 <time dateTime={release.rollback_until} className="font-mono">{new Date(release.rollback_until).toLocaleString()}</time>。</p>}
-      <Link className={releaseLink} to={NOTEBOOK_ROUTES.reports + '/' + encodeURIComponent(release.report_id)}>追溯离线报告与失败案例</Link>
-      <ReleaseEvidence value={release} title="查看已保存的发布状态与身份" />
+        <p className="text-label text-text-2">{tr("离线来源")} {evidenceLabel(sim.offline_source || tr("未知"))} {tr("· 场景来源")} {sim.source || tr("未报告")} {tr("· 虚拟时间")} <code>{sim.clock_seconds}</code> {tr("秒")}
+          {counts && <> {tr("· 本窗口")} <code>{Math.max(0, sim.clock_seconds - counts.stage.window_start_seconds)}</code> {tr("秒")}</>}</p>
+        {sim.alerts.length > 0 && <p role="status" className="text-label text-text-2">{tr("模拟告警")} {sim.alerts.join('；')}</p>}
+        <ReleaseEvidence value={sim.stages} title={tr("查看会话分配、撤销、独立案例及推理计数")} />
+      </> : <p className="text-label text-text-3">{tr("模拟分配与观察窗口明细不可用。可查看原始记录。")}</p>}
+      {release.rollback_until && <p className="text-label text-text-2">{tr("按真实时间保留回滚能力，截止")} <time dateTime={release.rollback_until} className="font-mono">{new Date(release.rollback_until).toLocaleString()}</time>。</p>}
+      <Link className={releaseLink} to={NOTEBOOK_ROUTES.reports + '/' + encodeURIComponent(release.report_id)}>{tr("追溯离线报告与失败案例")}</Link>
+      <ReleaseEvidence value={release} title={tr("查看已保存的发布状态与身份")} />
     </ReleaseSection>
 
-    <ReleaseSection title="规则预览与人工决策">
-      <p className="text-label text-text-2">读取服务端判定后，确认当前操作与版本。提交时服务端再次核对证据和策略。</p>
+    <ReleaseSection title={tr("规则预览与人工决策")}>
+      <p className="text-label text-text-2">{tr("读取服务端判定后，确认当前操作与版本。提交时服务端再次核对证据和策略。")}</p>
       {choices.length ? <>
-        <label className={releaseField}>发布操作
+        <label className={releaseField}>{tr("发布操作")}
           <select className={releaseControl + ' max-w-sm'} disabled={busy} value={command} onChange={event => {
             setCommand(event.target.value as ReleaseCommand);
             setPreview(null);
@@ -99,22 +100,22 @@ export function ReleaseDetailPage(){
           </select>
         </label>
         <div className={releaseActions}>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void inspect()}>读取操作规则</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void inspect()}>{tr("读取操作规则")}</Button>
           <Button type="button" disabled={busy || !previewMatches(release, command, preview)} onClick={() => void mutate({
             operation: 'release_command', workspace_id: workspace, id, command,
             expected_revision: preview!.value.revision, idempotency_key: crypto.randomUUID(),
-          })}>确认{COMMAND_LABEL[command]}</Button>
+          })}>{tr("确认")}{COMMAND_LABEL[command]}</Button>
         </div>
-        {!preview && <p className="text-label text-text-3">确认前请先读取本版本的操作规则。</p>}
-      </> : <p className="text-label text-text-3">{release.closed_at ? '记录已关闭。' : '当前阶段没有可执行的操作。'}</p>}
+        {!preview && <p className="text-label text-text-3">{tr("确认前请先读取本版本的操作规则。")}</p>}
+      </> : <p className="text-label text-text-3">{release.closed_at ? tr("记录已关闭。") : tr("当前阶段没有可执行的操作。")}</p>}
       {preview && <div className="grid gap-3 border-t border-border-soft pt-3">
-        <p className="text-label text-text-2">预览目标 {releaseStateLabel(preview.value.next_state)} · 版本 <code>{preview.value.revision}</code></p>
+        <p className="text-label text-text-2">{tr("预览目标")} {releaseStateLabel(preview.value.next_state)} {tr("· 版本")} <code>{preview.value.revision}</code></p>
         <GateEvidencePanel decision={preview.value.decision} />
       </div>}
     </ReleaseSection>
 
-    <ReleaseSection title="模拟流量与故障">
-      <p className="text-label text-text-2">回放使用阶段保存的案例，并将虚拟观察窗口推进 <code>60</code> 秒。故障注入使用演练数据。</p>
+    <ReleaseSection title={tr("模拟流量与故障")}>
+      <p className="text-label text-text-2">{tr("回放使用阶段保存的案例，并将虚拟观察窗口推进")} <code>60</code> {tr("秒。故障注入使用演练数据。")}</p>
       <div className={releaseActions}>
         {(['replay_stage', 'inject_oom', 'inject_failure'] as const).map(scenario => (
           <Button type="button" key={scenario} variant="outline" disabled={busy || !!release.closed_at ||
@@ -124,35 +125,35 @@ export function ReleaseDetailPage(){
               operation: 'simulate_release', workspace_id: workspace, id, scenario, expected_revision: release.revision,
               seed: 7, virtual_seconds: scenario === 'replay_stage' ? 60 : 0, idempotency_key: crypto.randomUUID(),
             })}>
-            {scenario === 'replay_stage' ? '回放当前阶段（模拟）' : scenario === 'inject_oom' ? '注入显存不足（模拟）' : '注入任务失败（模拟）'}
+            {scenario === 'replay_stage' ? tr("回放当前阶段（模拟）") : scenario === 'inject_oom' ? tr("注入显存不足（模拟）") : tr("注入任务失败（模拟）")}
           </Button>
         ))}
       </div>
-      {sim?.task && <p role="status" className="break-words text-label text-text-2">后台演练 {sim.task.status} · <code>{sim.task.run_id}</code> · 代次 <code>{sim.task.generation}</code></p>}
+      {sim?.task && <p role="status" className="break-words text-label text-text-2">{tr("后台演练")} {sim.task.status} · <code>{sim.task.run_id}</code> {tr("· 代次")} <code>{sim.task.generation}</code></p>}
     </ReleaseSection>
 
-    <ReleaseSection title="离线质量与硬件影响证据">
+    <ReleaseSection title={tr("离线质量与硬件影响证据")}>
       {report ? <>
-        <p className="break-words text-label text-text-2">报告 <code>{report.report.id}</code> · 证据资格 {report.promotion_eligibility.eligible ? '可用' : '不满足'}
+        <p className="break-words text-label text-text-2">{tr("报告")} <code>{report.report.id}</code> {tr("· 证据资格")} {report.promotion_eligibility.eligible ? tr("可用") : tr("不满足")}
           {!!report.promotion_eligibility.reasons.length && ' · ' + report.promotion_eligibility.reasons.join('；')}</p>
         <details className={releaseDetail}>
-          <summary className={releaseSummary}>分类能力、退化、性能区间与资源缺失</summary>
+          <summary className={releaseSummary}>{tr("分类能力、退化、性能区间与资源缺失")}</summary>
           <ComparisonTable report={report.report} analysis={comparison} />
         </details>
-      </> : <p className="text-label text-text-3">离线证据暂不可用。</p>}
-      {evaluation && <ReleaseEvidence value={evaluation.manifest.environment} title="查看冻结的测评硬件、采集来源与未知值" />}
-      <p className="text-label text-text-3">硬件清单记录评测设备，实际显存和性能以测量结果为准。</p>
+      </> : <p className="text-label text-text-3">{tr("离线证据暂不可用。")}</p>}
+      {evaluation && <ReleaseEvidence value={evaluation.manifest.environment} title={tr("查看冻结的测评硬件、采集来源与未知值")} />}
+      <p className="text-label text-text-3">{tr("硬件清单记录评测设备，实际显存和性能以测量结果为准。")}</p>
     </ReleaseSection>
 
-    <ReleaseSection title="晋级与回滚审计">
-      {!events.length ? <p className="text-label text-text-3">暂无审计事件。</p> : events.map(event => (
+    <ReleaseSection title={tr("晋级与回滚审计")}>
+      {!events.length ? <p className="text-label text-text-3">{tr("暂无审计事件。")}</p> : events.map(event => (
         <details className={releaseDetail} key={event.sequence}>
           <summary className={releaseSummary}><code>#{event.sequence}</code> {releaseStateLabel(event.from_state)} → {releaseStateLabel(event.to_state)} · <code>{event.reason_code}</code></summary>
           <div className="grid gap-3 pt-2">
             <p>{event.actor} · <time dateTime={event.created_at} className="font-mono">{event.created_at}</time></p>
             <GateEvidencePanel decision={event.decision} />
-            <p className="break-all">前序哈希 <code>{event.previous_hash || '起点'}</code><br />事件哈希 <code>{event.event_hash || '接口未返回'}</code></p>
-            <ReleaseEvidence value={event} title="查看原始事件与模拟证据" />
+            <p className="break-all">{tr("前序哈希")} <code>{event.previous_hash || tr("起点")}</code><br />{tr("事件哈希")} <code>{event.event_hash || tr("接口未返回")}</code></p>
+            <ReleaseEvidence value={event} title={tr("查看原始事件与模拟证据")} />
           </div>
         </details>
       ))}
@@ -167,7 +168,7 @@ export function ReleaseDetailPage(){
             setMore(page.events.length === 50);
           }
         } catch (err) { if (e === epoch.current) setError(err); }
-      }}>加载后续审计</Button></div>}
+      }}>{tr("加载后续审计")}</Button></div>}
     </ReleaseSection>
   </>}
  </ModelSpacePage>;

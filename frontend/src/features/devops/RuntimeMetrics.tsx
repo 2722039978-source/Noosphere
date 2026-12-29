@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import { Progress } from '@/components/ui/progress';
 import type { SystemMetrics } from '@/lib/api';
 
@@ -12,7 +13,7 @@ export function readMetric(metrics: SystemMetrics | undefined, key: string, lega
 }
 
 export function capacity(bytes: number | undefined) {
-  return isMetric(bytes) ? (bytes / (2 ** 30)).toFixed(1) + ' GiB' : '未采集';
+  return isMetric(bytes) ? (bytes / (2 ** 30)).toFixed(1) + ' GiB' : tr("未采集");
 }
 
 export function ResourceMeter({ label, percent }: { label: string; percent: number }) {
@@ -32,10 +33,10 @@ export function RuntimeMetrics({ sample }: { sample?: SystemMetrics }) {
   const disk = readMetric(sample, 'disk_used_percent', sample?.disk?.usage_percent);
   const processes = readMetric(sample, 'process_count', sample?.process_count);
   const rows = [
-    { name: 'CPU', percent: cpu, detail: isMetric(sample?.cpu?.cores) && sample.cpu.cores > 0 ? sample.cpu.cores + ' 核' : undefined },
-    { name: '内存', percent: memory, detail: isMetric(used) && isMetric(total) && total > 0 ? capacity(used) + ' / ' + capacity(total) : undefined },
-    { name: '磁盘', percent: disk, detail: isMetric(disk) && isMetric(sample?.disk?.free_gb) ? '剩余 ' + sample.disk.free_gb.toFixed(1) + ' GiB' : undefined },
-    { name: '系统进程数', value: processes?.toLocaleString() },
+    { name: 'CPU', percent: cpu, detail: isMetric(sample?.cpu?.cores) && sample.cpu.cores > 0 ? sample.cpu.cores + (" " + tr("核")) : undefined },
+    { name: tr("内存"), percent: memory, detail: isMetric(used) && isMetric(total) && total > 0 ? capacity(used) + ' / ' + capacity(total) : undefined },
+    { name: tr("磁盘"), percent: disk, detail: isMetric(disk) && isMetric(sample?.disk?.free_gb) ? (tr("剩余") + " ") + sample.disk.free_gb.toFixed(1) + ' GiB' : undefined },
+    { name: tr("系统进程数"), value: processes?.toLocaleString() },
   ];
 
   return <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
@@ -45,10 +46,10 @@ export function RuntimeMetrics({ sample }: { sample?: SystemMetrics }) {
         <dt className="text-label font-medium text-text-2">{name}</dt>
         <dd className="grid min-w-0 gap-2">
           <span className="flex flex-wrap items-baseline justify-between gap-x-2 font-mono tabular-nums">
-            {measured || value !== undefined ? <span className="text-view">{measured ? percent.toFixed(1) + '%' : value}</span> : <span className="font-sans text-label text-text-3">未采集</span>}
+            {measured || value !== undefined ? <span className="text-view">{measured ? percent.toFixed(1) + '%' : value}</span> : <span className="font-sans text-label text-text-3">{tr("未采集")}</span>}
             {detail && <span className="text-label text-text-3">{detail}</span>}
           </span>
-          {measured && <ResourceMeter label={name + '使用率'} percent={percent} />}
+          {measured && <ResourceMeter label={name + tr("使用率")} percent={percent} />}
         </dd>
       </div>;
     })}

@@ -1,3 +1,4 @@
+import { tr } from '../lib/language.ts';
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -61,9 +62,9 @@ export function LaunchGate() {
   if (selected) return <Navigate to={{ pathname: target.pathname, search: target.search, hash: target.hash }} replace />;
   return <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3">
     {loadFailed && health === 'online' ? <>
-      <p role="alert" className="text-signal">暂时无法读取上次打开的项目。</p>
-      <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>重试读取项目</Button>
-    </> : <LoadingState className="py-0" label={health === 'offline' || health === 'error' ? '正在等待本地服务恢复…' : '正在恢复上次的项目…'} />}
-    <Button asChild variant="ghost"><Link to="/home" replace>查看所有项目</Link></Button>
+      <p role="alert" className="text-signal">{tr("暂时无法读取上次打开的项目。")}</p>
+      <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>{tr("重试读取项目")}</Button>
+    </> : <LoadingState className="py-0" label={health === 'offline' || health === 'error' ? tr("正在等待本地服务恢复…") : tr("正在恢复上次的项目…")} />}
+    <Button asChild variant="ghost"><Link to="/home" replace>{tr("查看所有项目")}</Link></Button>
   </div>;
 }

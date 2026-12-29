@@ -1,3 +1,4 @@
+import { tr } from '../../lib/language.ts';
 import type { PersistStorage, StorageValue } from 'zustand/middleware';
 
 interface Snapshot { sessions: { id: string }[]; activeId: string | null }
@@ -28,7 +29,7 @@ export function createIndexedChatStorage<T extends Snapshot>(options: Options<T>
       request.result.createObjectStore('metadata');
     };
     request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('请关闭其他 Noosphere 窗口后重试。'));
+    request.onblocked = () => reject(new Error(tr("请关闭其他 Noosphere 窗口后重试。")));
     request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
   });
   const write = async (value: StorageValue<T>) => {
@@ -47,7 +48,7 @@ export function createIndexedChatStorage<T extends Snapshot>(options: Options<T>
         throw error;
       }
       tx.oncomplete = () => resolve();
-      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('会话事务未提交。'));
+      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error(tr("会话事务未提交。")));
     });
     saved = new Map(value.state.sessions.map((session) => [session.id, session]));
   };
@@ -96,7 +97,7 @@ export function createIndexedChatStorage<T extends Snapshot>(options: Options<T>
           const raw = options.legacy().getItem(name);
           if (raw) {
             const old = JSON.parse(raw);
-            if (old.version != null && old.version !== 0) throw new Error('不支持旧会话版本，原数据已保留。');
+            if (old.version != null && old.version !== 0) throw new Error(tr("不支持旧会话版本，原数据已保留。"));
             value = {version:0,state:options.validate(old.state)};
             await write(value);
           }
