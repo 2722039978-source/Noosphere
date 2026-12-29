@@ -17,8 +17,16 @@ import (
 
 	"github.com/noosphere/backend/internal/config"
 	"github.com/noosphere/backend/internal/gateway"
+	"github.com/noosphere/backend/internal/ownedprocess"
 	"github.com/noosphere/backend/internal/workspaces"
 )
+
+func TestMain(m *testing.M) {
+	// On Unix the command sandbox re-executes this binary as its supervisor.
+	// Tests bypass main(), so dispatch the child before Go parses test flags.
+	ownedprocess.RunSupervisor()
+	os.Exit(m.Run())
+}
 
 func TestQueuedAgentUsesModelConfigurationAtSubmission(t *testing.T) {
 	type request struct {
