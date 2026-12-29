@@ -8,6 +8,8 @@
 
 Windows x64 安装器和 Linux x64 deb 的原位升级测试以 v1.3.0 为起点，下载后先校验上一版发行文件的 SHA-256。main 构建四个目标，版本标签构建并公开分发 Windows x64 与 Linux x64。macOS 两种架构的预览包用于原生验证。
 
+Linux 当前版本收到 `SIGTERM` 时先请求正常关窗，给会话保存和服务退出留出机会。验收要求正常终止返回 0，强制终止的独立场景确认收到 `SIGKILL`。两种场景都要求原有子进程在宿主退出后 15 秒内结束，包括 WebKit、后端和 CodeLens。
+
 ## v1.3.0 项目档案、启动与升级
 
 [发行包与校验文件](https://github.com/2722039978-source/Noosphere/releases/tag/v1.3.0) · [标签构建与测试结果](https://github.com/2722039978-source/Noosphere/actions/workflows/ci.yml?query=branch%3Av1.3.0) · [更新记录](CHANGELOG.md)

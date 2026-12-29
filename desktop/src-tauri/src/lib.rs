@@ -103,6 +103,8 @@ pub fn run() {
             updates::update_show_folder,
         ])
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            listen_for_termination(app.handle().clone());
             let paths = runtime::RuntimePaths::from_app(app.handle());
             app.state::<ServiceState>().initialize(paths);
             Ok(())
@@ -130,6 +132,34 @@ pub fn run() {
             app.state::<local_engines::LocalEngines>().shutdown();
         }
         _ => {}
+    });
+}
+
+// The default SIGTERM action drops the GTK host before WebKit can close.
+// Use the same close request as the title bar, so the frontend can flush
+// chat state and RunEvent::Exit shuts down only our own services.
+#[cfg(target_os = "linux")]
+fn listen_for_termination(app: tauri::AppHandle) {
+    use tokio::signal::unix::{signal, SignalKind};
+
+    tauri::async_runtime::spawn(async move {
+        let mut terminate = match signal(SignalKind::terminate()) {
+            Ok(stream) => stream,
+            Err(error) => {
+                eprintln!("Could not listen for SIGTERM: {error}");
+                return;
+            }
+        };
+        if terminate.recv().await.is_none() {
+            return;
+        }
+        let requested = app.get_webview_window("main").is_some_and(|window| window.close().is_ok());
+        if requested {
+            // A failed save can veto the first close. A second explicit
+            // termination request still runs the native exit hooks.
+            let _ = terminate.recv().await;
+        }
+        app.exit(0);
     });
 }
 

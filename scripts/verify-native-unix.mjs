@@ -196,8 +196,13 @@ async function smoke(label, executable, cwd, state, {
     }
     await delay(250);
   }
+  if (requireFrontend && (hardExit ? child.signalCode !== 'SIGKILL' : child.exitCode !== 0)) {
+    throw new Error(label + ' expected ' + (hardExit ? 'SIGKILL' : 'clean exit after SIGTERM')
+      + ', observed ' + (child.signalCode ?? child.exitCode));
+  }
   console.log(label + ': private backend and CodeLens boot plus descendant cleanup passed'
     + (requireFrontend ? ' after frontend workspace and model requests' : '')
+    + (requireFrontend && !hardExit ? ' and graceful SIGTERM exit' : '')
     + (hardExit ? ' after hard desktop termination' : '')
     + (offline ? ' in a loopback-only network namespace' : '')
     + (wayland ? ' with a Wayland toplevel and surface buffer' : ''));

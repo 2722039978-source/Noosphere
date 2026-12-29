@@ -8,6 +8,8 @@
 
 The Windows x64 installer and Linux x64 deb upgrade tests start from v1.3.0. Both validate the previous download against the published SHA-256. Main builds all four targets. Version tags publish Windows x64 and Linux x64 packages. Intel and Apple Silicon macOS preview builds provide native test coverage.
 
+On Linux, `SIGTERM` first requests a normal window close so chat can save and services can shut down. Checks for the current build require exit code 0 and separately confirm a forced exit by `SIGKILL`. In both cases, all owned descendants including WebKit, the backend and CodeLens must exit within 15 seconds of the host.
+
 ## 1.3.0 · Project archive, startup and upgrades
 
 [Packages and checksums](https://github.com/2722039978-source/Noosphere/releases/tag/v1.3.0) · [Tagged builds](https://github.com/2722039978-source/Noosphere/actions/workflows/ci.yml?query=branch%3Av1.3.0) · [Release notes](CHANGELOG.md)

@@ -11,6 +11,7 @@
 - 首段回复直接显示，后续片段继续合并。长代码块减少屏幕外排版，选择文字或向上翻阅时暂停跟随。命令面板搜索时保留输入法选字状态，关闭后回到原输入位置。
 - 修复检查器和命令面板叠放时，快速按 Esc 可能误关底层面板或漏掉下一次按键的问题。
 - 缩短工作台启动过渡，减少后台健康检查。自动画质在软件绘制明显过慢时更早降低三维档案的渲染开销，仍可手动选择高画质。
+- Linux 收到系统终止信号时先走正常关窗流程，让工作台有机会保存会话并关闭后台服务。
 
 **English · Multi-model collaboration, language selection and long chats**
 
@@ -21,6 +22,7 @@
 - The first response appears immediately. Later fragments stay batched. Long code blocks defer offscreen layout. Selecting text or scrolling up pauses automatic following. The command palette respects IME composition and restores focus.
 - Fixed rapid Escape presses closing the wrong panel or being lost when the command palette sits above the inspector.
 - Startup transitions are shorter. Background health checks pause while minimized. Auto quality adapts earlier on slow software renderers. Manual high quality remains available.
+- On Linux, a termination signal now requests a normal window close so the app can save the chat and shut down its services.
 
 ## v1.3.0 · 项目档案与启动性能
 
