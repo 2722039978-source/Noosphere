@@ -410,6 +410,43 @@ async function panelCycles(page) {
   console.log('PASS panel cycles', cycles);
 }
 
+async function nestedEscape(page) {
+  await page.setViewportSize({ width: 1100, height: 760 });
+  const input = field(page, '输入问题');
+  const drawer = page.locator('[data-inspector-dialog]');
+  const palette = page.getByRole('dialog', { name: '命令面板' });
+  await input.focus();
+  await page.keyboard.press('Control+Backslash');
+  await drawer.locator('[data-inspector-heading]:focus').waitFor();
+  await page.keyboard.press('Control+k');
+  await palette.getByRole('combobox').and(page.locator(':focus')).waitFor();
+  await palette.getByRole('combobox').dispatchEvent('keydown', { key: 'Escape', isComposing: true, keyCode: 229 });
+  assert.ok(await palette.isVisible());
+  // Send the second Escape at the DOM handoff, before focus restoration or
+  // passive effects can hide a missing keyboard listener.
+  await palette.evaluate(top => {
+    const observer = new MutationObserver(() => {
+      if (top.isConnected) return;
+      observer.disconnect();
+      const parent = document.querySelector('[data-inspector-dialog]');
+      qa.inspectorStillOpen = parent?.getAttribute('data-state') === 'open';
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', code: 'Escape', bubbles: true, cancelable: true,
+      }));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await page.keyboard.press('Escape');
+  await palette.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => qa.inspectorStillOpen), true);
+  await drawer.waitFor({ state: 'detached' });
+  await input.and(page.locator(':focus')).waitFor();
+  await page.waitForFunction(() => !document.body.hasAttribute('data-scroll-locked') &&
+    getComputedStyle(document.body).pointerEvents !== 'none');
+  assert.equal(await page.evaluate(() => qa.runs.length + qa.inputs.length + qa.actions.length), 0);
+  console.log('PASS nested Escape during focus handoff, IME, focus return and scroll unlock');
+}
+
 async function coding(page) {
   await field(page, '输入问题').fill('修复 Go 项目的配置解析并运行测试');
   await button(page, '协作').click();
@@ -498,6 +535,7 @@ async function aliases(page) {
       await shot(page, 'team-old-service');
     });
     await withPage(browser, { project: true }, panelCycles);
+    await withPage(browser, { project: true }, nestedEscape);
     await withPage(browser, {}, concurrentReading);
     await withPage(browser, {}, research);
     await withPage(browser, {}, writing);

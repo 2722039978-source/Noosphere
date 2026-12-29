@@ -16,30 +16,30 @@ The table shows median / P95 / maximum in milliseconds. Timers start when the br
 
 | Timing | Baseline | Optimized |
 | --- | ---: | ---: |
-| First text to next rAF after DOM update, 30 replies | 37.8 / 40.7 / 62.2 | 2.6 / 7.4 / 12.3 |
-| Code burst to DOM, 30 replies | 161.9 / 166.5 / 167.2 | 160.4 / 163.6 / 164.0 |
-| Completion to final text and highlighting, 30 replies | 9.6 / 24.2 / 27.7 | 9.7 / 23.8 / 27.2 |
-| Shortcut to palette mount, 90 cycles | 27.8 / 32.2 / 33.8 | 12.6 / 16.2 / 42.6 |
-| Shortcut to next rAF after mount, 90 cycles | 30.0 / 34.3 / 35.9 | 13.7 / 17.9 / 44.6 |
-| Escape to restored focus and scroll, 90 cycles | 34.3 / 40.8 / 43.1 | 18.3 / 25.5 / 30.8 |
+| First text to next rAF after DOM update, 30 replies | 37.8 / 40.7 / 62.2 | 2.4 / 7.8 / 9.6 |
+| Code burst to DOM, 30 replies | 161.9 / 166.5 / 167.2 | 160.3 / 164.0 / 164.5 |
+| Completion to final text and highlighting, 30 replies | 9.6 / 24.2 / 27.7 | 9.8 / 24.8 / 28.7 |
+| Shortcut to palette mount, 90 cycles | 27.8 / 32.2 / 33.8 | 12.5 / 15.2 / 28.8 |
+| Shortcut to next rAF after mount, 90 cycles | 30.0 / 34.3 / 35.9 | 13.6 / 16.3 / 30.8 |
+| Escape to restored focus and scroll, 90 cycles | 34.3 / 40.8 / 43.1 | 17.8 / 21.0 / 24.5 |
 
 | Browser metrics | Baseline | Optimized |
 | --- | ---: | ---: |
-| Style recalculation per 30 cycles, ms | 1041 / 1031 / 1031 | 638 / 618 / 566 |
-| Layout per 30 cycles, ms | 19 / 19 / 19 | 19 / 21 / 18 |
-| rAF intervals, ms | 3.6 / 14.4 / 53.5 | 3.6 / 10.7 / 57.2 |
+| Style recalculation per 30 cycles, ms | 1041 / 1031 / 1031 | 559 / 578 / 572 |
+| Layout per 30 cycles, ms | 19 / 19 / 19 | 18 / 20 / 19 |
+| rAF intervals, ms | 3.6 / 14.4 / 53.5 | 3.6 / 10.7 / 71.4 |
 | Above 16.67 ms | 4.9% | 0.9% |
-| Above 4 ms | 8.1% | 9.2% |
-| Above 3.57 ms | 68.4% | 68.2% |
+| Above 4 ms | 8.1% | 9.3% |
+| Above 3.57 ms | 68.4% | 68.5% |
 | Main-thread long tasks, ms | 52 | — |
 
-The two runs recorded 4478 and 4162 rAF intervals and 1 and 0 long tasks respectively. A dash indicates no recorded task. Timestamp rounding affects the 3.57 ms boundary at 280 Hz. Fewer intervals exceeded 16.67 ms, while the worst interval rose from 53.5 to 57.2 ms and the share above 4 ms also rose. Chromium Performance counters provided the style and layout totals. Concurrent builds and development runs were measured separately.
+The two runs recorded 4478 and 4100 rAF intervals and 1 and 0 long tasks respectively. A dash indicates no recorded task. Timestamp rounding affects the 3.57 ms boundary at 280 Hz. Fewer intervals exceeded 16.67 ms, while the worst interval rose from 53.5 to 71.4 ms and the share above 4 ms also rose. Chromium Performance counters provided the style and layout totals. Concurrent builds and development runs were measured separately.
 
 In a separate context, forced collection before and after every 30 of 90 palette cycles yielded 10713 / 10712 / 10712 / 10712 DOM nodes, 777 / 782 / 782 / 782 listeners and 15.8 / 16.3 / 16.4 / 16.5 MB of JS heap in the optimized build. Baseline heap readings were 15.4 / 16.4 / 16.6 / 16.9 MB. Some heap growth remained. A longer run could reveal other retention.
 
-The baseline dismissed the palette on the first composed Escape in each round. Those interrupted openings were excluded from the 90 complete cycles. Closing time includes the Playwright checks for focus and scroll lock. Script time per 30 cycles fell from 697 / 703 / 698 ms to 185 / 189 / 166 ms. The replay also exercises rapid reversals, selection and cancellation separately.
+The baseline dismissed the palette on the first composed Escape in each round. Those interrupted openings were excluded from the 90 complete cycles. Closing time includes the Playwright checks for focus and scroll lock. Script time per 30 cycles fell from 697 / 703 / 698 ms to 183 / 188 / 180 ms. The replay also exercises rapid reversals, selection and cancellation separately.
 
-Counting the actual first openings, including the interrupted ones, time to the next rAF was 44.7 / 46.2 / 46.9 ms before and 27.7 / 44.6 / 26.1 ms after. That first opening explains the higher maximum among complete cycles. An independent rerun of the repository script measured a 2.7 ms median for 30 first fragments and 13.7 / 18.4 ms medians for 90 open and close cycles.
+Counting the actual first openings, including the interrupted ones, time to the next rAF was 44.7 / 46.2 / 46.9 ms before and 25.8 / 30.8 / 28.1 ms after. An independent rerun of the repository script measured a 2.8 ms median for 30 first fragments and 13.9 / 18.3 ms medians for 90 open and close cycles.
 
 The active message now receives its first fragment immediately. Later fragments stay batched at 32 ms. Markdown updates use 80 ms for short replies and 160 ms for long replies. A pause leaves no recurring Markdown timer, and completion renders the final content. Long code blocks retain full text for copying and searching while the browser can skip offscreen layout. The palette code loads at idle and opening the overlay no longer rerenders the whole workbench. The palette subscribes to a stable conversation list. Collapsed collaboration steps mount their details on demand.
 
@@ -47,13 +47,15 @@ A separate development React Profiler run sent 100 deltas per round, 8 ms apart.
 
 ## Interaction and tasks
 
+The browser timing tables above include the final Escape fix. The Windows startup and process samples below were recorded before this keyboard fix. When the palette detached above the inspector, the page briefly had no active Escape handler. Dispatching a second key at that instant missed 12 of 12 times before the fix and zero of 12 afterwards. Another 35 cycles with Tab and Shift+Tab kept the inspector open until the second Escape. The regression checks that focus returns, the scroll lock clears and no action is submitted.
+
 - In the three baseline runs, Escape during IME composition dismissed the palette. All three optimized runs kept it open. Coverage includes Enter, rapid reopen, nested Escape, Tab and Shift+Tab, focus return, scroll lock, text selection and late content after cancellation. The tests use synthetic composition events. A physical IME candidate window was outside this run.
 - The production replay cycled through model selection, collaboration settings, adding and removing attachments, the source drawer, settings and approval diffs 30 times each. Only the final explicit rejection submitted a decision. Alternating two projects 30 times triggered zero model calls. Research, writing and coding covered material boundaries, conflicting citations, passage edits, undo, draft diffs and rejection.
 - A hidden task view received no new event reads across two 1.4 s polling intervals. It resumed at cursor 7. Closing the view left the task running. With 105 same-time tasks, a new task during pagination and 405 nonconsecutive events, tests checked earlier approvals, filters, navigation, reconnect and stale responses. Simultaneous subscriptions shared one task header read.
 - The dark workbench remained available with either OS theme preference. Checks covered narrow windows, repeated resizing, low graphics, motion off, system reduced motion and WebGL failure. A WebView2 device scale flag simulated 150% without changing system settings.
 - Language switching at 1280 and 390 CSS pixels preserved project names, messages and provider output. A reply finished during a language switch and remained available in the original chat with no extra request. The preference persisted after page reload. Manual setup and retry stayed available with a malformed model list. WebView2 also exercised switching to English, searching commands and restoring Chinese.
 
-Two roles produced 80 fragments each at 26 ms and 33 ms intervals. During generation the replay selected text, opened commands, moved the caret and inserted Chinese text. It found one final conclusion. One sample included six detail and event reads totaling 246,996 serialized JSON bytes after registration, one submission and zero unexpected actions. The byte count measures the synthetic bridge and excludes inference and network traffic.
+Two roles produced 80 fragments each at 26 ms and 33 ms intervals. During generation the replay selected text, opened commands, moved the caret and inserted Chinese text. It found one final conclusion. One sample included six detail and event reads totaling 248,838 serialized JSON bytes after registration, one submission and zero unexpected actions. The byte count measures the synthetic bridge and excludes inference and network traffic.
 
 ## Project archive
 
@@ -117,6 +119,8 @@ The working set fell back after the mixed run. Handle counts ended above the ope
 WebView2 sometimes kept `document.hidden` false with the Windows host minimized. The native window signal let the page detect all three minimize and restore cycles. Over roughly 15.5 seconds per cycle the baseline CPU deltas were 0.250 / 0.188 / 0.375 seconds. Optimized readings were 0.188 / 0.250 / 0.234 seconds. This variation precludes a reliable energy-saving estimate.
 
 A separate native research task used two loopback model endpoints. After the user action, the research endpoint held its reply while the window was minimized. Once settled, the baseline issued five detail reads, five event reads, one list query and two health or service checks in 7.15 seconds. The optimized build issued zero of these requests in 7.79 seconds. Process-tree CPU time increased by 0.219 and 0.063 seconds respectively. When the endpoint resumed, both runs reached the final summary while minimized. On restore the new version refreshed status, the list and incremental events. The original chat received one final answer with no resubmission. This was one run per build after a 200 MiB attachment test, with concurrent compilation and browser tests. The counts show that observation paused. Real inference costs depend on the model.
+
+A second packaged run with the native window signal mixed ten minutes of typing and panels with five minimize and restore cycles. After each restore and a 15-second rest the process tree held 4233 / 4221 / 4201 / 4200 / 4198 handles. The final one-minute rest ended at 4188 handles and 707.4 MiB versus 3950 handles and 683.1 MiB at initial idle. We saw a step up at the first minimize but no sustained growth over subsequent cycles.
 
 Additional native checks covered denial before grants, isolated draft edits, unchanged files during approval, explicit rejection, backend crash recovery and shutdown of Go and CodeLens children. The small pinned GGUF used by CI verified real CPU inference, registration, streaming and runtime shutdown separately.
 

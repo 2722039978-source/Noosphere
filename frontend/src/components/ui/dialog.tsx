@@ -43,6 +43,45 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+function composing(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229;
+}
+
+function DialogDismissButton({ onEscapeKeyDown }: Pick<React.ComponentProps<typeof DialogPrimitive.Content>, 'onEscapeKeyDown'>) {
+  const close = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    const button = close.current;
+    const dialog = button?.closest('[data-slot="dialog-content"]');
+    if (!button || !dialog) return;
+    const doc = button.ownerDocument;
+    // Radix updates its document listener in a passive effect. When panels
+    // overlap it can still belong to the previous layer. Resolve nested
+    // dialogs before document capture and leave single dialogs to Radix.
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || composing(event)) return;
+      const layers = doc.querySelectorAll('[data-slot="dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"]');
+      if (event.eventPhase === Event.CAPTURING_PHASE && layers.length === 1) return;
+      if (layers[layers.length - 1] !== dialog || dialog.getAttribute('data-state') !== 'open') return;
+      onEscapeKeyDown?.(event);
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      button.click();
+    };
+    // Immediately after the top portal detaches the parent may have no
+    // listener yet. Bubble only if no layer already consumed the key.
+    doc.defaultView?.addEventListener('keydown', handleEscape, true);
+    doc.defaultView?.addEventListener('keydown', handleEscape);
+    return () => {
+      doc.defaultView?.removeEventListener('keydown', handleEscape, true);
+      doc.defaultView?.removeEventListener('keydown', handleEscape);
+    };
+  }, [onEscapeKeyDown]);
+  return <DialogPrimitive.Close ref={close} className="absolute top-2 right-2 inline-flex size-8 items-center justify-center rounded-control text-text-2 hover:bg-secondary hover:text-text-1">
+    <X aria-hidden="true" className="size-4" strokeWidth={1.5} />
+    <span className="sr-only">{tr("关闭")}</span>
+  </DialogPrimitive.Close>;
+}
+
 function DialogContent({
   className,
   children,
@@ -61,7 +100,8 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         onEscapeKeyDown={event => {
-          if (event.isComposing || event.keyCode === 229) { event.preventDefault(); return; }
+          if (event.defaultPrevented) return;
+          if (composing(event)) { event.preventDefault(); return; }
           onEscapeKeyDown?.(event);
         }}
         onOpenAutoFocus={event => {
@@ -93,10 +133,7 @@ function DialogContent({
         {...props}
       >
         {children}
-        <DialogPrimitive.Close className="absolute top-2 right-2 inline-flex size-8 items-center justify-center rounded-control text-text-2 hover:bg-secondary hover:text-text-1">
-          <X aria-hidden="true" className="size-4" strokeWidth={1.5} />
-          <span className="sr-only">{tr("关闭")}</span>
-        </DialogPrimitive.Close>
+        <DialogDismissButton onEscapeKeyDown={onEscapeKeyDown} />
       </DialogPrimitive.Content>
     </DialogPortal>
   );

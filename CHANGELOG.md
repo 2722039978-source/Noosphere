@@ -9,6 +9,7 @@
 - 编程任务支持在草稿中执行和审阅改动。研究任务可追踪资料出处和不同结论。写作任务可比较版本、改写选段、采纳或撤回。任务记录保留分工、用量、暂停和恢复状态。
 - 任务历史支持加载更早记录，跨页保留待审批提示。多个视图共用同一任务的读取结果，恢复窗口时从上次事件位置接着读取。
 - 首段回复直接显示，后续片段继续合并。长代码块减少屏幕外排版，选择文字或向上翻阅时暂停跟随。命令面板搜索时保留输入法选字状态，关闭后回到原输入位置。
+- 修复检查器和命令面板叠放时，快速按 Esc 可能误关底层面板或漏掉下一次按键的问题。
 - 缩短工作台启动过渡，减少后台健康检查。自动画质在软件绘制明显过慢时更早降低三维档案的渲染开销，仍可手动选择高画质。
 
 **English · Multi-model collaboration, language selection and long chats**
@@ -18,6 +19,7 @@
 - Review draft edits and test evidence, trace conflicting sources or compare and revise writing. Task history keeps roles, usage, pause and recovery details.
 - Load older tasks without losing pending approvals. Open views share task reads. Restoring a minimized window resumes updates from the last event cursor.
 - The first response appears immediately. Later fragments stay batched. Long code blocks defer offscreen layout. Selecting text or scrolling up pauses automatic following. The command palette respects IME composition and restores focus.
+- Fixed rapid Escape presses closing the wrong panel or being lost when the command palette sits above the inspector.
 - Startup transitions are shorter. Background health checks pause while minimized. Auto quality adapts earlier on slow software renderers. Manual high quality remains available.
 
 ## v1.3.0 · 项目档案与启动性能
