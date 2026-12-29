@@ -384,10 +384,12 @@ async function panelCycles(page) {
     await page.keyboard.press('Control+Backslash');
     const drawer = page.locator('[data-inspector-dialog]');
     await drawer.waitFor();
+    await drawer.locator('[data-inspector-heading]:focus').waitFor();
     if (!i) {
       await page.keyboard.press('Control+k');
       const palette = page.getByRole('dialog', { name: '命令面板' });
       await palette.waitFor();
+      await palette.getByRole('combobox').and(page.locator(':focus')).waitFor();
       for (const key of ['Tab', 'Shift+Tab']) {
         await page.keyboard.press(key);
         assert.ok(await palette.evaluate(node => node.contains(document.activeElement)));
@@ -399,6 +401,7 @@ async function panelCycles(page) {
     }
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'detached' });
+    await input.and(page.locator(':focus')).waitFor();
     await page.waitForFunction(() => !document.body.hasAttribute('data-scroll-locked') &&
       getComputedStyle(document.body).pointerEvents !== 'none');
     await page.evaluate(() => { location.hash = '/settings'; });

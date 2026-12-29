@@ -69,7 +69,7 @@ export async function files(dir, filterDirectory = () => true) {
   return entries;
 }
 
-async function treeHash(dir, names) {
+export async function treeHash(dir, names) {
   const records = [];
   for (const name of names) {
     const file = join(dir, name);

@@ -21,10 +21,12 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
+# Only superseded PRs are disposable. Push jobs can be serving a release.
 concurrency:
-  group: delivery-${{ github.ref }}-${{ inputs.formal || false }}-${{ inputs.platforms || 'all' }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: delivery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DELIVERY_PLATFORMS: ${{ inputs.platforms || (startsWith(github.ref, 'refs/tags/v') && 'windows-linux' || 'all') }}
@@ -33,6 +35,7 @@ jobs:
   plan:
     runs-on: ubuntu-22.04
     outputs:
+      revision: ${{ steps.select.outputs.revision }}
       unix_matrix: ${{ steps.select.outputs.unix_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +49,8 @@ jobs:
         env:
           FORMAL: ${{ inputs.formal || false }}
         run: |
+          node scripts/desktop.mjs check-release-ref
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           node --input-type=module >> "$GITHUB_OUTPUT" <<'JS'
           import { deliveryPlan } from './scripts/desktop-release-manifest.mjs';
           const plan = deliveryPlan(process.env.DELIVERY_PLATFORMS, process.env.FORMAL === 'true');
@@ -53,29 +58,44 @@ jobs:
           JS
 
   browser:
+    needs: plan
+    concurrency:
+      group: verified-${{ github.event_name == 'push' && needs.plan.outputs.revision || github.run_id }}-browser
+      cancel-in-progress: false
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Resolve verified result
+        id: result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-delivery.mjs gate browser
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.result.outputs.build == 'true'
         with:
           node-version-file: scripts/build-config/.node-version
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend packages and Chromium
+        if: steps.result.outputs.build == 'true'
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
           node node_modules/playwright/cli.js install --with-deps chromium
       - name: Verify Chromium browser regressions
+        if: steps.result.outputs.build == 'true'
         env:
           QA_BROWSER: chromium
         run: node scripts/verify-browser.cjs
 
   windows:
-    needs: [plan, browser]
+    needs: plan
+    concurrency:
+      group: verified-${{ github.event_name == 'push' && needs.plan.outputs.revision || github.run_id }}-windows-x64
+      cancel-in-progress: false
     runs-on: windows-2025
     timeout-minutes: 75
     defaults:
@@ -83,7 +103,15 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve verified result
+        id: result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-delivery.mjs gate windows-x64
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.result.outputs.build == 'true'
         with:
           node-version-file: scripts/build-config/.node-version
           cache: npm
@@ -91,17 +119,20 @@ jobs:
             frontend/package-lock.json
             desktop/package-lock.json
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: steps.result.outputs.build == 'true'
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: steps.result.outputs.build == 'true'
         with:
           python-version-file: scripts/build-config/.python-version
           cache: pip
           cache-dependency-path: |
             scripts/codelens-runtime/requirements-win-py314.lock
             scripts/codelens-runtime/requirements-dev-win-py314.lock
-      - name: Restore Rust and distribution download caches
+      - name: Cache Rust
+        if: steps.result.outputs.build == 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -109,22 +140,41 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
             desktop/src-tauri/target
-            test/cache/rea-runtime
-            test/cache/codelens-runtime
-          key: ${{ runner.os }}-x64-rust-dist-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/src-tauri/Cargo.lock', 'scripts/build-config/.python-version', 'scripts/codelens-runtime/requirements-win-py314.lock', 'scripts/rea-runtime/package-lock.json', 'scripts/platform-targets.json') }}
+            !desktop/src-tauri/target/**/incremental
+            !desktop/src-tauri/target/**/bundle
+          key: windows-x64-msvc-Rust-v2-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml') }}
+      - name: Cache CodeLens
+        if: steps.result.outputs.build == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            test/cache/codelens-runtime/*.zip
+          key: windows-x64-msvc-CodeLens-v2-${{ hashFiles('scripts/build-config/.python-version', 'scripts/platform-targets.json', 'scripts/codelens-runtime/requirements-win-py314.lock') }}
+      - name: Cache REA
+        if: steps.result.outputs.build == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            test/cache/rea-runtime/*.zip
+            test/cache/rea-runtime/npm
+          key: windows-x64-msvc-REA-v2-${{ hashFiles('scripts/rea-runtime/package-lock.json', 'scripts/platform-targets.json') }}
       - name: Install pinned MSVC Rust toolchain
+        if: steps.result.outputs.build == 'true'
         working-directory: desktop
         run: rustup show
       - name: Verify release ref and run distribution regressions
+        if: steps.result.outputs.build == 'true'
         env:
           FORMAL: ${{ inputs.formal || false }}
         run: |
           node scripts/desktop.mjs check-release-ref
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test scripts/desktop-release-manifest.test.mjs scripts/agent-observer-regression.mjs
+          node --test scripts/desktop-release-manifest.test.mjs scripts/agent-observer-regression.mjs scripts/ci-delivery.test.mjs
       - name: Initialize and verify the developer environment
+        if: steps.result.outputs.build == 'true'
         run: ./scripts/setup.ps1
       - name: Verify isolated Windows HTML and PDF rendering
+        if: steps.result.outputs.build == 'true'
         run: |
           . ./scripts/common.ps1
           $Fixture = Join-Path $env:RUNNER_TEMP 'gowkhtmltoimage.exe'
@@ -134,6 +184,7 @@ jobs:
           Invoke-NoosphereCommand (Resolve-NoosphereCommand go) @('test', '-count=1', './internal/agent/sandbox', '-run', '^TestLPACStaticCSSPreview$') (Join-Path $PWD 'backend')
           Invoke-NoosphereCommand (Resolve-NoosphereCommand go) @('test', '-count=1', './internal/agent/render', '-run', '^TestPDFiumRendersPageContent$') (Join-Path $PWD 'backend')
       - name: Prepare a standard-integrity Windows test launcher
+        if: steps.result.outputs.build == 'true'
         run: |
           # WebView2 150+ drops environment overrides from elevated hosts. Test with the
           # per-user installer's normal integrity and keep the browser profile isolated.
@@ -152,6 +203,7 @@ jobs:
           }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOOSPHERE_CI_GSUDO=$Launcher"
       - name: Prepare the hosted Windows discard device for sandbox Git
+        if: steps.result.outputs.build == 'true'
         working-directory: backend
         env:
           NOOSPHERE_TEST_HOSTED_NULL_DEVICE: '1'
@@ -159,6 +211,7 @@ jobs:
           . ../scripts/common.ps1
           Invoke-NoosphereCommand (Resolve-NoosphereCommand go) @('test', '-count=1', '-v', './internal/agent/sandbox', '-run', '^TestPrepareHostedWindowsNullDevice$') $PWD
       - name: Verify Windows sandbox toolchains before packaging
+        if: steps.result.outputs.build == 'true'
         working-directory: backend
         run: |
           . ../scripts/common.ps1
@@ -170,12 +223,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Invoke-NoosphereCommand $Go $TestArgs $PWD
       - name: Build and package Windows x64
+        if: steps.result.outputs.build == 'true'
         run: |
           if ($env:RUNNER_ARCH -ne 'X64') { throw 'Windows packaging requires native x64.' }
-          ./scripts/package.ps1
+          ./scripts/package.ps1 -ExtractRoot (Join-Path $env:RUNNER_TEMP 'portable')
       - name: Verify real GGUF smoke fixture
+        if: steps.result.outputs.build == 'true'
         run: python scripts/prepare-model-smoke.py
       - name: Verify installed app, in-place upgrade, uninstall, and reinstall
+        if: steps.result.outputs.build == 'true'
         run: |
           $Version = (Get-Content -LiteralPath 'scripts/build-config/VERSION' -Raw).Trim()
           $PowerShell = (Get-Process -Id $PID).Path
@@ -204,13 +260,16 @@ jobs:
           & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $PowerShell -NoProfile -File ./scripts/verify-installer.ps1 -Installer "artifacts/$Version/Noosphere-$Version-windows-x64-setup.exe" @PreviousArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run Go, Python, Rust, frontend and packaged native tests
+        if: steps.result.outputs.build == 'true'
         run: |
           $Version = (Get-Content -LiteralPath 'scripts/build-config/VERSION' -Raw).Trim()
           $Root = Join-Path $env:RUNNER_TEMP 'portable'
-          Expand-Archive -LiteralPath "artifacts/$Version/Noosphere-$Version-windows-x64.zip" -DestinationPath $Root
+          # Use the actual ZIP extraction already validated by package.ps1.
           $Executable = @(Get-ChildItem -LiteralPath $Root -Recurse -Filter 'Noosphere.exe' -File)
           if ($Executable.Count -ne 1) { throw 'Expected exactly one portable desktop executable.' }
-          ./scripts/test.ps1 -Rust -LiveRuntimeInstall
+          . ./scripts/common.ps1
+          $null = Get-NoosphereReleaseInfo $Executable[0].Directory.FullName (git rev-parse HEAD)
+          ./scripts/test.ps1 -Rust -LiveRuntimeInstall -BuiltFrontendManifest "artifacts/$Version/build-info.json"
           $Backend = Join-Path $Executable[0].Directory.FullName 'bin/noosphere-backend.exe'
           python scripts/test-agent-release.py --backend $Backend
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -219,18 +278,24 @@ jobs:
           $Node = (Get-Command node.exe).Source
           & $env:NOOSPHERE_CI_GSUDO --direct --integrity Medium $Node scripts/verify-desktop.cjs $Executable[0].Directory.FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - id: package
+        if: steps.result.outputs.build == 'true'
+        name: Verify source and runtime inputs
+        run: node scripts/ci-delivery.mjs seal windows-x64
+      - name: Upload verified package
+        if: steps.result.outputs.build == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: noosphere-windows-x64
-          path: |
-            artifacts/*/*.zip
-            artifacts/*/*-setup.exe
-            artifacts/*/SHA256SUMS.txt
-            artifacts/*/build-info.json
+          path: ${{ steps.package.outputs.directory }}/*
+          compression-level: 0
           if-no-files-found: error
 
   unix:
     needs: plan
+    concurrency:
+      group: verified-${{ github.event_name == 'push' && needs.plan.outputs.revision || github.run_id }}-${{ matrix.target }}
+      cancel-in-progress: false
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ inputs.formal && matrix.os == 'macOS' && 180 || 90 }}
@@ -244,7 +309,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Resolve verified result
+        id: result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-delivery.mjs gate ${{ matrix.target }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.result.outputs.build == 'true'
         with:
           node-version-file: scripts/build-config/.node-version
           cache: npm
@@ -252,21 +323,42 @@ jobs:
             frontend/package-lock.json
             desktop/package-lock.json
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: steps.result.outputs.build == 'true'
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Cache Rust
+        if: steps.result.outputs.build == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git
-            test/cache/desktop/${{ matrix.target }}/*.tar.gz
-            test/cache/desktop/${{ matrix.target }}/*.tar.xz
+            desktop/src-tauri/target
+            !desktop/src-tauri/target/**/incremental
+            !desktop/src-tauri/target/**/bundle
+            test/cache/desktop/${{ matrix.target }}/cargo-package
+            !test/cache/desktop/${{ matrix.target }}/cargo-package/**/bundle
+          key: ${{ matrix.target }}-${{ matrix.abi }}-Rust-v2-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml') }}
+      - name: Cache CodeLens
+        if: steps.result.outputs.build == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            test/cache/desktop/${{ matrix.target }}/cpython-*.tar.*
             test/cache/desktop/${{ matrix.target }}/pip
+          key: ${{ matrix.target }}-${{ matrix.abi }}-CodeLens-v2-${{ hashFiles('scripts/build-config/.python-version', 'scripts/platform-targets.json', format('scripts/codelens-runtime/requirements-{0}-py314.lock', matrix.target)) }}
+      - name: Cache REA
+        if: steps.result.outputs.build == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            test/cache/desktop/${{ matrix.target }}/node-*.tar.*
             test/cache/desktop/${{ matrix.target }}/npm
-          key: ${{ matrix.target }}-${{ matrix.abi }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/src-tauri/Cargo.lock', 'scripts/platform-targets.json', 'scripts/codelens-runtime/*.lock', 'scripts/rea-runtime/package-lock.json') }}
+          key: ${{ matrix.target }}-${{ matrix.abi }}-REA-v2-${{ hashFiles('scripts/rea-runtime/package-lock.json', 'scripts/platform-targets.json') }}
       - name: Check runner, toolchain and tag
+        if: steps.result.outputs.build == 'true'
         working-directory: desktop
         env:
           EXPECTED_OS: ${{ matrix.os }}
@@ -278,31 +370,33 @@ jobs:
           rustup show
           node ../scripts/desktop.mjs check-release-ref
       - name: Install Ubuntu 22.04 packaging dependencies
-        if: runner.os == 'Linux'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'Linux')
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap libreoffice-writer libreoffice-impress libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev libfuse2 patchelf xz-utils xvfb xauth dbus-x11 gnome-keyring weston
       - name: Verify real GGUF smoke fixture
+        if: steps.result.outputs.build == 'true'
         run: python3 scripts/prepare-model-smoke.py
       - name: Run locked native toolchain and application tests
+        if: steps.result.outputs.build == 'true'
         env:
           NOOSPHERE_TEST_RUNTIME_INSTALL: '1'
         run: |
           node scripts/desktop.mjs setup "$NOOSPHERE_BUILD_TARGET"
-          node scripts/desktop.mjs test "$NOOSPHERE_BUILD_TARGET"
+          node scripts/desktop.mjs test "$NOOSPHERE_BUILD_TARGET" --stage-for-package
           python3 scripts/test-agent-release.py --backend desktop/src-tauri/bin/noosphere-backend
           python3 scripts/test-agent-delivery.py --backend desktop/src-tauri/bin/noosphere-backend
       - name: Verify isolated Linux Word and PowerPoint rendering
-        if: runner.os == 'Linux'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'Linux')
         working-directory: backend
         env:
           NOOSPHERE_TEST_OFFICE_RENDER: '1'
         run: go test -count=1 -v ./internal/agent/render -run '^TestInstalledOfficeRendersDocumentAndSlide$'
       - name: Package and validate a preview
-        if: ${{ !inputs.formal || runner.os != 'macOS' }}
-        run: node scripts/desktop.mjs package "$NOOSPHERE_BUILD_TARGET"
+        if: steps.result.outputs.build == 'true' && (!inputs.formal || runner.os != 'macOS')
+        run: node scripts/desktop.mjs package "$NOOSPHERE_BUILD_TARGET" --use-tested-stage
       - name: Package signed macOS candidate and verify final artifacts
-        if: ${{ inputs.formal && startsWith(github.ref, 'refs/tags/') && runner.os == 'macOS' }}
+        if: steps.result.outputs.build == 'true' && (inputs.formal && startsWith(github.ref, 'refs/tags/') && runner.os == 'macOS')
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -310,9 +404,9 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: node scripts/desktop-ci-sign.mjs "$NOOSPHERE_BUILD_TARGET"
+        run: node scripts/desktop-ci-sign.mjs "$NOOSPHERE_BUILD_TARGET" --use-tested-stage
       - name: Boot relocated Debian package offline under X11
-        if: runner.os == 'Linux'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'Linux')
         run: |
           version="$(cat scripts/build-config/VERSION)"
           node_path="$(command -v node)"
@@ -320,87 +414,97 @@ jobs:
             unshare --net -- "$node_path" scripts/verify-native-unix.mjs "artifacts/$version/$NOOSPHERE_BUILD_TARGET" \
             --linux-netns "$(id -u)" "$(id -g)"
       - name: Install Debian packages and verify in-place upgrade under X11
-        if: runner.os == 'Linux'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'Linux')
         run: bash scripts/verify-debian-upgrade.sh "artifacts/$(cat scripts/build-config/VERSION)/$NOOSPHERE_BUILD_TARGET"
       - name: Save and reload a synthetic model credential using Linux Secret Service
-        if: runner.os == 'Linux'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'Linux')
         run: |
           mapfile -t backends < <(dpkg-query -L noosphere-desktop | grep '/bin/noosphere-backend$')
           test "${#backends[@]}" -eq 1
           bash scripts/verify-linux-credentials.sh "${backends[0]}"
       - name: Boot packaged Linux applications in a Wayland-only session
-        if: runner.os == 'Linux'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'Linux')
         run: bash scripts/verify-linux-wayland.sh "artifacts/$(cat scripts/build-config/VERSION)/$NOOSPHERE_BUILD_TARGET"
       - name: Boot relocated native macOS app
-        if: runner.os == 'macOS'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'macOS')
         run: |
           version="$(cat scripts/build-config/VERSION)"
           node scripts/verify-native-unix.mjs "artifacts/$version/$NOOSPHERE_BUILD_TARGET"
       - name: Verify packaged backend in an isolated macOS Keychain
-        if: runner.os == 'macOS'
+        if: steps.result.outputs.build == 'true' && (runner.os == 'macOS')
         timeout-minutes: 8
         run: |
           version="$(cat scripts/build-config/VERSION)"
           bash scripts/verify-macos-credentials.sh "artifacts/$version/$NOOSPHERE_BUILD_TARGET/Noosphere-$version-$NOOSPHERE_BUILD_TARGET.app.tar.gz"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - id: package
+        if: steps.result.outputs.build == 'true'
+        name: Verify source and runtime inputs
+        run: node scripts/ci-delivery.mjs seal ${{ matrix.target }}
+      - name: Upload verified package
+        if: steps.result.outputs.build == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: noosphere-${{ matrix.target }}
-          path: artifacts/*/${{ matrix.target }}/*
+          path: ${{ steps.package.outputs.directory }}/*
+          compression-level: 0
           if-no-files-found: error
 
   aggregate:
-    needs: [windows, unix]
+    needs: [browser, windows, unix]
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: scripts/build-config/.node-version
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: noosphere-*
-          path: verified
-      - name: Verify revision, target identities and final checksums
+      - name: Download and verify platform packages
         env:
+          GH_TOKEN: ${{ github.token }}
           FORMAL: ${{ inputs.formal || false }}
-        run: |
-          if [[ "$FORMAL" == "true" ]]; then
-            node scripts/desktop.mjs aggregate verified candidate --formal-tag "$GITHUB_REF_NAME"
-          elif [[ "$DELIVERY_PLATFORMS" == "windows-linux" ]]; then
-            node scripts/desktop.mjs aggregate verified candidate --windows-linux-preview
-          else
-            node scripts/desktop.mjs aggregate verified candidate
-          fi
+        run: node scripts/ci-delivery.mjs collect
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ env.DELIVERY_PLATFORMS == 'windows-linux' && 'noosphere-windows-linux-preview' || 'noosphere-four-target-candidate' }}
           path: candidate/*
+          compression-level: 0
           if-no-files-found: error
+      - name: Delivery timings
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-delivery.mjs timing
 
   publish_release:
-    needs: [aggregate]
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [browser, windows, unix]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.browser.result == 'success' && needs.windows.result == 'success' && needs.unix.result == 'success'
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          name: noosphere-windows-linux-preview
-          path: release-assets
+          node-version-file: scripts/build-config/.node-version
+      - name: Download and verify platform packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORMAL: ${{ inputs.formal || false }}
+        run: node scripts/ci-delivery.mjs collect
       - name: Verify aggregated release checksums and prepare release notes
         env:
           TAG_NAME: ${{ github.ref_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          (cd release-assets && sha256sum --strict --check SHA256SUMS.txt)
+          (cd candidate && sha256sum --strict --check SHA256SUMS.txt)
           python3 - <<'PY'
           import os, pathlib, re
           tag = os.environ["TAG_NAME"]
@@ -420,21 +524,12 @@ jobs:
           )
           pathlib.Path("release-notes.md").write_text(body + footer, encoding="utf-8")
           PY
-      - name: Publish GitHub Release with Windows and Linux assets
+      - name: Verify draft and publish complete release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
-        run: |
-          shopt -s nullglob
-          ASSETS=(release-assets/*)
-          test "${#ASSETS[@]}" -gt 0
-          EXTRA_ARGS=()
-          if [[ "$TAG_NAME" == *-rc.* ]]; then
-            EXTRA_ARGS+=(--prerelease)
-          fi
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
-            gh release edit "$TAG_NAME" --title "Noosphere $TAG_NAME" --notes-file release-notes.md
-          else
-            gh release create "$TAG_NAME" "${ASSETS[@]}" --title "Noosphere $TAG_NAME" --notes-file release-notes.md "${EXTRA_ARGS[@]}"
-          fi
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-delivery.mjs publish
+      - name: Delivery timings
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-delivery.mjs timing

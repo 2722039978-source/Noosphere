@@ -6,6 +6,19 @@
 
 [Measurements and replay instructions](PERFORMANCE_1.4.en.md) · [Permissions and recovery](AGENT_DELIVERY.en.md) · [Delivery runs](https://github.com/2722039978-source/Noosphere/actions/workflows/ci.yml)
 
+Use `git push` on main for everyday changes. To release from a clean main checkout, run `node scripts/desktop.mjs release`. It reads VERSION and pushes the commit and tag atomically. Existing tags stay in place. Direct version tag pushes also work. The command returns after the push. Publication follows remote verification.
+
+| Check | Previous path | Current path |
+| --- | --- | --- |
+| Chromium | Blocked Windows startup | Runs in parallel and gates aggregation and release |
+| Windows installer, upgrade and ZIP | Repeated for each ref and rebuilt the UI during testing | Retains both test paths and checks the packaged frontend hash |
+| Linux and both Mac architectures | Staged runtimes twice | Verifies and reuses tested inputs within one job. Signing remains manual |
+| Publication | Rebuilt, uploaded and downloaded an aggregate | Reuses verified jobs by commit and publishes a complete checked draft |
+
+One producer at a time per commit and target. Only successful jobs and upload steps from this repository's main or matching tag pushes under the same workflow are eligible. The Git tree pins tools, locks, upgrade fixtures and tests. Missing or expired packages require only their own platform. Rerun failed jobs on the original run. Conflicting release assets block publication. The 2–5 minute warm release is a target. See Actions summaries for measured times.
+
+Local test records in `test/cache/checks/` can match across commits with identical inputs. Use `scripts/test.ps1 -Fresh` or `NOOSPHERE_FRESH=1` to repeat. Live installation and explicit package tests always run. In the absence of a custom hook, setup installs an advisory pre-push source check. It never runs tests. Local records stay private and cannot authorize a remote release.
+
 The Windows x64 installer and Linux x64 deb upgrade tests start from v1.3.0. Both validate the previous download against the published SHA-256. Main builds all four targets. Version tags publish Windows x64 and Linux x64 packages. Intel and Apple Silicon macOS preview builds provide native test coverage.
 
 On Linux, `SIGTERM` first requests a normal window close so chat can save and services can shut down. Checks for the current build require exit code 0 and separately confirm a forced exit by `SIGKILL`. In both cases, all owned descendants including WebKit, the backend and CodeLens must exit within 15 seconds of the host.

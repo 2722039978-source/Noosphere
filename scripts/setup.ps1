@@ -25,3 +25,6 @@ if (-not $FrontendOnly) {
   Invoke-NoosphereCommand $Python @('-m', 'pip', 'check') $Root
 }
 & (Join-Path $PSScriptRoot 'doctor.ps1') -Profile $Profile
+if (!$env:CI) {
+  Invoke-NoosphereCommand (Resolve-NoosphereCommand 'node') @('scripts/local-check.mjs', 'install') $Root
+}

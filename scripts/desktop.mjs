@@ -1,9 +1,9 @@
 import { cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { platform, release } from 'node:os';
 import {
   backend, checksums, exists, files, frontend, frontendHash, json, manifest, nativeTarget, node, npm, packageNames,
-  root, run, sha256, sourceIdentity, stageUnixResources, tauriCli, tauriRoot, verifyRuntimes, version,
+  root, run, sha256, sourceIdentity, stageUnixResources, tauriCli, tauriRoot, treeHash, verifyRuntimes, version,
 } from './desktop-platform.mjs';
 import { collectLicenses } from './desktop-licenses.mjs';
 import { buildMacArtifacts } from './desktop-macos.mjs';
@@ -201,7 +201,26 @@ async function copyDebianPackage(source, destination, scratch) {
   run('dpkg-deb', ['--root-owner-group', '--build', unpacked, destination]);
 }
 
-async function packageTarget(target, env, toolchains, out, signed) {
+// The handoff never crosses a job or a runner. Recheck the generated inputs
+// as well as the Git tree before using the binaries exercised by the tests.
+async function stageIdentity(target, toolchains) {
+  const { GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: attempt, GITHUB_JOB: job } = process.env;
+  if (!runId || !job || !attempt || !process.env.RUNNER_TEMP) throw Error('CI job identity required');
+  const source = await sourceIdentity();
+  if (source.dirty) throw Error('Dirty source before resource handoff');
+  const inputs = ['config.defaults.yaml'];
+  for (const dir of ['bin', 'codelens-python', 'codelens-runtime', 'rea-runtime']) {
+    for (const file of await files(join(tauriRoot, dir))) inputs.push(relative(tauriRoot, file));
+  }
+  return JSON.stringify({ runId, attempt, job, source, version, target: target.id, toolchains,
+    resources: await treeHash(tauriRoot, inputs), frontend: await frontendHash() });
+}
+
+function stageReceipt(target) {
+  return join(process.env.RUNNER_TEMP, 'tested-' + target.id + '.json');
+}
+
+async function packageTarget(target, env, toolchains, out, signed, reuse) {
   const hostRelease = target.os === 'linux'
     ? await readFile('/etc/os-release', 'utf8') : run('sw_vers', ['-productVersion'], { capture: true });
   if (target.os === 'linux' && !(/^ID="?ubuntu"?$/m.test(hostRelease) && /^VERSION_ID="?22\.04"?$/m.test(hostRelease))) {
@@ -227,8 +246,16 @@ async function packageTarget(target, env, toolchains, out, signed) {
     const bundleDir = join(packageEnv.CARGO_TARGET_DIR, target.rust_triple, 'release/bundle');
     // The named target build lock is held, so only its previous generated bundle is removed.
     await rm(bundleDir, { recursive: true, force: true });
-    await prepare(target, packageEnv);
-    await frontendBuild();
+    if (reuse) {
+      if (await stageIdentity(target, toolchains) !== await readFile(stageReceipt(target), 'utf8')) {
+        throw Error('Inputs changed after native tests');
+      }
+      toolchains.frontend_reused = true;
+      console.log('Reusing verified frontend, backend and private runtimes from this job');
+    } else {
+      await prepare(target, packageEnv);
+      await frontendBuild();
+    }
     await collectLicenses(target, join(tauriRoot, 'third-party'), join(tauriRoot, 'rea-runtime'), packageEnv);
     buildRust(target, packageEnv);
     await configureBundle(target, packageEnv, bundleDir);
@@ -291,6 +318,11 @@ async function packageTarget(target, env, toolchains, out, signed) {
 
 async function main(args) {
   const [command, ...options] = args;
+  if (command === 'release') {
+    if (options.length) throw Error('release reads VERSION and HEAD without arguments');
+    const { release } = await import('./release.mjs');
+    return release();
+  }
   if (command === 'targets') {
     if (options.length) throw new Error('targets takes no arguments');
     console.log(JSON.stringify(manifest.targets, null, 2));
@@ -314,6 +346,8 @@ async function main(args) {
   const signed = options.includes('--signed');
   let out = join(root, 'artifacts');
   for (let i = 0; i < options.length; ++i) {
+    if (target.os !== 'windows' && ((command === 'test' && options[i] === '--stage-for-package')
+        || (command === 'package' && options[i] === '--use-tested-stage'))) continue;
     if (options[i] === '--out' && command === 'package' && options[i + 1]) out = resolve(options[++i]);
     else if (options[i] !== '--signed' || command !== 'package') throw new Error('Unexpected argument ' + options[i]);
   }
@@ -334,6 +368,7 @@ async function main(args) {
   }
   if (command === 'setup') {
     await setupNpm();
+    if (!process.env.CI) run(node, [join(root, 'scripts/local-check.mjs'), 'install']);
     return;
   }
   if (!await exists(tauriCli)) throw new Error('Install the frontend and desktop dependencies with the setup command');
@@ -344,7 +379,7 @@ async function main(args) {
   try {
     await lock.writeFile(String(process.pid) + '\n');
     if (command === 'package') {
-      await packageTarget(target, env, toolchains, out, signed);
+      await packageTarget(target, env, toolchains, out, signed, options.includes('--use-tested-stage'));
       return;
     }
     await prepare(target, env);
@@ -354,7 +389,12 @@ async function main(args) {
       return;
     }
     await frontendBuild();
-    if (command === 'test') await tests(target, env);
+    if (command === 'test') {
+      const stage = options.includes('--stage-for-package') && await stageIdentity(target, toolchains);
+      const { localCheck } = await import('./local-check.mjs');
+      await localCheck(['node', 'scripts/desktop.mjs', ...args], () => tests(target, env));
+      if (stage) await writeFile(stageReceipt(target), stage, { flag: 'wx' });
+    }
     if (command === 'build') buildRust(target, env);
   } finally {
     await lock.close();

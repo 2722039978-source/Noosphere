@@ -1,5 +1,5 @@
 # Build the official Windows x64 installer and portable ZIP in a fresh directory.
-param([string]$OutputRoot)
+param([string]$OutputRoot, [string]$ExtractRoot)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -77,7 +77,8 @@ try {
   }
 } finally { $Archive.Dispose() }
 
-$Extracted = Join-Path $Workspace 'verify'
+$Extracted = if ($ExtractRoot) { [IO.Path]::GetFullPath($ExtractRoot) } else { Join-Path $Workspace 'verify' }
+if (Test-Path -LiteralPath $Extracted) { throw "Expected a fresh verification directory: $Extracted" }
 [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Extracted)
 $ExtractedPortable = Join-Path $Extracted 'Noosphere'
 $null = Get-NoosphereReleaseInfo $ExtractedPortable $Info.source_revision $Info.source_fingerprint

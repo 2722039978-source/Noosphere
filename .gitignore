@@ -149,6 +149,7 @@ backend/python/codelens/requirements-dev.txt
 !/backend/internal/ownedprocess/ollama_unix_test.go
 !/backend/internal/attachmentfile/extract_test.go
 !/scripts/desktop-release-manifest.test.mjs
+!/scripts/ci-delivery.test.mjs
 !/frontend/tests/modelops-stability.test.mjs
 !/frontend/tests/modelops-navigation.cjs
 !/frontend/tests/current-model-archive.cjs

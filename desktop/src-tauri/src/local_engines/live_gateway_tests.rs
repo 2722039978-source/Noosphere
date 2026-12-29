@@ -155,14 +155,33 @@ pub(crate) fn stream_managed_model(data: &Path, alias: &str) {
             "token" => content.push_str(event["token"].as_str().unwrap()),
             "done" => {
                 assert_eq!(event["status"], "completed");
+                assert!(done.is_none(), "duplicate terminal gateway event");
                 done = event["content"].as_str().map(str::to_owned);
-                break;
             }
             _ => panic!("unexpected gateway SSE event: {event}"),
         }
     }
     assert!(!content.trim().is_empty());
     assert_eq!(done.as_deref(), Some(content.as_str()));
+    // A terminal SSE frame can arrive before the Go transport closes the
+    // upstream socket. Drain the response above and observe the actual OS
+    // lock before requesting Stop. Never retry the control action itself.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match request_lock::exclusive(data) {
+            Ok(guard) => {
+                drop(guard);
+                break;
+            }
+            Err(error) => {
+                assert!(gateway.0.try_wait().unwrap().is_none()
+                    && discovery::listener_matches(id.port(), pid)
+                    && Instant::now() < deadline,
+                    "model PID {pid} did not release its request lock after SSE EOF: {error}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
     let stopped = control(EngineAction::Stop, None).unwrap();
     assert!(!stopped.managed && !stopped.available);
     assert!(!lease_path.exists() && !socket_online(id.address()));

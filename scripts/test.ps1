@@ -1,6 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([switch]$Browser, [switch]$Rust, [switch]$LiveRuntimeInstall, [string]$PackagedRoot)
+param([switch]$Browser, [switch]$Rust, [switch]$LiveRuntimeInstall, [string]$PackagedRoot,
+  [switch]$Fresh, [string]$BuiltFrontendManifest)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -12,12 +13,41 @@ $PythonSource = Join-Path $Backend 'python/codelens'
 $Node = Resolve-NoosphereCommand 'node'
 $Go = Resolve-NoosphereCommand 'go'
 $Python = Join-Path $Root '.local/venv/Scripts/python.exe'
+$Receipt = $null
+$Check = Join-Path $PSScriptRoot 'local-check.mjs'
+$Result = 1
+$Local = !$env:CI -and !$env:GITHUB_ACTIONS -and (Test-Path (Join-Path $Root '.git'))
+$OldTools = @($env:NOOSPHERE_CHECK_GO, $env:NOOSPHERE_CHECK_PYTHON, $env:NOOSPHERE_CHECK_CARGO, $env:NOOSPHERE_PARENT_SUITE)
 $Temp = New-Item -ItemType Directory -Force -Path (Join-Path $Root 'test/cache/suite')
 $Previous = @{ TEMP = $env:TEMP; TMP = $env:TMP; TMPDIR = $env:TMPDIR; GOTOOLCHAIN = $env:GOTOOLCHAIN; NOOSPHERE_TEST_GO = $env:NOOSPHERE_TEST_GO }
 try {
   $env:TEMP = $env:TMP = $env:TMPDIR = $Temp.FullName
   if (-not $env:GOTOOLCHAIN) { $env:GOTOOLCHAIN = 'local' }
-  Invoke-NoosphereCommand (Resolve-NoosphereCommand 'npm') @('run', 'build') $Frontend
+  if ($Local) {
+    $env:NOOSPHERE_CHECK_GO = $Go
+    $env:NOOSPHERE_CHECK_PYTHON = $Python
+    if ($Rust) { $env:NOOSPHERE_CHECK_CARGO = Resolve-NoosphereCommand 'cargo' }
+    $env:NOOSPHERE_PARENT_SUITE = '1'
+    $Command = @('scripts/test.ps1')
+    if ($Browser) { $Command += '-Browser' }
+    if ($Rust) { $Command += '-Rust' }
+    if ($LiveRuntimeInstall) { $Command += '-LiveRuntimeInstall' }
+    if ($PackagedRoot) { $Command += @('-PackagedRoot', [IO.Path]::GetFullPath($PackagedRoot)) }
+    $Receipt = & $Node $Check begin $Fresh.ToString() @Command
+    if ($LASTEXITCODE) { $Receipt = $null; throw 'Could not record local inputs' }
+    if ($Receipt -eq 'hit') { Write-Host 'Reusing verified local tests. Use -Fresh to repeat.'; return }
+  }
+  if ($BuiltFrontendManifest) {
+    $Build = Get-Content -LiteralPath $BuiltFrontendManifest -Raw | ConvertFrom-Json
+    $Source = Get-NoosphereSourceIdentity $Root
+    if (!$env:GITHUB_ACTIONS -or $Source.dirty -or $Build.source_dirty -ne $false -or
+      $Build.source_revision -ne $Source.revision -or $Build.source_fingerprint -ne $Source.fingerprint -or
+      $Build.target -ne 'windows-x64' -or $Build.version -ne (Get-NoosphereVersion $Root) -or
+      $Build.frontend_sha256 -ne (Get-NoosphereFrontendHash $Root)) { throw 'Frontend package inputs differ' }
+    Write-Host 'Using the verified frontend from this Windows packaging job'
+  } else {
+    Invoke-NoosphereCommand (Resolve-NoosphereCommand 'npm') @('run', 'build') $Frontend
+  }
   $Tests = @(Get-ChildItem -LiteralPath (Join-Path $Frontend 'tests') -Filter '*.test.mjs' |
     ForEach-Object { $_.FullName })
   if (-not $Tests) { throw 'Frontend test files were not found.' }
@@ -42,10 +72,16 @@ try {
   if ($PackagedRoot) {
     Invoke-NoosphereCommand $Node @((Join-Path $PSScriptRoot 'verify-desktop.cjs'), [IO.Path]::GetFullPath($PackagedRoot)) $Root
   }
+  $Result = 0
 } finally {
   $env:TEMP = $Previous.TEMP
   $env:TMP = $Previous.TMP
   $env:TMPDIR = $Previous.TMPDIR
   $env:NOOSPHERE_TEST_GO = $Previous.NOOSPHERE_TEST_GO
+  if ($Receipt -and $Receipt -ne 'hit') {
+    & $Node $Check finish $Receipt $Result
+    if ($LASTEXITCODE) { Write-Warning 'Local result not cached' }
+  }
+  $env:NOOSPHERE_CHECK_GO, $env:NOOSPHERE_CHECK_PYTHON, $env:NOOSPHERE_CHECK_CARGO, $env:NOOSPHERE_PARENT_SUITE = $OldTools
   $env:GOTOOLCHAIN = $Previous.GOTOOLCHAIN
 }

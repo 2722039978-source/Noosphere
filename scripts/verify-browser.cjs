@@ -35,4 +35,6 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const suite = process.env.NOOSPHERE_PARENT_SUITE ? main() :
+  import('./local-check.mjs').then(({ localCheck }) => localCheck(['node', 'scripts/verify-browser.cjs'], main));
+suite.catch(error => { console.error(error); process.exitCode = 1; });
