@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { exists, json, nativeTarget, packageNames, run, runtimeEnv, sha256, version } from './desktop-platform.mjs';
 import { verifyMacBundleVersions } from './desktop-macos.mjs';
+import { closeAppImage } from './desktop-exit.mjs';
 
 const [directory, mode, firstOption, secondOption] = process.argv.slice(2);
 if (!directory) throw new Error('Expected a versioned native package directory');
@@ -161,15 +162,22 @@ async function smoke(label, executable, cwd, state, {
     throw error;
   } finally {
     if (child.pid && child.exitCode === null && child.signalCode === null) {
-      const imageDesktop = owned.find(entry => processNamed(entry, 'noosphere-desktop'));
+      const backend = owned.find(entry => processNamed(entry, 'noosphere-backend'));
+      const imageDesktop = overrides.APPIMAGE_EXTRACT_AND_RUN && backend && owned.find(entry => entry.pid === backend.parent);
       stopRequestedAt ??= Date.now();
+      const wait = async ms => await Promise.race([exited, delay(ms, false)]) !== false;
+      let stopped;
       if (imageDesktop) {
-        try { process.kill(imageDesktop.pid, 'SIGTERM'); }
-        catch (error) { if (error.code !== 'ESRCH') throw error; }
-        await Promise.race([exited, delay(4000)]);
+        stopped = await closeAppImage({
+          launcher: child.pid, desktop: imageDesktop, backend, signal: (pid, sig) => process.kill(pid, sig), wait,
+          snapshot: pid => descendants(pid, processSnapshot()),
+        });
+      } else {
+        child.kill('SIGTERM');
+        stopped = await wait(10_000);
       }
-      child.kill('SIGTERM');
-      if (await Promise.race([exited, delay(10_000, false)]) === false) {
+      if (!stopped) {
+        console.error(label + ' shutdown deadline exceeded', { launcher: child.pid, desktop: imageDesktop?.pid, backend: backend?.pid });
         child.kill('SIGKILL');
         await exited;
       }
@@ -198,7 +206,7 @@ async function smoke(label, executable, cwd, state, {
   }
   if (requireFrontend && (hardExit ? child.signalCode !== 'SIGKILL' : child.exitCode !== 0)) {
     throw new Error(label + ' expected ' + (hardExit ? 'SIGKILL' : 'clean exit after SIGTERM')
-      + ', observed ' + (child.signalCode ?? child.exitCode));
+      + ', observed ' + (child.signalCode ?? child.exitCode) + ' after ' + (hostStoppedAt - stopRequestedAt) + 'ms');
   }
   console.log(label + ': private backend and CodeLens boot plus descendant cleanup passed'
     + (requireFrontend ? ' after frontend workspace and model requests' : '')

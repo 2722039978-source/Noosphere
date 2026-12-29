@@ -3,12 +3,38 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkBuild, missingAssets, selectResult, trusted } from './ci-delivery.mjs';
 import { matches } from './local-check.mjs';
+import { closeAppImage } from './desktop-exit.mjs';
 import { manifest, version } from './desktop-platform.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
 const sha = 'a'.repeat(40);
 const owner = { full_name: 'owner/project' };
 const targets = ['browser', 'windows-x64', 'linux-x64'];
+
+test('AppImage sends termination only to the live owner, then waits for its launcher to finish cleanup', async () => {
+  const desktop = { pid: 12, parent: 11, executable: 'noosphere-deskt' };
+  const backend = { pid: 13, parent: 12, executable: 'noosphere-backe' };
+  for (const mode of ['closed', 'cleaning', 'busy', 'replaced', 'timeout']) {
+    const requests = [], waits = [];
+    const stopped = await closeAppImage({
+      launcher: 11, desktop, backend,
+      snapshot(pid) {
+        assert.equal(pid, 11);
+        if (waits.length && mode === 'cleaning') return [];
+        if (waits.length && mode === 'replaced') return [{ ...desktop, parent: 90 }, backend];
+        return [desktop, backend];
+      },
+      signal: (pid, signal) => requests.push([pid, signal]),
+      wait(ms) {
+        waits.push(ms);
+        return mode === 'closed' || (mode !== 'timeout' && waits.length === 2);
+      },
+    });
+    assert.equal(stopped, mode !== 'timeout');
+    assert.deepEqual(waits, mode === 'closed' ? [4000] : [4000, 10000]);
+    assert.deepEqual(requests, Array(mode === 'busy' || mode === 'timeout' ? 2 : 1).fill([12, 'SIGTERM']));
+  }
+});
 function fixture(branch = 'main') {
   const run = { head_sha: sha, head_branch: branch, path: '.github/workflows/ci.yml', event: 'push',
     id: 77, repository: owner, head_repository: owner };

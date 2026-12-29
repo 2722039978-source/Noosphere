@@ -63,7 +63,9 @@ jobs:
       group: verified-${{ github.event_name == 'push' && needs.plan.outputs.revision || github.run_id }}-browser
       cancel-in-progress: false
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    # A slow Ubuntu mirror consumed 11m43s before Chromium even started.
+    # Bound provisioning separately from the existing 20 minute suite.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,12 +82,14 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend packages and Chromium
+        timeout-minutes: 14
         if: steps.result.outputs.build == 'true'
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
           node node_modules/playwright/cli.js install --with-deps chromium
       - name: Verify Chromium browser regressions
+        timeout-minutes: 20
         if: steps.result.outputs.build == 'true'
         env:
           QA_BROWSER: chromium
